@@ -3,7 +3,9 @@ import {
   AgentEngagementStatusType,
   AgentMembershipStatus,
   AgentRoleType,
+  AppreciationStatusType,
   UserRole,
+  VolunteerStateAppreciationType,
 } from "need4deed-sdk";
 import { In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -240,6 +242,88 @@ describe("NGO-owned volunteers hidden from staff (be#1457)", () => {
           "coordinator",
         ),
       ).not.toContain("ownedByNgo");
+    });
+  });
+
+  describe("/volunteer/:id and its sub-routes", () => {
+    const send = (
+      method: "GET" | "POST" | "PATCH" | "DELETE",
+      key: VolunteerKey,
+      path: string,
+      as: Caller,
+      payload?: object,
+    ) =>
+      fastify.inject({
+        method,
+        url: `/volunteer/${volunteers[key].id}${path}`,
+        payload,
+        cookies: { [accessCookieName]: cookies[as] },
+      });
+
+    const SUB_ROUTES = [
+      "",
+      "/opportunity-linked",
+      "/appreciation",
+      "/activity-log",
+      "/events",
+      "/doc",
+      "/communication",
+      "/recommended-opportunities",
+    ];
+
+    it.each<Caller>(["coordinator", "admin"])(
+      "404s every read of the hidden volunteer for %s",
+      async (as) => {
+        for (const path of SUB_ROUTES) {
+          const res = await send("GET", "ownedByNgo", path, as);
+          expect(res.statusCode, path).toBe(404);
+        }
+      },
+    );
+
+    it.each<Caller>(["coordinator", "admin"])(
+      "404s edits and deletion of the hidden volunteer for %s",
+      async (as) => {
+        const patch = await send("PATCH", "ownedByNgo", "", as, {
+          infoAbout: "edited by staff",
+        });
+        const appreciation = await send(
+          "POST",
+          "ownedByNgo",
+          "/appreciation",
+          as,
+          {
+            title: VolunteerStateAppreciationType.T_SHIRT,
+            status: AppreciationStatusType.PENDING,
+            dateDue: "2026-12-31T00:00:00.000Z",
+          },
+        );
+        const deletion = await send("DELETE", "ownedByNgo", "", as);
+        expect(patch.statusCode).toBe(404);
+        expect(appreciation.statusCode).toBe(404);
+        expect(deletion.statusCode).toBe(404);
+        expect(
+          await fastify.db.volunteerRepository.existsBy({
+            id: volunteers.ownedByNgo.id,
+          }),
+        ).toBe(true);
+      },
+    );
+
+    it.each<VolunteerKey>(["platform", "ownedByNeed4deed", "linkedToNgo"])(
+      "still opens the %s volunteer for staff",
+      async (key) => {
+        for (const as of ["coordinator", "admin"] as const) {
+          expect((await send("GET", key, "", as)).statusCode).toBe(200);
+          expect((await send("GET", key, "/appreciation", as)).statusCode).toBe(
+            200,
+          );
+        }
+      },
+    );
+
+    it("still opens the NGO's own volunteer for the NGO", async () => {
+      expect((await send("GET", "ownedByNgo", "", "ngo")).statusCode).toBe(200);
     });
   });
 

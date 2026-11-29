@@ -303,10 +303,10 @@ describe("NGO-owned volunteers (be#1056)", () => {
       },
     );
 
-    it("shows every volunteer to a coordinator", async () => {
+    it("hides an NGO's own volunteer from a coordinator", async () => {
       expect(
         (await getVolunteer("ownedByOwner", "coordinator")).statusCode,
-      ).toBe(200);
+      ).toBe(404);
     });
   });
 

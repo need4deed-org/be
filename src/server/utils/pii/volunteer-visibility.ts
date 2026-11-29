@@ -89,15 +89,23 @@ export async function assertVolunteerVisible(
   request: FastifyRequest,
   volunteerId: number,
 ): Promise<void> {
-  const visibility = await resolveVolunteerVisibility(request);
-  if (!visibility) {
+  const [visibility, staffScope] = await Promise.all([
+    resolveVolunteerVisibility(request),
+    resolveStaffVolunteerScope(request),
+  ]);
+  if (!visibility && !staffScope) {
     return;
   }
   const volunteer = await request.server.db.volunteerRepository.findOne({
     select: { id: true, ownerAgentId: true, personId: true },
     where: { id: volunteerId },
   });
-  if (!volunteer || !isVolunteerVisible(volunteer, visibility)) {
+  const visible =
+    volunteer &&
+    (staffScope
+      ? !isHiddenFromStaff(volunteer, staffScope)
+      : isVolunteerVisible(volunteer, visibility));
+  if (!visible) {
     throw new NotFoundError(`Volunteer (id:${volunteerId}) not found.`);
   }
 }
