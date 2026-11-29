@@ -1,6 +1,7 @@
 import { FastifyRequest } from "fastify";
 import { EntityManager } from "typeorm";
 import { BadRequestError } from "../../../config";
+import logger from "../../../logger";
 
 const NEED4DEED_HOST = "need4deed.org";
 const FOUND_RECHECK_MS = 10 * 60_000;
@@ -35,8 +36,14 @@ export async function findNeed4deedAgentId(
     `SELECT id, website FROM agent WHERE website ILIKE $1 ORDER BY id`,
     [`%${NEED4DEED_HOST}%`],
   );
-  const found = candidates.find(({ website }) => isNeed4deedWebsite(website));
-  return found ? Number(found.id) : null;
+  const found = candidates.filter(({ website }) => isNeed4deedWebsite(website));
+  if (found.length > 1) {
+    logger.warn(
+      `Several agents have need4deed's website (ids: ${found.map(({ id }) => id).join(", ")}); treating none as need4deed's own NGO.`,
+    );
+    return null;
+  }
+  return found[0] ? Number(found[0].id) : null;
 }
 
 export async function getNeed4deedAgentId(

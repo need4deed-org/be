@@ -7,16 +7,21 @@ export async function ensureNeed4deedAgent(): Promise<number> {
   if (!dataSource.isInitialized) {
     await dataSource.initialize();
   }
-  const existing = await findNeed4deedAgentId(dataSource.manager);
-  if (existing !== null) {
-    return existing;
-  }
-  await dataSource.manager.save(
-    new Agent({ title: "Need4Deed", website: "https://www.need4deed.org/" }),
-  );
-  const created = await findNeed4deedAgentId(dataSource.manager);
-  if (created === null) {
-    throw new Error("Need4Deed agent fixture was not found after creating it.");
-  }
-  return created;
+  return dataSource.transaction(async (manager) => {
+    await manager.query("SELECT pg_advisory_xact_lock(1457)");
+    const existing = await findNeed4deedAgentId(manager);
+    if (existing !== null) {
+      return existing;
+    }
+    await manager.save(
+      new Agent({ title: "Need4Deed", website: "https://www.need4deed.org/" }),
+    );
+    const created = await findNeed4deedAgentId(manager);
+    if (created === null) {
+      throw new Error(
+        "Need4Deed agent fixture was not found after creating it.",
+      );
+    }
+    return created;
+  });
 }

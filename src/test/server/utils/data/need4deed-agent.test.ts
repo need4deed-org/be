@@ -58,16 +58,10 @@ describe("need4deed agent lookup", () => {
         new Agent({ title: `lookalike ${randomNumericSuffix()}`, website }),
       );
 
-    const hideCommittedNeed4deedAgents = async () => {
-      let id = await findNeed4deedAgentId(queryRunner.manager);
-      while (id !== null) {
-        await queryRunner.manager.query(
-          "UPDATE agent SET website = NULL WHERE id = $1",
-          [id],
-        );
-        id = await findNeed4deedAgentId(queryRunner.manager);
-      }
-    };
+    const hideCommittedNeed4deedAgents = () =>
+      queryRunner.manager.query(
+        "UPDATE agent SET website = NULL WHERE website ILIKE '%need4deed.org%'",
+      );
 
     it("finds the agent whose website host is need4deed.org", async () => {
       expect(await findNeed4deedAgentId(queryRunner.manager)).toBe(
@@ -83,6 +77,11 @@ describe("need4deed agent lookup", () => {
     ])("ignores look-alike website %s", async (website) => {
       await hideCommittedNeed4deedAgents();
       await addAgent(website);
+      expect(await findNeed4deedAgentId(queryRunner.manager)).toBeNull();
+    });
+
+    it("treats none as need4deed's when several agents match", async () => {
+      await addAgent("https://need4deed.org");
       expect(await findNeed4deedAgentId(queryRunner.manager)).toBeNull();
     });
 
