@@ -279,6 +279,7 @@ export async function resolveJoinStatus(
   agentId: number,
   registrantEmail: string,
   manager: DataSource | EntityManager = dataSource,
+  exceptPersonId?: number,
 ): Promise<AgentMembershipStatus> {
   const agent = await manager.getRepository(Agent).findOne({
     select: { id: true, engagementStatus: true },
@@ -295,7 +296,12 @@ export async function resolveJoinStatus(
         where: { agentId, status: AgentMembershipStatus.ACTIVE },
         relations: ["person", "person.users"],
       });
-      return members.some((member) => isMemberOnDomain(member, domain));
+      return members.some(
+        (member) =>
+          (exceptPersonId === undefined ||
+            member.personId !== exceptPersonId) &&
+          isMemberOnDomain(member, domain),
+      );
     },
     manager,
   );
@@ -385,7 +391,9 @@ function toRegisterAgentError(
   input: ApiAgentRegisterNew,
 ): unknown {
   return classifyRegisterAgentConflict(err) === "organization"
-    ? new BadRequestError(`Organization (id:${input.organizationId}) not found.`)
+    ? new BadRequestError(
+        `Organization (id:${input.organizationId}) not found.`,
+      )
     : err;
 }
 

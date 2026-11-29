@@ -84,6 +84,7 @@ import { pickRepresentativeMembership } from "../utils/data/get-agent-person-rep
 import { getVolunteerIdByPersonId } from "../utils/data/get-volunteer-id-by-person-id";
 import { isAgentDomainAllowed } from "../utils/data/is-agent-domain-allowed";
 import { resolveNgoRegistrationOwner } from "../utils/data/ngo-registration-token";
+import { notifyMembershipRequests } from "../utils/data/notify-membership-requests";
 import { notifyRegistrationLinkForExistingVolunteer } from "../utils/data/notify-registration-link-for-existing-volunteer";
 import { escapeLikePattern } from "../utils/data/person-name-ilike";
 import { revokeUserRefreshSessions } from "../utils/data/refresh-session";
@@ -390,10 +391,12 @@ export default async function userRoutes(
         throw new BadRequestError("Invalid token.");
       }
 
-      const { user, linkedExistingPerson } = await activateVerifiedUser(
-        userRepository.manager,
-        found.id,
-      );
+      const { user, linkedExistingPerson, demotedAgentIds } =
+        await activateVerifiedUser(userRepository.manager, found.id);
+
+      if (demotedAgentIds.length) {
+        void notifyMembershipRequests(fastify, demotedAgentIds);
+      }
 
       if (linkedExistingPerson) {
         fastify.notify.passwordReset(user).catch((err) => {

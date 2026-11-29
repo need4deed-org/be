@@ -1,10 +1,12 @@
 import { randomBytes } from "crypto";
+import { AgentMembershipStatus, UserRole } from "need4deed-sdk";
 import { EntityManager, IsNull } from "typeorm";
 import {
   AccountDeactivatedError,
   AlreadyUsedTokenError,
   BadRequestError,
 } from "../../../config";
+import AgentPerson from "../../../data/entity/m2m/agent-person";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
 import { hashPassword } from "../../../data/utils";
@@ -14,10 +16,12 @@ import {
   findPersonsByEmail,
   isUnclaimedPerson,
 } from "./resolve-person-by-email";
+import { resolveJoinStatus } from "./write-agent-registration";
 
 export interface ActivateVerifiedUserResult {
   user: User;
   linkedExistingPerson: boolean;
+  demotedAgentIds: number[];
 }
 
 async function claimUnclaimedPerson(
@@ -59,6 +63,35 @@ async function swapInUnclaimedPerson(
     await deletePersonIfCreatedWith(tx, registrationPerson, user);
   }
   return true;
+}
+
+// memberships made without a login (e.g. by the public form) must pass the self-registration rule
+async function reviewMemberships(
+  tx: EntityManager,
+  user: User,
+): Promise<number[]> {
+  const memberships = await tx.findBy(AgentPerson, {
+    personId: user.personId,
+    status: AgentMembershipStatus.ACTIVE,
+  });
+  const demoted: number[] = [];
+  for (const membership of memberships) {
+    const status = await resolveJoinStatus(
+      membership.agentId,
+      user.email,
+      tx,
+      user.personId,
+    );
+    if (status === AgentMembershipStatus.PENDING) {
+      await tx.update(
+        AgentPerson,
+        { id: membership.id },
+        { status: AgentMembershipStatus.PENDING },
+      );
+      demoted.push(membership.agentId);
+    }
+  }
+  return demoted;
 }
 
 // keep credentialsValidAfter: the registration "complete" step authenticates with the verify token
@@ -107,6 +140,10 @@ export async function activateVerifiedUser(
         ...(linkedExistingPerson ? { password: user.password } : {}),
       },
     );
-    return { user, linkedExistingPerson };
+    const demotedAgentIds =
+      linkedExistingPerson && user.role === UserRole.AGENT
+        ? await reviewMemberships(tx, user)
+        : [];
+    return { user, linkedExistingPerson, demotedAgentIds };
   });
 }
