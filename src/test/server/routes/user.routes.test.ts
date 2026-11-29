@@ -786,7 +786,8 @@ describe("POST /user/verify-email — hasVolunteerProfile (be#943)", () => {
       payload: { token },
     });
 
-    expect(res.statusCode).toBe(400);
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ error: "AccountDeactivatedError" });
     const reloaded = await fastify.db.userRepository.findOneOrFail({
       where: { id: user.id },
     });
