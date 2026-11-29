@@ -38,15 +38,24 @@ export async function reclaimPendingUser(
     return;
   }
 
+  await deletePendingUser(manager, existing, keepPersonId);
+}
+
+export async function deletePendingUser(
+  manager: EntityManager,
+  user: User,
+  keepPersonId?: number,
+): Promise<boolean> {
   const { affected } = await manager.delete(User, {
-    id: existing.id,
+    id: user.id,
     isActive: false,
     deactivatedAt: IsNull(),
   });
-  const person = existing.person;
+  const person = user.person;
   if (affected && person && person.id !== keepPersonId) {
-    await deletePersonIfCreatedWith(manager, person, existing);
+    await deletePersonIfCreatedWith(manager, person, user);
   }
+  return !!affected;
 }
 
 export async function deletePersonIfCreatedWith(
@@ -54,11 +63,16 @@ export async function deletePersonIfCreatedWith(
   person: Person,
   user: Pick<User, "createdAt">,
 ): Promise<void> {
-  if (
-    // an older Person was reused by the User, not created with it
-    person.createdAt >= user.createdAt &&
-    !(await isPersonReferenced(manager, person.id))
-  ) {
+  // an older Person was reused by the User, not created with it
+  if (person.createdAt < user.createdAt) {
+    return;
+  }
+  // blocks concurrent inserts that would start referencing it (they take a key-share lock)
+  const locked = await manager.findOne(Person, {
+    where: { id: person.id },
+    lock: { mode: "pessimistic_write" },
+  });
+  if (locked && !(await isPersonReferenced(manager, person.id))) {
     await manager.delete(Person, { id: person.id });
   }
 }
