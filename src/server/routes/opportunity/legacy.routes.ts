@@ -172,6 +172,10 @@ export default async function opportunityLegacyRoutes(
           }
           const personRepository = getRepository(dataSource, Person);
           const contactPerson = parseContactPerson(request.body);
+          if (accountPersonId !== undefined) {
+            // never put an account's email on a Person without its login
+            contactPerson.email = undefined;
+          }
           await personRepository.save(contactPerson);
           opportunity.contactPersonId = contactPerson.id;
         }

@@ -88,12 +88,19 @@ async function fillEmptyFields(
   manager: DataSource | EntityManager,
 ): Promise<void> {
   const fullName = (body.rac_full_name ?? "").trim();
-  const { middleName, lastName } = fullName
+  const { firstName, middleName, lastName } = fullName
     ? resolveName(fullName, email)
-    : { middleName: undefined, lastName: undefined };
+    : { firstName: undefined, middleName: undefined, lastName: undefined };
   const phone = (body.rac_phone ?? "").trim();
   const filled: Partial<Person> = {};
-  if (!person.middleName && !person.lastName && (middleName || lastName)) {
+  const samePerson =
+    firstName?.toLowerCase() === person.firstName?.toLowerCase();
+  if (
+    samePerson &&
+    !person.middleName &&
+    !person.lastName &&
+    (middleName || lastName)
+  ) {
     filled.middleName = middleName;
     filled.lastName = lastName;
   }
@@ -148,6 +155,7 @@ export async function getOrCreateSubmitterPerson(
     const member = await getRepository(manager, AgentPerson).existsBy({
       agentId,
       personId: account.id,
+      status: AgentMembershipStatus.ACTIVE,
     });
     return member
       ? { outcome: "contact", person: account }

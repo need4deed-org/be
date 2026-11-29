@@ -164,16 +164,23 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
     const contactIds = opportunities
       .map((o) => o.contactPersonId)
       .filter((id): id is number => !!id);
+    const persons = await fastify.db.personRepository
+      .createQueryBuilder("p")
+      .where("p.id IN (:...ids) OR p.email LIKE :pattern", {
+        ids: [0, ...personIds, ...contactIds],
+        pattern: `%@${domain}`,
+      })
+      .getMany();
     await fastify.db.personRepository.delete({
-      id: In([...personIds, ...contactIds]),
+      id: In(persons.map((p) => p.id)),
     });
-    await fastify.db.personRepository
-      .createQueryBuilder()
-      .delete()
-      .where("email LIKE :pattern", { pattern: `%@${domain}` })
-      .execute();
+    const personAddressIds = persons
+      .map((p) => p.addressId)
+      .filter((id): id is number => !!id);
     await fastify.db.agentRepository.delete({ id: In(agentIds) });
-    await getRepository(dataSource, Address).delete({ id: In(addressIds) });
+    await getRepository(dataSource, Address).delete({
+      id: In([...addressIds, ...personAddressIds]),
+    });
     await fastify.close();
   });
 
@@ -213,6 +220,10 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
     const opportunity = await opportunityOf(res.json().data.id);
     expect(opportunity.contactPersonId).not.toBe(person.id);
     expect(opportunity.submittedByPersonId).toBeNull();
+    const contact = await fastify.db.personRepository.findOneByOrFail({
+      id: opportunity.contactPersonId!,
+    });
+    expect(contact.email).toBeNull();
     await vi.waitFor(() =>
       expect(
         notice.mock.calls.some(([text]) =>
@@ -293,6 +304,56 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
     expect(await membership(agents.own.id, filled.id)).toMatchObject({
       status: AgentMembershipStatus.ACTIVE,
     });
+  });
+
+  it("doesn't add another person's last name to a no-login Person", async () => {
+    spyArrival();
+    const fred = await savePerson({ firstName: "Fred", email: mail("fred") });
+
+    expect(
+      (await submit("own", { email: mail("fred"), name: "Mallory Attacker" }))
+        .statusCode,
+    ).toBe(200);
+
+    const reloaded = await fastify.db.personRepository.findOneByOrFail({
+      id: fred.id,
+    });
+    expect(reloaded.lastName).toBeNull();
+  });
+
+  it("fills the last name when the first name matches", async () => {
+    spyArrival();
+    const fred = await savePerson({ firstName: "Fred", email: mail("fred-2") });
+
+    await submit("own", { email: mail("fred-2"), name: "fred Filled" });
+
+    const reloaded = await fastify.db.personRepository.findOneByOrFail({
+      id: fred.id,
+    });
+    expect(reloaded.lastName).toBe("Filled");
+  });
+
+  it("splits a new contact's name and falls back to the email's local part", async () => {
+    spyArrival();
+    await submit("own", { email: mail("multi"), name: "Anna van der Berg" });
+    await submit("own", { email: mail("blank"), name: "   " });
+
+    expect(
+      await fastify.db.personRepository.findOneByOrFail({
+        email: mail("multi"),
+      }),
+    ).toMatchObject({
+      firstName: "Anna",
+      middleName: "van der",
+      lastName: "Berg",
+    });
+    expect(
+      (
+        await fastify.db.personRepository.findOneByOrFail({
+          email: mail("blank"),
+        })
+      ).firstName,
+    ).toBe(`blank-${suffix}`);
   });
 
   it("a hidden (unclaimed) NGO only gets a PENDING membership", async () => {
