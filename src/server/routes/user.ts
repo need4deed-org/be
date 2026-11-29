@@ -77,7 +77,6 @@ import {
   lockActiveAdminIds,
   revokeApiKeys,
 } from "../utils/data/admin-account";
-import { connectVolunteerToAgent } from "../utils/data/connect-volunteer-to-agent";
 import { deactivateVolunteerProfile } from "../utils/data/deactivate-volunteer-profile";
 import { getActiveAgentMemberships } from "../utils/data/get-agent-memberships";
 import { pickRepresentativeMembership } from "../utils/data/get-agent-person-representative";
@@ -96,6 +95,33 @@ export default async function userRoutes(
   fastify: FastifyInstance,
   _options: FastifyPluginOptions,
 ) {
+  // the volunteer never confirmed sharing an existing profile with the NGO, so a coordinator decides
+  async function reportRegistrationLinkForExistingVolunteer(
+    volunteerId: number,
+    agentId: number,
+  ): Promise<void> {
+    try {
+      const agent = await findLinkableAgent(fastify, agentId);
+      if (!agent) {
+        return;
+      }
+      const owned = await fastify.db.volunteerRepository.existsBy({
+        id: volunteerId,
+        ownerAgentId: agent.id,
+      });
+      if (owned) {
+        return;
+      }
+      await fastify.notify.arrival(
+        `Volunteer ${volunteerId} already had a profile and signed up again through the registration link of ${agent.title} (id:${agent.id}); not connected to that NGO — connect them if they want it.`,
+      );
+    } catch (err) {
+      logger.warn(
+        `verify-email: registration-link report failed for volunteer ${volunteerId}: ${err instanceof Error ? err.message : err}`,
+      );
+    }
+  }
+
   fastify.get<{
     Querystring: QuerystringUserList;
     Reply: ReplyDataCount<ApiUserGet[]>;
@@ -409,21 +435,11 @@ export default async function userRoutes(
       if (user.role === UserRole.VOLUNTEER && user.personId) {
         const volunteerId = await getVolunteerIdByPersonId(user.personId);
         hasVolunteerProfile = volunteerId !== undefined;
-        const owner =
-          volunteerId !== undefined && decodedToken.ownerAgentId
-            ? await findLinkableAgent(fastify, decodedToken.ownerAgentId)
-            : null;
-        if (volunteerId !== undefined && owner) {
-          await connectVolunteerToAgent(
-            userRepository.manager,
+        if (volunteerId !== undefined && decodedToken.ownerAgentId) {
+          await reportRegistrationLinkForExistingVolunteer(
             volunteerId,
-            owner,
-            user.id,
-          ).catch((err) => {
-            logger.error(
-              `Failed to connect volunteer ${volunteerId} to agent ${owner.id} on verification: ${err instanceof Error ? err.message : err}`,
-            );
-          });
+            decodedToken.ownerAgentId,
+          );
         }
       }
 
