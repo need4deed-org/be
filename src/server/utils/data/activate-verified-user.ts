@@ -1,6 +1,10 @@
 import { randomBytes } from "crypto";
 import { EntityManager, IsNull } from "typeorm";
-import { AlreadyUsedTokenError, BadRequestError } from "../../../config";
+import {
+  AccountDeactivatedError,
+  AlreadyUsedTokenError,
+  BadRequestError,
+} from "../../../config";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
 import { hashPassword } from "../../../data/utils";
@@ -74,7 +78,7 @@ export async function activateVerifiedUser(
       throw new AlreadyUsedTokenError();
     }
     if (user.deactivatedAt) {
-      throw new BadRequestError("Account has been deactivated.");
+      throw new AccountDeactivatedError();
     }
 
     const person = user.personId

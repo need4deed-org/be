@@ -508,6 +508,7 @@ export default async function userRoutes(
         fastify.db.userRepository.manager,
         email,
         async (manager) => {
+          // the same answer for deactivated accounts: only login, after the password, may reveal it
           if (await manager.existsBy(User, { email })) {
             throw new PersonAlreadyRegisteredError();
           }
