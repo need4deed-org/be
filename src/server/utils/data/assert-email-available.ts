@@ -38,15 +38,24 @@ export async function reclaimPendingUser(
     return;
   }
 
+  await deletePendingUser(manager, existing, keepPersonId);
+}
+
+export async function deletePendingUser(
+  manager: EntityManager,
+  user: User,
+  keepPersonId?: number,
+): Promise<boolean> {
   const { affected } = await manager.delete(User, {
-    id: existing.id,
+    id: user.id,
     isActive: false,
     deactivatedAt: IsNull(),
   });
-  const person = existing.person;
+  const person = user.person;
   if (affected && person && person.id !== keepPersonId) {
-    await deletePersonIfCreatedWith(manager, person, existing);
+    await deletePersonIfCreatedWith(manager, person, user);
   }
+  return !!affected;
 }
 
 export async function deletePersonIfCreatedWith(
