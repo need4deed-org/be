@@ -84,6 +84,7 @@ import { pickRepresentativeMembership } from "../utils/data/get-agent-person-rep
 import { getVolunteerIdByPersonId } from "../utils/data/get-volunteer-id-by-person-id";
 import { isAgentDomainAllowed } from "../utils/data/is-agent-domain-allowed";
 import { resolveNgoRegistrationOwner } from "../utils/data/ngo-registration-token";
+import { notifyRegistrationLinkForExistingVolunteer } from "../utils/data/notify-registration-link-for-existing-volunteer";
 import { escapeLikePattern } from "../utils/data/person-name-ilike";
 import { revokeUserRefreshSessions } from "../utils/data/refresh-session";
 import { signLink } from "../utils/data/sign-link";
@@ -358,7 +359,12 @@ export default async function userRoutes(
           .send({ message: "Token is required for email verification." });
       }
 
-      let decodedToken: { id?: number; email: string; type?: string };
+      let decodedToken: {
+        id?: number;
+        email: string;
+        type?: string;
+        ownerAgentId?: number;
+      };
       try {
         decodedToken = await fastify.jwt.verify(token);
       } catch (error) {
@@ -399,8 +405,15 @@ export default async function userRoutes(
 
       let hasVolunteerProfile: boolean | undefined;
       if (user.role === UserRole.VOLUNTEER && user.personId) {
-        hasVolunteerProfile =
-          (await getVolunteerIdByPersonId(user.personId)) !== undefined;
+        const volunteerId = await getVolunteerIdByPersonId(user.personId);
+        hasVolunteerProfile = volunteerId !== undefined;
+        if (volunteerId !== undefined && decodedToken.ownerAgentId) {
+          void notifyRegistrationLinkForExistingVolunteer(
+            fastify,
+            volunteerId,
+            decodedToken.ownerAgentId,
+          );
+        }
       }
 
       const volunteerProfileFields =

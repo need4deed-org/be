@@ -5,7 +5,15 @@ import {
   UserRole,
 } from "need4deed-sdk";
 import { In } from "typeorm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import Deal from "../../../data/entity/deal.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import Agent from "../../../data/entity/opportunity/agent.entity";
@@ -412,5 +420,176 @@ describe("POST /user → verify-email → login", () => {
       expect((await register(`ip-limit-${i}`, { ip })).statusCode).toBe(201);
     }
     expect((await register("ip-limit-20", { ip })).statusCode).toBe(429);
+  });
+
+  describe("NGO registration link for an existing volunteer profile", () => {
+    let arrival: ReturnType<typeof vi.spyOn> | undefined;
+    const reportSettled = () => new Promise((done) => setTimeout(done, 300));
+
+    afterEach(() => {
+      arrival?.mockRestore();
+      arrival = undefined;
+    });
+
+    function spyArrival(fail = false) {
+      arrival = vi.spyOn(fastify.notify, "arrival");
+      if (fail) {
+        arrival.mockRejectedValue(new Error("slack down"));
+      } else {
+        arrival.mockResolvedValue(undefined);
+      }
+      return arrival;
+    }
+
+    async function verifyThroughLink(
+      name: string,
+      agentId: number,
+      prepare?: (volunteer: Volunteer) => Promise<unknown>,
+    ) {
+      const legacy = await savePerson(name);
+      const volunteer = await saveVolunteer(legacy);
+      const ngoToken = fastify.jwt.sign({ agentId, type: "ngo-registration" });
+      expect((await register(name, { ngoToken })).statusCode).toBe(201);
+      await prepare?.(volunteer);
+      const pending = await userOf(name);
+      const verified = await verify(
+        fastify.jwt.sign({
+          id: pending.id,
+          email: mail(name),
+          type: "verify",
+          ownerAgentId: agentId,
+        }),
+      );
+      expect(verified.statusCode).toBe(200);
+      expect(verified.json()).toMatchObject({ hasVolunteerProfile: true });
+      return volunteer;
+    }
+
+    const ownerOf = async (volunteerId: number) =>
+      (
+        await fastify.db.volunteerRepository.findOneByOrFail({
+          id: volunteerId,
+        })
+      ).ownerAgentId;
+
+    it("tells coordinators instead of connecting the volunteer", async () => {
+      const notice = spyArrival();
+      const agent = await saveAgent("report-existing");
+      const volunteer = await verifyThroughLink("report-existing", agent.id);
+
+      await vi.waitFor(() => expect(notice).toHaveBeenCalledTimes(1));
+      const [text] = notice.mock.calls[0] as [string];
+      expect(text).toContain(`Volunteer ${volunteer.id} (no owning NGO)`);
+      expect(text).toContain(`(id:${agent.id})`);
+      expect(text).not.toContain(mail("report-existing"));
+      expect(await ownerOf(volunteer.id)).toBeNull();
+    });
+
+    it("names the NGO that already owns the volunteer", async () => {
+      const notice = spyArrival();
+      const owner = await saveAgent("report-other-owner");
+      const agent = await saveAgent("report-other-link");
+      const volunteer = await verifyThroughLink("report-other", agent.id, (v) =>
+        fastify.db.volunteerRepository.update(
+          { id: v.id },
+          { ownerAgentId: owner.id },
+        ),
+      );
+      try {
+        await vi.waitFor(() => expect(notice).toHaveBeenCalledTimes(1));
+        expect(notice.mock.calls[0][0]).toContain(
+          `(owned by NGO id:${owner.id})`,
+        );
+        expect(await ownerOf(volunteer.id)).toBe(owner.id);
+      } finally {
+        await fastify.db.volunteerRepository.update(
+          { id: volunteer.id },
+          { ownerAgentId: null },
+        );
+      }
+    });
+
+    it("stays quiet for an NGO that has become inactive", async () => {
+      const notice = spyArrival();
+      const agent = await saveAgent("report-inactive");
+      await verifyThroughLink("report-inactive", agent.id, () =>
+        fastify.db.agentRepository.update(
+          { id: agent.id },
+          { engagementStatus: AgentEngagementStatusType.INACTIVE },
+        ),
+      );
+      await reportSettled();
+
+      expect(notice).not.toHaveBeenCalled();
+    });
+
+    it("stays quiet for the NGO that already owns the volunteer", async () => {
+      const notice = spyArrival();
+      const agent = await saveAgent("report-owner");
+      let volunteerId = 0;
+      try {
+        await verifyThroughLink("report-owner", agent.id, (v) => {
+          volunteerId = v.id;
+          return fastify.db.volunteerRepository.update(
+            { id: v.id },
+            { ownerAgentId: agent.id },
+          );
+        });
+        await reportSettled();
+
+        expect(notice).not.toHaveBeenCalled();
+      } finally {
+        await fastify.db.volunteerRepository.update(
+          { id: volunteerId },
+          { ownerAgentId: null },
+        );
+      }
+    });
+
+    it("stays quiet for an NGO the volunteer is already connected to", async () => {
+      const notice = spyArrival();
+      const agent = await saveAgent("report-linked");
+      let volunteerId = 0;
+      try {
+        await verifyThroughLink("report-linked", agent.id, (v) => {
+          volunteerId = v.id;
+          return fastify.db.volunteerRepository.query(
+            `INSERT INTO "public"."volunteer_agent_link" (volunteer_id, agent_id) VALUES ($1, $2)`,
+            [v.id, agent.id],
+          );
+        });
+        await reportSettled();
+
+        expect(notice).not.toHaveBeenCalled();
+      } finally {
+        await fastify.db.volunteerRepository.query(
+          `DELETE FROM "public"."volunteer_agent_link" WHERE volunteer_id = $1`,
+          [volunteerId],
+        );
+      }
+    });
+
+    it("still verifies when the notice fails", async () => {
+      const notice = spyArrival(true);
+      const agent = await saveAgent("report-fails");
+      await verifyThroughLink("report-fails", agent.id);
+
+      await vi.waitFor(() => expect(notice).toHaveBeenCalledTimes(1));
+      expect((await userOf("report-fails")).isActive).toBe(true);
+    });
+
+    it("stays quiet without an NGO in the verify token", async () => {
+      const notice = spyArrival();
+      const legacy = await savePerson("report-none");
+      await saveVolunteer(legacy);
+      expect((await register("report-none")).statusCode).toBe(201);
+      const verified = await verify(
+        verifyToken((await userOf("report-none")).id, "report-none"),
+      );
+      await reportSettled();
+
+      expect(verified.statusCode).toBe(200);
+      expect(notice).not.toHaveBeenCalled();
+    });
   });
 });
