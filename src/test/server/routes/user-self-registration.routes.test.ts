@@ -3,6 +3,7 @@ import {
   AgentEngagementStatusType,
   AgentRoleType,
   UserRole,
+  VolunteerAuditLogType,
 } from "need4deed-sdk";
 import { In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -134,6 +135,13 @@ describe("POST /user → verify-email → login", () => {
     });
     personIds.push(...users.map((user) => user.personId));
     await fastify.db.userRepository.delete({ email: In(emails) });
+    await fastify.db.volunteerAuditLogRepository.delete({
+      volunteerId: In(volunteerIds),
+    });
+    await fastify.db.volunteerRepository.manager.query(
+      `DELETE FROM "public"."volunteer_agent_link" WHERE volunteer_id = ANY($1)`,
+      [volunteerIds],
+    );
     await fastify.db.volunteerRepository.delete({ id: In(volunteerIds) });
     await fastify.db.dealRepository.delete({ id: In(dealIds) });
     await fastify.db.agentPersonRepository.delete({ agentId: In(agentIds) });
@@ -412,5 +420,136 @@ describe("POST /user → verify-email → login", () => {
       expect((await register(`ip-limit-${i}`, { ip })).statusCode).toBe(201);
     }
     expect((await register("ip-limit-20", { ip })).statusCode).toBe(429);
+  });
+
+  describe("NGO registration link for an existing volunteer profile", () => {
+    async function verifyThroughLink(
+      name: string,
+      agentId: number,
+      beforeVerify?: () => Promise<unknown>,
+    ) {
+      const legacy = await savePerson(name);
+      const volunteer = await saveVolunteer(legacy);
+      const ngoToken = fastify.jwt.sign({ agentId, type: "ngo-registration" });
+      expect((await register(name, { ngoToken })).statusCode).toBe(201);
+      const pending = await userOf(name);
+      await beforeVerify?.();
+      const verified = await verify(
+        fastify.jwt.sign({
+          id: pending.id,
+          email: mail(name),
+          type: "verify",
+          ownerAgentId: agentId,
+        }),
+      );
+      expect(verified.statusCode).toBe(200);
+      expect(verified.json()).toMatchObject({ hasVolunteerProfile: true });
+      return { volunteer, userId: pending.id };
+    }
+
+    const linksOf = (volunteerId: number): Promise<{ agent_id: number }[]> =>
+      fastify.db.volunteerRepository.manager.query(
+        `SELECT agent_id FROM "public"."volunteer_agent_link" WHERE volunteer_id = $1`,
+        [volunteerId],
+      );
+
+    const auditsOf = (volunteerId: number) =>
+      fastify.db.volunteerAuditLogRepository.findBy({
+        volunteerId,
+        type: VolunteerAuditLogType.AGENT_LINKED,
+      });
+
+    it("connects the volunteer to the NGO and logs it", async () => {
+      const agent = await saveAgent("link-existing");
+      const { volunteer, userId } = await verifyThroughLink(
+        "link-existing",
+        agent.id,
+      );
+
+      expect((await linksOf(volunteer.id)).map((l) => l.agent_id)).toEqual([
+        agent.id,
+      ]);
+      const audits = await auditsOf(volunteer.id);
+      expect(audits).toHaveLength(1);
+      expect(audits[0].actorUserId).toBe(userId);
+    });
+
+    it("doesn't log again when the volunteer is already connected", async () => {
+      const agent = await saveAgent("link-again");
+      const legacy = await savePerson("link-again");
+      const volunteer = await saveVolunteer(legacy);
+      await fastify.db.volunteerRepository.manager.query(
+        `INSERT INTO "public"."volunteer_agent_link" (volunteer_id, agent_id) VALUES ($1, $2)`,
+        [volunteer.id, agent.id],
+      );
+      const ngoToken = fastify.jwt.sign({
+        agentId: agent.id,
+        type: "ngo-registration",
+      });
+      expect((await register("link-again", { ngoToken })).statusCode).toBe(201);
+      const pending = await userOf("link-again");
+      await verify(
+        fastify.jwt.sign({
+          id: pending.id,
+          email: mail("link-again"),
+          type: "verify",
+          ownerAgentId: agent.id,
+        }),
+      );
+
+      expect(await linksOf(volunteer.id)).toHaveLength(1);
+      expect(await auditsOf(volunteer.id)).toHaveLength(0);
+    });
+
+    it("ignores an NGO that has become inactive", async () => {
+      const agent = await saveAgent("link-inactive");
+      const { volunteer } = await verifyThroughLink(
+        "link-inactive",
+        agent.id,
+        () =>
+          fastify.db.agentRepository.update(
+            { id: agent.id },
+            { engagementStatus: AgentEngagementStatusType.INACTIVE },
+          ),
+      );
+
+      expect(await linksOf(volunteer.id)).toHaveLength(0);
+    });
+
+    it("doesn't connect the NGO that already owns the volunteer", async () => {
+      const agent = await saveAgent("link-owner");
+      const legacy = await savePerson("link-owner");
+      const volunteer = await saveVolunteer(legacy);
+      await fastify.db.volunteerRepository.update(
+        { id: volunteer.id },
+        { ownerAgentId: agent.id },
+      );
+      expect((await register("link-owner")).statusCode).toBe(201);
+      const pending = await userOf("link-owner");
+      await verify(
+        fastify.jwt.sign({
+          id: pending.id,
+          email: mail("link-owner"),
+          type: "verify",
+          ownerAgentId: agent.id,
+        }),
+      );
+
+      expect(await linksOf(volunteer.id)).toHaveLength(0);
+      expect(await auditsOf(volunteer.id)).toHaveLength(0);
+      await fastify.db.volunteerRepository.update(
+        { id: volunteer.id },
+        { ownerAgentId: null },
+      );
+    });
+
+    it("does nothing without an NGO in the verify token", async () => {
+      const legacy = await savePerson("no-link");
+      const volunteer = await saveVolunteer(legacy);
+      expect((await register("no-link")).statusCode).toBe(201);
+      await verify(verifyToken((await userOf("no-link")).id, "no-link"));
+
+      expect(await linksOf(volunteer.id)).toHaveLength(0);
+    });
   });
 });
