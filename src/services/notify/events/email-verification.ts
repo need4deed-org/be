@@ -46,7 +46,7 @@ export async function sendEmailVerification(
       : "";
   const url = `${urlEmailVerification}/${token}${roleParam}`;
 
-  logger.debug(`sendEmailVerification: ${user.email}, url: ${url}`);
+  logger.debug(`sendEmailVerification: user ${user.id}`);
 
   const content = resolveFlatContent(await loader.load(), BUILTIN);
   const { subject, html, text } = fillTemplate(content, {

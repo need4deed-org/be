@@ -383,10 +383,23 @@ async function authRoutes(
       }
 
       const hashed = await hashPassword(newPassword);
-      await fastify.db.userRepository.manager.transaction(async (tx) => {
-        await tx.update(User, { id: user.id }, { password: hashed });
-        await revokeUserRefreshSessions(tx, user.id);
-      });
+      const updated = await fastify.db.userRepository.manager.transaction(
+        async (tx) => {
+          const { affected } = await tx.update(
+            User,
+            { id: user.id, password: user.password },
+            { password: hashed },
+          );
+          if (!affected) {
+            return false;
+          }
+          await revokeUserRefreshSessions(tx, user.id);
+          return true;
+        },
+      );
+      if (!updated) {
+        return reply.status(400).send({ message: TOKEN_ERROR_MESSAGE });
+      }
       logger.info(`Password set for user ${user.id} via reset-password`);
 
       return reply.status(200).send({

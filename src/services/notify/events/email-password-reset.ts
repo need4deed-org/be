@@ -1,8 +1,8 @@
-import { createHash } from "crypto";
 import type { JWT } from "@fastify/jwt";
 import { EmailTemplateName } from "need4deed-sdk";
 import { RESET_LIFESPAN_MS, urlPasswordReset } from "../../../config/constants";
 import type User from "../../../data/entity/user.entity";
+import { hmacSha256Hex } from "../../../data/utils/hash-token";
 import logger from "../../../logger";
 import { PASSWORD_RESET_BUILTIN as BUILTIN } from "../builtin-content";
 import { fillTemplate, resolveContent, resolveLocale } from "../email-template";
@@ -22,10 +22,10 @@ export function resetPasswordResetTemplateCache(): void {
 
 // ties a reset token to the password it replaces, so any password change voids it
 export function passwordFingerprint(passwordHash: string | undefined): string {
-  return createHash("sha256")
-    .update(passwordHash ?? "")
-    .digest("hex")
-    .slice(0, 16);
+  return hmacSha256Hex(process.env.JWT_SECRET ?? "", passwordHash ?? "").slice(
+    0,
+    16,
+  );
 }
 
 export function signPasswordResetToken(
@@ -55,7 +55,7 @@ export async function sendPasswordReset(
 
   const url = `${urlPasswordReset}?token=${encodeURIComponent(token)}`;
 
-  logger.debug(`sendPasswordReset: ${user.email}, url: ${url}`);
+  logger.debug(`sendPasswordReset: user ${user.id}`);
 
   const content = resolveContent(
     await loader.load(),

@@ -35,7 +35,7 @@ vi.mock("../../../data/utils", async () => {
 });
 
 function mockTransaction(fastify: FastifyInstance) {
-  const update = vi.fn().mockResolvedValue({});
+  const update = vi.fn().mockResolvedValue({ affected: 1 });
   vi.spyOn(fastify.db.userRepository.manager, "transaction").mockImplementation(
     (async (run: (tx: unknown) => Promise<unknown>) => run({ update })) as any,
   );

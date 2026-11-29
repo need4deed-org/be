@@ -64,6 +64,21 @@ describe("POST /auth/password-reset — single use", () => {
     expect((await reset(token, "new_password_2")).statusCode).toBe(400);
   });
 
+  it("accepts a token once even when it is sent twice at the same time", async () => {
+    const token = signPasswordResetToken(
+      fastify.jwt,
+      await makeUser("concurrent"),
+    );
+
+    const statuses = (
+      await Promise.all([reset(token), reset(token, "new_password_2")])
+    )
+      .map((res) => res.statusCode)
+      .sort();
+
+    expect(statuses).toEqual([200, 400]);
+  });
+
   it("voids the other token of a pair once one is used", async () => {
     const user = await makeUser("pair");
     const first = signPasswordResetToken(fastify.jwt, user);
