@@ -6,6 +6,7 @@ import {
 } from "need4deed-sdk";
 import { NotFoundError } from "../../config/error/fastify";
 import { idParamSchema } from "../schema";
+import { assertVolunteerVisible } from "../utils/pii/volunteer-visibility";
 
 export default async function appreciationRoutes(
   fastify: FastifyInstance,
@@ -48,6 +49,7 @@ export default async function appreciationRoutes(
       if (!appreciation) {
         throw new NotFoundError(`Appreciation with id:${id} not found.`);
       }
+      await assertVolunteerVisible(request, appreciation.volunteerId);
 
       const patch = { ...request.body };
       if (
@@ -102,6 +104,7 @@ export default async function appreciationRoutes(
       if (!appreciation) {
         throw new NotFoundError(`Appreciation with id:${id} not found.`);
       }
+      await assertVolunteerVisible(request, appreciation.volunteerId);
 
       await appreciationRepository.remove(appreciation);
 

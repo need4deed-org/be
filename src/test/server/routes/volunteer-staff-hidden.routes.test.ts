@@ -4,18 +4,32 @@ import {
   AgentMembershipStatus,
   AgentRoleType,
   AppreciationStatusType,
+  ContactMethodType,
+  ContactType,
+  EntityTableName,
+  EventN4DType,
+  OpportunityType,
+  OpportunityVolunteerStatusType,
   UserRole,
   VolunteerStateAppreciationType,
 } from "need4deed-sdk";
 import { In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accessCookieName } from "../../../config/constants";
+import Comment from "../../../data/entity/comment.entity";
+import Communication from "../../../data/entity/communication.entity";
 import Deal from "../../../data/entity/deal.entity";
+import EventN4DRegistration from "../../../data/entity/event/event-n4d-registration.entity";
+import EventN4D from "../../../data/entity/event/event.entity";
 import Address from "../../../data/entity/location/address.entity";
+import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
+import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import Agent from "../../../data/entity/opportunity/agent.entity";
+import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
+import Appreciation from "../../../data/entity/volunteer/appreciation.entity";
 import VolunteerAgentLink from "../../../data/entity/volunteer/volunteer-agent-link.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
@@ -391,6 +405,259 @@ describe("NGO-owned volunteers hidden from staff (be#1457)", () => {
       await fastify.db.volunteerRepository.update(volunteers.ownedByNgo.id, {
         ownerAgentId: ngo.id,
       });
+    });
+  });
+
+  describe("rows that belong to a hidden volunteer", () => {
+    let staffUser: User;
+    let opportunity: Opportunity;
+    let match: OpportunityVolunteer;
+    let event: EventN4D;
+    const ids = {} as Record<
+      | "hiddenComment"
+      | "platformComment"
+      | "appreciation"
+      | "activityLog"
+      | "communication"
+      | "registration",
+      number
+    >;
+
+    const call = (
+      method: "GET" | "POST" | "PATCH" | "DELETE",
+      url: string,
+      as: Caller = "admin",
+      payload?: object,
+    ) =>
+      fastify.inject({
+        method,
+        url,
+        payload,
+        cookies: { [accessCookieName]: cookies[as] },
+      });
+
+    beforeAll(async () => {
+      const manager = fastify.db.volunteerRepository.manager;
+      staffUser = await fastify.db.userRepository.findOneByOrFail({
+        email: `staff-hidden-admin-${suffix}@test.need4deed.org`,
+      });
+      const language = await fastify.db.languageRepository.findOneByOrFail({
+        isoCode: "de",
+      });
+      const comment = (volunteerId: number) =>
+        manager.save(
+          new Comment({
+            text: `Staff hidden note ${suffix}`,
+            entityType: EntityTableName.VOLUNTEER,
+            entityId: volunteerId,
+            userId: staffUser.id,
+            languageId: language.id,
+          }),
+        );
+      ids.hiddenComment = (await comment(volunteers.ownedByNgo.id)).id;
+      ids.platformComment = (await comment(volunteers.platform.id)).id;
+      ids.appreciation = (
+        await manager.save(
+          new Appreciation({
+            title: VolunteerStateAppreciationType.T_SHIRT,
+            status: AppreciationStatusType.PENDING,
+            volunteerId: volunteers.ownedByNgo.id,
+          }),
+        )
+      ).id;
+      opportunity = await fastify.db.opportunityRepository.save(
+        new Opportunity({
+          title: `Staff hidden opportunity ${suffix}`,
+          type: OpportunityType.REGULAR,
+          agentId: ngo.id,
+        }),
+      );
+      match = await fastify.db.opportunityVolunteerRepository.save(
+        new OpportunityVolunteer({
+          opportunityId: opportunity.id,
+          volunteerId: volunteers.ownedByNgo.id,
+          status: OpportunityVolunteerStatusType.MATCHED,
+        }),
+      );
+      ids.activityLog = (
+        await fastify.db.activityLogRepository.save(
+          new ActivityLog({
+            opportunityVolunteerId: match.id,
+            date: new Date(),
+            hours: 2,
+          }),
+        )
+      ).id;
+      ids.communication = (
+        await manager.save(
+          new Communication({
+            contactType: ContactType.CALL,
+            contactMethod: ContactMethodType.PHONE,
+            date: new Date(),
+            volunteerId: volunteers.ownedByNgo.id,
+            userId: staffUser.id,
+          }),
+        )
+      ).id;
+      event = await fastify.db.eventRepository.save(
+        new EventN4D({
+          isActive: true,
+          date: new Date(),
+          type: EventN4DType.PARTY,
+          address: "Elsenstraße 87, Berlin",
+          languageId: language.id,
+        }),
+      );
+      ids.registration = (
+        await fastify.db.eventN4DRegistrationRepository.save(
+          new EventN4DRegistration({
+            eventId: event.id,
+            fullName: "Staff Hidden",
+            email: `staff-hidden-reg-${suffix}@test.need4deed.org`,
+            numberOfPeople: 1,
+            volunteerId: volunteers.ownedByNgo.id,
+          }),
+        )
+      ).id;
+    });
+
+    afterAll(async () => {
+      const manager = fastify.db.volunteerRepository.manager;
+      await manager.delete(Comment, {
+        id: In([ids.hiddenComment, ids.platformComment]),
+      });
+      await manager.delete(Communication, { id: ids.communication });
+      await fastify.db.eventN4DRegistrationRepository.delete({
+        eventId: event.id,
+      });
+      await fastify.db.eventRepository.delete({ id: event.id });
+      await fastify.db.opportunityVolunteerRepository.delete({
+        opportunityId: opportunity.id,
+      });
+      await fastify.db.opportunityRepository.delete({ id: opportunity.id });
+    });
+
+    it.each<Caller>(["coordinator", "admin"])(
+      "leaves the hidden volunteer's comments out for %s",
+      async (as) => {
+        const listed = async (volunteerId: number) =>
+          (
+            (
+              await call(
+                "GET",
+                `/comment?entityType=volunteer&entityId=${volunteerId}`,
+                as,
+              )
+            ).json().data as { id: number }[]
+          ).map(({ id }) => id);
+        expect(await listed(volunteers.ownedByNgo.id)).toEqual([]);
+        expect(await listed(volunteers.platform.id)).toContain(
+          ids.platformComment,
+        );
+        expect(
+          (await call("GET", `/comment/${ids.hiddenComment}`, as)).statusCode,
+        ).toBe(404);
+        expect(
+          (await call("GET", `/comment/${ids.platformComment}`, as)).statusCode,
+        ).toBe(200);
+      },
+    );
+
+    it("404s writing comments on the hidden volunteer", async () => {
+      const created = await call("POST", "/comment", "coordinator", {
+        text: "note",
+        entityType: EntityTableName.VOLUNTEER,
+        entityId: volunteers.ownedByNgo.id,
+      });
+      expect([created.statusCode, created.json().message]).toEqual([
+        404,
+        `Volunteer (id:${volunteers.ownedByNgo.id}) not found.`,
+      ]);
+      expect(
+        (
+          await call("PATCH", `/comment/${ids.hiddenComment}`, "admin", {
+            text: "edited",
+          })
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (await call("DELETE", `/comment/${ids.hiddenComment}`)).statusCode,
+      ).toBe(404);
+    });
+
+    it("404s the hidden volunteer's appreciation, activity log and communication rows", async () => {
+      const responses = [
+        await call("PATCH", `/appreciation/${ids.appreciation}`, "admin", {
+          status: AppreciationStatusType.RECEIVED,
+        }),
+        await call("DELETE", `/appreciation/${ids.appreciation}`),
+        await call("PATCH", `/activity-log/${ids.activityLog}`, "admin", {
+          hours: 3,
+        }),
+        await call("DELETE", `/activity-log/${ids.activityLog}`),
+        await call("DELETE", `/communication/${ids.communication}`),
+        await call("GET", `/opportunity-volunteer/${match.id}/activity-log`),
+        await call(
+          "POST",
+          `/opportunity-volunteer/${match.id}/activity-log`,
+          "admin",
+          { date: "2026-11-01", hours: 1 },
+        ),
+      ];
+      expect(
+        responses.map((res) => [res.statusCode, res.json().message]),
+      ).toEqual(
+        responses.map(() => [
+          404,
+          `Volunteer (id:${volunteers.ownedByNgo.id}) not found.`,
+        ]),
+      );
+      expect(
+        await fastify.db.activityLogRepository.countBy({
+          opportunityVolunteerId: match.id,
+        }),
+      ).toBe(1);
+    });
+
+    it("404s creating, changing or removing the hidden volunteer's matches", async () => {
+      const responses = [
+        await call("POST", "/opportunity-volunteer", "coordinator", {
+          opportunityId: opportunity.id,
+          volunteerId: volunteers.ownedByNgo.id,
+          status: OpportunityVolunteerStatusType.PENDING,
+        }),
+        await call("PATCH", `/opportunity-volunteer/${match.id}`, "admin", {
+          status: OpportunityVolunteerStatusType.ACTIVE,
+        }),
+        await call("DELETE", `/opportunity-volunteer/${match.id}`),
+      ];
+      expect(
+        responses.map((res) => [res.statusCode, res.json().message]),
+      ).toEqual(
+        responses.map(() => [
+          404,
+          `Volunteer (id:${volunteers.ownedByNgo.id}) not found.`,
+        ]),
+      );
+      expect(
+        (
+          await fastify.db.opportunityVolunteerRepository.findOneByOrFail({
+            id: match.id,
+          })
+        ).status,
+      ).toBe(OpportunityVolunteerStatusType.MATCHED);
+    });
+
+    it("drops the hidden volunteer's id from event registrations", async () => {
+      const res = await call("GET", `/event/${event.id}/registrations`);
+      expect(res.statusCode).toBe(200);
+      const registration = (
+        res.json().data.registrations as {
+          id: number;
+          volunteerId: number | null;
+        }[]
+      ).find(({ id }) => id === ids.registration);
+      expect(registration?.volunteerId).toBeNull();
     });
   });
 

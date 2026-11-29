@@ -1,6 +1,6 @@
 import { FastifyRequest } from "fastify";
 import { UserRole } from "need4deed-sdk";
-import { FindOptionsWhere, Raw } from "typeorm";
+import { FindOptionsWhere, In, Raw } from "typeorm";
 import { NotFoundError } from "../../../config";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { isStaffRole } from "../data/is-staff-role";
@@ -71,6 +71,34 @@ export async function applyStaffVolunteerScope(
   }
 }
 
+export async function findHiddenFromStaff(
+  request: FastifyRequest,
+  volunteerIds: number[],
+): Promise<Set<number>> {
+  const scope = await resolveStaffVolunteerScope(request);
+  if (!scope || volunteerIds.length === 0) {
+    return new Set();
+  }
+  const volunteers = await request.server.db.volunteerRepository.find({
+    select: { id: true, ownerAgentId: true },
+    where: { id: In(volunteerIds) },
+  });
+  return new Set(
+    volunteers
+      .filter((volunteer) => isHiddenFromStaff(volunteer, scope))
+      .map(({ id }) => id),
+  );
+}
+
+export async function assertNotHiddenFromStaff(
+  request: FastifyRequest,
+  volunteerId: number,
+): Promise<void> {
+  if ((await findHiddenFromStaff(request, [volunteerId])).has(volunteerId)) {
+    throw new NotFoundError(`Volunteer (id:${volunteerId}) not found.`);
+  }
+}
+
 export function isVolunteerVisible(
   volunteer: VolunteerOwnership,
   visibility: CallerVisibility | null,
@@ -85,27 +113,34 @@ export function isVolunteerVisible(
   );
 }
 
-export async function assertVolunteerVisible(
+export async function isVolunteerVisibleToCaller(
   request: FastifyRequest,
   volunteerId: number,
-): Promise<void> {
+): Promise<boolean> {
   const [visibility, staffScope] = await Promise.all([
     resolveVolunteerVisibility(request),
     resolveStaffVolunteerScope(request),
   ]);
   if (!visibility && !staffScope) {
-    return;
+    return true;
   }
   const volunteer = await request.server.db.volunteerRepository.findOne({
     select: { id: true, ownerAgentId: true, personId: true },
     where: { id: volunteerId },
   });
-  const visible =
-    volunteer &&
-    (staffScope
-      ? !isHiddenFromStaff(volunteer, staffScope)
-      : isVolunteerVisible(volunteer, visibility));
-  if (!visible) {
+  if (!volunteer) {
+    return false;
+  }
+  return staffScope
+    ? !isHiddenFromStaff(volunteer, staffScope)
+    : isVolunteerVisible(volunteer, visibility);
+}
+
+export async function assertVolunteerVisible(
+  request: FastifyRequest,
+  volunteerId: number,
+): Promise<void> {
+  if (!(await isVolunteerVisibleToCaller(request, volunteerId))) {
     throw new NotFoundError(`Volunteer (id:${volunteerId}) not found.`);
   }
 }

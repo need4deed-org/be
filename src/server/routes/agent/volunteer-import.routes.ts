@@ -4,15 +4,11 @@ import {
   ApiVolunteerImportResult,
   UserRole,
 } from "need4deed-sdk";
-import { In } from "typeorm";
 import { idParamSchema, responseErrors } from "../../schema";
 import { ParamsId, ReplyData } from "../../types";
 import { assertAgentMemberOrStaffOr404 } from "../../utils/data/agent-membership";
 import { importOwnedVolunteers } from "../../utils/data/import-owned-volunteers";
-import {
-  isHiddenFromStaff,
-  resolveStaffVolunteerScope,
-} from "../../utils/pii/volunteer-visibility";
+import { findHiddenFromStaff } from "../../utils/pii/volunteer-visibility";
 
 const reportSchema = {
   type: "object",
@@ -27,21 +23,11 @@ async function stripVolunteerIdsHiddenFromStaff(
   request: FastifyRequest,
   report: ApiVolunteerImportResult,
 ): Promise<void> {
-  const staffScope = await resolveStaffVolunteerScope(request);
-  const ids = report.rows.flatMap(({ volunteerId }) =>
-    volunteerId === undefined ? [] : [volunteerId],
-  );
-  if (!staffScope || ids.length === 0) {
-    return;
-  }
-  const owners = await request.server.db.volunteerRepository.find({
-    select: { id: true, ownerAgentId: true },
-    where: { id: In(ids) },
-  });
-  const hidden = new Set(
-    owners
-      .filter((volunteer) => isHiddenFromStaff(volunteer, staffScope))
-      .map(({ id }) => id),
+  const hidden = await findHiddenFromStaff(
+    request,
+    report.rows.flatMap(({ volunteerId }) =>
+      volunteerId === undefined ? [] : [volunteerId],
+    ),
   );
   report.rows.forEach((row) => {
     if (row.volunteerId !== undefined && hidden.has(row.volunteerId)) {

@@ -22,6 +22,7 @@ import {
 } from "../schema";
 import { ParamsId, ReplyData, ReplyMessage } from "../types";
 import { findVolunteerIdByEmail } from "../utils/data/find-volunteer-id-by-email";
+import { unlinkVolunteersHiddenFromStaff } from "../utils/data/unlink-hidden-registration-volunteers";
 
 export default async function eventN4DRegistrationRoutes(
   fastify: FastifyInstance,
@@ -112,6 +113,7 @@ export default async function eventN4DRegistrationRoutes(
 
       registration.attended = request.body.attended;
       await repository.save(registration);
+      await unlinkVolunteersHiddenFromStaff(request, [registration]);
 
       return reply.status(200).send({
         message: `Registration id:${id} updated.`,
