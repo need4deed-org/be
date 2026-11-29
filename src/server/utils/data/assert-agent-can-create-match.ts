@@ -20,6 +20,11 @@ type Suggestion = Pick<
 >;
 type OwnedVolunteer = { callerAgentIds: number[]; ownerAgentId: number };
 
+const OWN_OPPORTUNITY_STATUSES = new Set([
+  OpportunityVolunteerStatusType.MATCHED,
+  OpportunityVolunteerStatusType.ACTIVE,
+]);
+
 const isInactive = (
   agent: Pick<Agent, "engagementStatus"> | null | undefined,
 ) => agent?.engagementStatus === AgentEngagementStatusType.INACTIVE;
@@ -85,7 +90,7 @@ async function reachesOpportunity(
   return sharing.includes(ownerAgentId) && sharing.includes(opportunityAgentId);
 }
 
-export async function assertAgentCanSuggest(
+export async function assertAgentCanCreateMatch(
   request: FastifyRequest,
   { opportunityId, volunteerId, status, emailNote }: Suggestion,
 ): Promise<void> {
@@ -102,7 +107,11 @@ export async function assertAgentCanSuggest(
   ) {
     throw new NotFoundError(`Opportunity (id:${opportunityId}) not found.`);
   }
-  if (status !== OpportunityVolunteerStatusType.PENDING) {
+  const isOwnOpportunity = owned.callerAgentIds.includes(opportunity.agentId);
+  if (
+    status !== OpportunityVolunteerStatusType.PENDING &&
+    !(isOwnOpportunity && OWN_OPPORTUNITY_STATUSES.has(status))
+  ) {
     throw new UnauthorizedError("Permission denied");
   }
   if (emailNote?.trim()) {
