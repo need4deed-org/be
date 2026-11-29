@@ -519,6 +519,26 @@ describe("POST /user — reclaims a pending (never-verified) User (be#1012)", ()
     expect(reloaded.firstName).toBe("Curated");
   });
 
+  it("rejects an active User's email with PersonAlreadyRegisteredError", async () => {
+    const email = `reclaim-active-${suffix}@example.com`;
+    emails.push(email);
+    const first = await register(email, "test_password");
+    expect(first.statusCode).toBe(201);
+    await fastify.db.userRepository.update(
+      { id: first.json().id },
+      { isActive: true },
+    );
+
+    const second = await register(email, "another_password");
+
+    expect(second.statusCode).toBe(400);
+    expect(second.json()).toMatchObject({
+      error: "PersonAlreadyRegisteredError",
+    });
+    const users = await fastify.db.userRepository.findBy({ email });
+    expect(users.map((u) => u.id)).toEqual([first.json().id]);
+  });
+
   it("does not reclaim a deactivated User", async () => {
     const email = `reclaim-deactivated-${suffix}@example.com`;
     emails.push(email);
@@ -531,7 +551,10 @@ describe("POST /user — reclaims a pending (never-verified) User (be#1012)", ()
 
     const second = await register(email, "another_password");
 
-    expect(second.statusCode).toBe(409);
+    expect(second.statusCode).toBe(400);
+    expect(second.json()).toMatchObject({
+      error: "PersonAlreadyRegisteredError",
+    });
     const users = await fastify.db.userRepository.findBy({ email });
     expect(users.map((u) => u.id)).toEqual([first.json().id]);
   });
