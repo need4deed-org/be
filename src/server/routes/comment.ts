@@ -494,6 +494,15 @@ export default async function commentRoutes(
           message: `No tag found for comment id:${id} on your person.`,
         });
       }
+      const target = await fastify.db.commentRepository.findOne({
+        select: { id: true, entityType: true, entityId: true },
+        where: { id },
+      });
+      if (target && !(await isCommentTargetVisible(request, target))) {
+        return reply
+          .status(404)
+          .send({ message: `Comment id:${id} not found.` });
+      }
 
       cp.readAt = new Date();
       await cpRepository.save(cp);

@@ -58,7 +58,10 @@ import {
   updateBackfilledColumn,
 } from "../../utils";
 import { getAgentTagCandidates } from "../../utils/data/get-agent-tag-candidates";
-import { assertNotNeed4deedWebsite } from "../../utils/data/need4deed-agent";
+import {
+  assertNotNeed4deedWebsite,
+  isNeed4deedWebsite,
+} from "../../utils/data/need4deed-agent";
 import { canTagAgents } from "../../utils/data/tag-agents";
 import { createAgent } from "../../utils/data/write-agent-registration";
 import { maskPii } from "../../utils/pii/mask";
@@ -344,7 +347,7 @@ export default async function agentRoutes(
         "Only active members of this agent can edit its organization details.",
       );
 
-      if (!isStaffRole(request.authUser?.role)) {
+      if (!isNeed4deedWebsite(agent.website)) {
         assertNotNeed4deedWebsite(request.body.website);
       }
 

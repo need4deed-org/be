@@ -3,10 +3,10 @@ import { EntityManager } from "typeorm";
 import { BadRequestError } from "../../../config";
 
 const NEED4DEED_HOST = "need4deed.org";
+const FOUND_RECHECK_MS = 10 * 60_000;
 const MISSING_RECHECK_MS = 60_000;
 
-let cachedNeed4deedAgentId: number | undefined;
-let missingCheckedAt: number | undefined;
+let cached: { id: number | null; checkedAt: number } | undefined;
 
 export function isNeed4deedWebsite(
   website: string | null | undefined,
@@ -42,22 +42,13 @@ export async function findNeed4deedAgentId(
 export async function getNeed4deedAgentId(
   request: FastifyRequest,
 ): Promise<number | null> {
-  if (cachedNeed4deedAgentId !== undefined) {
-    return cachedNeed4deedAgentId;
-  }
-  if (
-    missingCheckedAt !== undefined &&
-    Date.now() - missingCheckedAt < MISSING_RECHECK_MS
-  ) {
-    return null;
+  const maxAge = cached?.id === null ? MISSING_RECHECK_MS : FOUND_RECHECK_MS;
+  if (cached && Date.now() - cached.checkedAt < maxAge) {
+    return cached.id;
   }
   const id = await findNeed4deedAgentId(
     request.server.db.agentRepository.manager,
   );
-  if (id === null) {
-    missingCheckedAt = Date.now();
-  } else {
-    cachedNeed4deedAgentId = id;
-  }
+  cached = { id, checkedAt: Date.now() };
   return id;
 }

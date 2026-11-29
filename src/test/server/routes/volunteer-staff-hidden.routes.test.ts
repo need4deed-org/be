@@ -24,6 +24,7 @@ import EventN4D from "../../../data/entity/event/event.entity";
 import Address from "../../../data/entity/location/address.entity";
 import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
+import CommentPerson from "../../../data/entity/m2m/comment-person";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import OpportunityFeedback from "../../../data/entity/opportunity/opportunity-feedback.entity";
@@ -569,6 +570,36 @@ describe("NGO-owned volunteers hidden from staff (be#1457)", () => {
       },
     );
 
+    it("404s marking a tagged note on the hidden volunteer as read", async () => {
+      const tags =
+        fastify.db.commentRepository.manager.getRepository(CommentPerson);
+      await tags.save(
+        new CommentPerson({
+          commentId: ids.hiddenComment,
+          personId: staffUser.personId!,
+        }),
+      );
+      try {
+        const res = await call(
+          "PATCH",
+          `/comment/${ids.hiddenComment}/read`,
+          "admin",
+        );
+        expect(res.statusCode).toBe(404);
+        expect(res.body).not.toContain("Staff hidden note");
+        expect(
+          (
+            await tags.findOneByOrFail({
+              commentId: ids.hiddenComment,
+              personId: staffUser.personId!,
+            })
+          ).readAt ?? null,
+        ).toBeNull();
+      } finally {
+        await tags.delete({ commentId: ids.hiddenComment });
+      }
+    });
+
     it("404s writing comments on the hidden volunteer", async () => {
       const created = await call("POST", "/comment", "coordinator", {
         text: "note",
@@ -811,19 +842,22 @@ describe("NGO-owned volunteers hidden from staff (be#1457)", () => {
     });
   });
 
-  it("won't let an NGO member claim need4deed's website", async () => {
-    const res = await fastify.inject({
-      method: "PATCH",
-      url: `/agent/${ngo.id}`,
-      payload: { website: "https://www.need4deed.org/de" },
-      cookies: { [accessCookieName]: cookies.ngo },
-    });
-    expect(res.statusCode).toBe(400);
-    expect(
-      (await fastify.db.agentRepository.findOneByOrFail({ id: ngo.id }))
-        .website ?? null,
-    ).toBeNull();
-  });
+  it.each<Caller>(["ngo", "admin"])(
+    "won't let %s give another NGO need4deed's website",
+    async (as) => {
+      const res = await fastify.inject({
+        method: "PATCH",
+        url: `/agent/${ngo.id}`,
+        payload: { website: "https://www.need4deed.org/de" },
+        cookies: { [accessCookieName]: cookies[as] },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(
+        (await fastify.db.agentRepository.findOneByOrFail({ id: ngo.id }))
+          .website ?? null,
+      ).toBeNull();
+    },
+  );
 
   describe("GET /volunteer/map", () => {
     it.each<Caller>(["coordinator", "admin"])(

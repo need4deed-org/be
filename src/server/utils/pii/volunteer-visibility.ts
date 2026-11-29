@@ -128,10 +128,15 @@ export async function findPersonsHiddenFromStaff(
     select: { id: true, personId: true, ownerAgentId: true },
     where: { personId: In(personIds) },
   });
+  const visible = new Set(
+    volunteers
+      .filter((volunteer) => !isHiddenFromStaff(volunteer, scope))
+      .map(({ personId }) => personId),
+  );
   return new Set(
     volunteers
-      .filter((volunteer) => isHiddenFromStaff(volunteer, scope))
-      .map(({ personId }) => personId),
+      .map(({ personId }) => personId)
+      .filter((personId) => !visible.has(personId)),
   );
 }
 
