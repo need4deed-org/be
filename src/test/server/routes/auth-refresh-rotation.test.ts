@@ -29,6 +29,7 @@ import {
   rotateRefreshSession,
 } from "../../../server/utils/data/refresh-session";
 import { signRefreshToken } from "../../../server/utils/data/sign-refresh-token";
+import { signPasswordResetToken } from "../../../services/notify";
 
 describe("refresh-token rotation", () => {
   let fastify: FastifyInstance;
@@ -338,7 +339,7 @@ describe("refresh-token rotation", () => {
       method: "POST",
       url: "/auth/password-reset",
       payload: {
-        token: fastify.jwt.sign({ id: user.id, email, type: "reset" }),
+        token: signPasswordResetToken(fastify.jwt, user),
         newPassword: password,
       },
     });

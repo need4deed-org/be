@@ -21,6 +21,7 @@ import {
   BadRequestError,
   InvalidOrganizationEmailError,
   NotFoundError,
+  PersonAlreadyRegisteredError,
   UnauthenticatedError,
   UnauthorizedError,
 } from "../../config";
@@ -507,6 +508,9 @@ export default async function userRoutes(
         fastify.db.userRepository.manager,
         email,
         async (manager) => {
+          if (await manager.existsBy(User, { email })) {
+            throw new PersonAlreadyRegisteredError();
+          }
           const person = await resolveSelfRegistrationPerson(
             manager.getRepository(Person),
             email,
