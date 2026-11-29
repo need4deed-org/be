@@ -7,6 +7,7 @@ import {
   OpportunityType,
   OpportunityVolunteerStatusType,
   UserRole,
+  VolunteerStateEngagementType,
 } from "need4deed-sdk";
 import { In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -42,7 +43,9 @@ type VolunteerKey =
   | "dormant"
   | "platform"
   | "withdrawn"
-  | "inactivePeer";
+  | "inactivePeer"
+  | "linkedMatched"
+  | "linkedActive";
 
 const AGENTS: Record<
   AgentKey,
@@ -73,6 +76,7 @@ describe("NGO suggests its own volunteers (be#1316)", () => {
   const persons: Person[] = [];
   const deals: Deal[] = [];
   const cookies = {} as Record<Caller, string>;
+  const userIds = {} as Record<Caller, number>;
   const extraOpportunityIds: number[] = [];
   let suggestionsSent = 0;
 
@@ -92,6 +96,27 @@ describe("NGO suggests its own volunteers (be#1316)", () => {
         status,
       },
     });
+
+  const savePastOpportunity = async () => {
+    const deal = await fastify.db.dealRepository.save(
+      new Deal({
+        type: DealType.OPPORTUNITY,
+        postcodeId: deals[0].postcodeId,
+      }),
+    );
+    deals.push(deal);
+    const past = await fastify.db.opportunityRepository.save(
+      new Opportunity({
+        title: `Suggest Opportunity past ${suffix}`,
+        type: OpportunityType.REGULAR,
+        status: OpportunityStatusType.PAST,
+        agentId: agents.home.id,
+        dealId: deal.id,
+      }),
+    );
+    extraOpportunityIds.push(past.id);
+    return past;
+  };
 
   const expectSuggested = async (
     as: Caller,
@@ -160,7 +185,7 @@ describe("NGO suggests its own volunteers (be#1316)", () => {
       );
       persons.push(person);
       const email = `suggest-${caller}-${suffix}@test.need4deed.org`;
-      await fastify.db.userRepository.save(
+      const user = await fastify.db.userRepository.save(
         new User({
           email,
           password: pwHash,
@@ -170,6 +195,7 @@ describe("NGO suggests its own volunteers (be#1316)", () => {
           personId: person.id,
         }),
       );
+      userIds[caller] = user.id;
       if (caller !== "coordinator") {
         for (const agentKey of MEMBERSHIPS[caller]) {
           await fastify.db.agentPersonRepository.save(
@@ -199,6 +225,8 @@ describe("NGO suggests its own volunteers (be#1316)", () => {
       platform: null,
       withdrawn: agents.home.id,
       inactivePeer: agents.inactivePeer.id,
+      linkedMatched: agents.home.id,
+      linkedActive: agents.home.id,
     };
     for (const [key, ownerAgentId] of Object.entries(owners) as [
       VolunteerKey,
@@ -221,6 +249,9 @@ describe("NGO suggests its own volunteers (be#1316)", () => {
   afterAll(async () => {
     vi.restoreAllMocks();
     const volunteerIds = Object.values(volunteers).map(({ id }) => id);
+    await fastify.db.volunteerAuditLogRepository.delete({
+      volunteerId: In(volunteerIds),
+    });
     await fastify.db.communicationRepository.delete({
       volunteerId: In(volunteerIds),
     });
@@ -278,16 +309,6 @@ describe("NGO suggests its own volunteers (be#1316)", () => {
     expect((await suggest("home", "peer", "home")).statusCode).toBe(404);
   });
 
-  it("403s any status other than a suggestion", async () => {
-    const res = await suggest(
-      "home",
-      "home",
-      "home",
-      OpportunityVolunteerStatusType.MATCHED,
-    );
-    expect(res.statusCode).toBe(403);
-  });
-
   it("403s members of an inactive NGO", async () => {
     expect((await suggest("dormant", "dormant", "dormant")).statusCode).toBe(
       403,
@@ -320,23 +341,7 @@ describe("NGO suggests its own volunteers (be#1316)", () => {
   });
 
   it("400s an opportunity that is no longer open", async () => {
-    const deal = await fastify.db.dealRepository.save(
-      new Deal({
-        type: DealType.OPPORTUNITY,
-        postcodeId: deals[0].postcodeId,
-      }),
-    );
-    deals.push(deal);
-    const past = await fastify.db.opportunityRepository.save(
-      new Opportunity({
-        title: `Suggest Opportunity past ${suffix}`,
-        type: OpportunityType.REGULAR,
-        status: OpportunityStatusType.PAST,
-        agentId: agents.home.id,
-        dealId: deal.id,
-      }),
-    );
-    extraOpportunityIds.push(past.id);
+    const past = await savePastOpportunity();
     const res = await fastify.inject({
       method: "POST",
       url: "/opportunity-volunteer",
@@ -352,6 +357,86 @@ describe("NGO suggests its own volunteers (be#1316)", () => {
 
   it("keeps letting a coordinator suggest any volunteer anywhere", async () => {
     await expectSuggested("coordinator", "platform", "closed");
+  });
+
+  describe("linking its own volunteer to its own opportunity (be#1455)", () => {
+    const { MATCHED, ACTIVE, PAST } = OpportunityVolunteerStatusType;
+
+    const expectLinked = async (
+      volunteer: VolunteerKey,
+      status: OpportunityVolunteerStatusType,
+    ) => {
+      const res = await suggest("home", volunteer, "home", status);
+      expect(res.statusCode).toBe(201);
+      const volunteerId = volunteers[volunteer].id;
+      const match = await fastify.db.opportunityVolunteerRepository.findOneBy({
+        volunteerId,
+        opportunityId: opportunities.home.id,
+      });
+      expect(match?.status).toBe(status);
+      const created = await fastify.db.volunteerAuditLogRepository.find({
+        where: { volunteerId, type: "opportunity_status_changed" },
+      });
+      expect(created.at(-1)?.detail).toContain(opportunities.home.title);
+      expect(created.at(-1)?.actorUserId).toBe(userIds.home);
+      expect(fastify.notify.emailSuggestion).toHaveBeenCalledTimes(
+        suggestionsSent,
+      );
+      return fastify.db.volunteerRepository.findOneByOrFail({
+        id: volunteerId,
+      });
+    };
+
+    it("creates it as matched without a suggestion email", async () => {
+      await expectLinked("linkedMatched", MATCHED);
+    });
+
+    it("creates it as active, and the volunteer becomes active", async () => {
+      const volunteer = await expectLinked("linkedActive", ACTIVE);
+      expect(volunteer.statusEngagement).toBe(
+        VolunteerStateEngagementType.ACTIVE,
+      );
+    });
+
+    it("403s past", async () => {
+      expect((await suggest("home", "home", "home", PAST)).statusCode).toBe(
+        403,
+      );
+    });
+
+    it("403s matched on a sharing NGO's opportunity", async () => {
+      const res = await suggest("home", "linkedMatched", "peer", MATCHED);
+      expect(res.statusCode).toBe(403);
+    });
+
+    it("404s matched for a platform volunteer or another NGO's volunteer", async () => {
+      expect(
+        (await suggest("home", "platform", "home", MATCHED)).statusCode,
+      ).toBe(404);
+      expect((await suggest("home", "peer", "home", ACTIVE)).statusCode).toBe(
+        404,
+      );
+    });
+
+    it("403s members of an inactive NGO", async () => {
+      const res = await suggest("dormant", "dormant", "dormant", MATCHED);
+      expect(res.statusCode).toBe(403);
+    });
+
+    it("400s an opportunity that is no longer open", async () => {
+      const past = await savePastOpportunity();
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/opportunity-volunteer",
+        cookies: { [accessCookieName]: cookies.home },
+        payload: {
+          volunteerId: volunteers.home.id,
+          opportunityId: past.id,
+          status: MATCHED,
+        },
+      });
+      expect(res.statusCode).toBe(400);
+    });
   });
 
   describe("withdrawing a suggestion to another NGO's opportunity", () => {
