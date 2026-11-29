@@ -181,4 +181,27 @@ describe("pruneUnverifiedRegistrations", () => {
       }),
     ).toBe(3);
   });
+
+  it("keeps a stale unverified user without a Person", async () => {
+    const user = await fastify.db.userRepository.save(
+      new User({
+        email: `prune-no-person-${suffix}@example.com`,
+        password: await hashPassword("test_password"),
+        role: UserRole.AGENT,
+        isActive: false,
+        language: "en",
+        timezone: "CET",
+      }),
+    );
+    userIds.push(user.id);
+    await fastify.db.userRepository.update(
+      { id: user.id },
+      { createdAt: stale() },
+    );
+
+    expect(
+      await pruneUnverifiedRegistrations(fastify, { userIds: [user.id] }),
+    ).toBe(0);
+    expect(await userExists(user.id)).toBe(true);
+  });
 });
