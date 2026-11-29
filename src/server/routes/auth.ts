@@ -12,6 +12,7 @@ import {
 import User from "../../data/entity/user.entity";
 import { hashPassword } from "../../data/utils";
 import logger from "../../logger";
+import { passwordFingerprint } from "../../services/notify";
 import { responseSchema } from "../schema";
 import { responseErrors } from "../schema/responseErrors";
 import {
@@ -351,7 +352,13 @@ async function authRoutes(
       const { token, newPassword } = request.body;
       const TOKEN_ERROR_MESSAGE = "Invalid reset token.";
 
-      let payload: { id: number; email: string; type?: string; iat?: number };
+      let payload: {
+        id: number;
+        email: string;
+        type?: string;
+        iat?: number;
+        pwd?: string;
+      };
       try {
         payload = await fastify.jwt.verify(token);
       } catch {
@@ -369,16 +376,31 @@ async function authRoutes(
         !user ||
         user.email !== payload.email ||
         user.deactivatedAt ||
-        isIssuedBeforeCutoff(user, payload.iat)
+        isIssuedBeforeCutoff(user, payload.iat) ||
+        !user.password ||
+        payload.pwd !== passwordFingerprint(user.password)
       ) {
         return reply.status(400).send({ message: TOKEN_ERROR_MESSAGE });
       }
 
       const hashed = await hashPassword(newPassword);
-      await fastify.db.userRepository.manager.transaction(async (tx) => {
-        await tx.update(User, { id: user.id }, { password: hashed });
-        await revokeUserRefreshSessions(tx, user.id);
-      });
+      const updated = await fastify.db.userRepository.manager.transaction(
+        async (tx) => {
+          const { affected } = await tx.update(
+            User,
+            { id: user.id, password: user.password },
+            { password: hashed },
+          );
+          if (!affected) {
+            return false;
+          }
+          await revokeUserRefreshSessions(tx, user.id);
+          return true;
+        },
+      );
+      if (!updated) {
+        return reply.status(400).send({ message: TOKEN_ERROR_MESSAGE });
+      }
       logger.info(`Password set for user ${user.id} via reset-password`);
 
       return reply.status(200).send({
