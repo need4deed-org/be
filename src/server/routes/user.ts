@@ -37,7 +37,6 @@ import {
   serializeUserToMeDTO,
 } from "../../services/dto/dto-user";
 import { signPasswordResetToken } from "../../services/notify";
-import { escapeMrkdwn } from "../../services/notify/transports/slack-email";
 import { idParamSchema, responseSchema, userListQuerySchema } from "../schema";
 import { ApiErrorReply, responseErrors } from "../schema/responseErrors";
 import {
@@ -83,10 +82,8 @@ import { getActiveAgentMemberships } from "../utils/data/get-agent-memberships";
 import { pickRepresentativeMembership } from "../utils/data/get-agent-person-representative";
 import { getVolunteerIdByPersonId } from "../utils/data/get-volunteer-id-by-person-id";
 import { isAgentDomainAllowed } from "../utils/data/is-agent-domain-allowed";
-import {
-  findLinkableAgent,
-  resolveNgoRegistrationOwner,
-} from "../utils/data/ngo-registration-token";
+import { resolveNgoRegistrationOwner } from "../utils/data/ngo-registration-token";
+import { notifyRegistrationLinkForExistingVolunteer } from "../utils/data/notify-registration-link-for-existing-volunteer";
 import { escapeLikePattern } from "../utils/data/person-name-ilike";
 import { revokeUserRefreshSessions } from "../utils/data/refresh-session";
 import { signLink } from "../utils/data/sign-link";
@@ -96,41 +93,6 @@ export default async function userRoutes(
   fastify: FastifyInstance,
   _options: FastifyPluginOptions,
 ) {
-  // the volunteer never confirmed sharing an existing profile with the NGO, so a coordinator decides
-  async function reportRegistrationLinkForExistingVolunteer(
-    volunteerId: number,
-    agentId: number,
-  ): Promise<void> {
-    try {
-      const agent = await findLinkableAgent(fastify, agentId);
-      if (!agent) {
-        return;
-      }
-      const volunteer = await fastify.db.volunteerRepository.findOne({
-        where: { id: volunteerId },
-        select: { id: true, ownerAgentId: true },
-      });
-      const [{ linked }] = await fastify.db.volunteerRepository.query(
-        `SELECT EXISTS (SELECT 1 FROM "public"."volunteer_agent_link"
-          WHERE volunteer_id = $1 AND agent_id = $2) AS linked`,
-        [volunteerId, agent.id],
-      );
-      if (!volunteer || volunteer.ownerAgentId === agent.id || linked) {
-        return;
-      }
-      const owner = volunteer.ownerAgentId
-        ? `owned by NGO id:${volunteer.ownerAgentId}`
-        : "no owning NGO";
-      await fastify.notify.arrival(
-        `Volunteer ${volunteerId} (${owner}) already had a profile and signed up again through the registration link of ${escapeMrkdwn(agent.title)} (id:${agent.id}); not connected to that NGO — connect them if they want it.`,
-      );
-    } catch (err) {
-      logger.warn(
-        `verify-email: registration-link report failed for volunteer ${volunteerId}: ${err instanceof Error ? err.message : err}`,
-      );
-    }
-  }
-
   fastify.get<{
     Querystring: QuerystringUserList;
     Reply: ReplyDataCount<ApiUserGet[]>;
@@ -445,7 +407,8 @@ export default async function userRoutes(
         const volunteerId = await getVolunteerIdByPersonId(user.personId);
         hasVolunteerProfile = volunteerId !== undefined;
         if (volunteerId !== undefined && decodedToken.ownerAgentId) {
-          void reportRegistrationLinkForExistingVolunteer(
+          void notifyRegistrationLinkForExistingVolunteer(
+            fastify,
             volunteerId,
             decodedToken.ownerAgentId,
           );
