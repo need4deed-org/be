@@ -40,6 +40,10 @@ import {
   removeUnsentEmailLog,
 } from "../../utils/data/log-email-communication";
 import { deleteMatch } from "../../utils/data/sync-volunteer-engagement";
+import {
+  assertNotHiddenFromStaff,
+  assertVolunteerVisible,
+} from "../../utils/pii/volunteer-visibility";
 
 type MatchEmailOutcome = "sent" | "already-sent" | "no-match";
 
@@ -286,6 +290,7 @@ async function assertCanChangeMatch(
 ): Promise<void> {
   if (request.authUser?.role !== UserRole.AGENT) {
     assertCoordinator(request);
+    await assertVolunteerVisible(request, ov.volunteerId);
     return;
   }
   const opportunity = await fastify.db.opportunityRepository.findOne({
@@ -350,6 +355,8 @@ export default async function m2mOpportunityVolunteerRoutes(
 
       if (request.authUser?.role === UserRole.AGENT) {
         await assertAgentCanSuggest(request, request.body);
+      } else {
+        await assertNotHiddenFromStaff(request, volunteerId);
       }
 
       if (
