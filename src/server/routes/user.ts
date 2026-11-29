@@ -37,6 +37,7 @@ import {
   serializeUserToMeDTO,
 } from "../../services/dto/dto-user";
 import { signPasswordResetToken } from "../../services/notify";
+import { escapeMrkdwn } from "../../services/notify/transports/slack-email";
 import { idParamSchema, responseSchema, userListQuerySchema } from "../schema";
 import { ApiErrorReply, responseErrors } from "../schema/responseErrors";
 import {
@@ -105,15 +106,23 @@ export default async function userRoutes(
       if (!agent) {
         return;
       }
-      const owned = await fastify.db.volunteerRepository.existsBy({
-        id: volunteerId,
-        ownerAgentId: agent.id,
+      const volunteer = await fastify.db.volunteerRepository.findOne({
+        where: { id: volunteerId },
+        select: { id: true, ownerAgentId: true },
       });
-      if (owned) {
+      const [{ linked }] = await fastify.db.volunteerRepository.query(
+        `SELECT EXISTS (SELECT 1 FROM "public"."volunteer_agent_link"
+          WHERE volunteer_id = $1 AND agent_id = $2) AS linked`,
+        [volunteerId, agent.id],
+      );
+      if (!volunteer || volunteer.ownerAgentId === agent.id || linked) {
         return;
       }
+      const owner = volunteer.ownerAgentId
+        ? `owned by NGO id:${volunteer.ownerAgentId}`
+        : "no owning NGO";
       await fastify.notify.arrival(
-        `Volunteer ${volunteerId} already had a profile and signed up again through the registration link of ${agent.title} (id:${agent.id}); not connected to that NGO — connect them if they want it.`,
+        `Volunteer ${volunteerId} (${owner}) already had a profile and signed up again through the registration link of ${escapeMrkdwn(agent.title)} (id:${agent.id}); not connected to that NGO — connect them if they want it.`,
       );
     } catch (err) {
       logger.warn(
@@ -436,7 +445,7 @@ export default async function userRoutes(
         const volunteerId = await getVolunteerIdByPersonId(user.personId);
         hasVolunteerProfile = volunteerId !== undefined;
         if (volunteerId !== undefined && decodedToken.ownerAgentId) {
-          await reportRegistrationLinkForExistingVolunteer(
+          void reportRegistrationLinkForExistingVolunteer(
             volunteerId,
             decodedToken.ownerAgentId,
           );
