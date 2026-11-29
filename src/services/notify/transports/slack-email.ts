@@ -48,7 +48,7 @@ function field(label: string, value: string) {
   return { type: "mrkdwn", text: `*${label}*\n${escapeMrkdwn(value)}` };
 }
 
-function escapeMrkdwn(text: string): string {
+export function escapeMrkdwn(text: string): string {
   return text
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
