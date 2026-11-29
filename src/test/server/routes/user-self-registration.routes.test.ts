@@ -488,7 +488,7 @@ describe("POST /user → verify-email → login", () => {
       });
       expect((await register("link-again", { ngoToken })).statusCode).toBe(201);
       const pending = await userOf("link-again");
-      await verify(
+      const verified = await verify(
         fastify.jwt.sign({
           id: pending.id,
           email: mail("link-again"),
@@ -497,6 +497,7 @@ describe("POST /user → verify-email → login", () => {
         }),
       );
 
+      expect(verified.statusCode).toBe(200);
       expect(await linksOf(volunteer.id)).toHaveLength(1);
       expect(await auditsOf(volunteer.id)).toHaveLength(0);
     });
@@ -526,7 +527,7 @@ describe("POST /user → verify-email → login", () => {
       );
       expect((await register("link-owner")).statusCode).toBe(201);
       const pending = await userOf("link-owner");
-      await verify(
+      const verified = await verify(
         fastify.jwt.sign({
           id: pending.id,
           email: mail("link-owner"),
@@ -535,12 +536,41 @@ describe("POST /user → verify-email → login", () => {
         }),
       );
 
+      expect(verified.statusCode).toBe(200);
       expect(await linksOf(volunteer.id)).toHaveLength(0);
       expect(await auditsOf(volunteer.id)).toHaveLength(0);
       await fastify.db.volunteerRepository.update(
         { id: volunteer.id },
         { ownerAgentId: null },
       );
+    });
+
+    it("still verifies when connecting to the NGO fails", async () => {
+      const agent = await saveAgent("link-fails");
+      const manager = fastify.db.userRepository.manager;
+      const transaction = manager.transaction.bind(manager);
+      let calls = 0;
+      const failLinkTransaction = () =>
+        vi.spyOn(manager, "transaction").mockImplementation(((
+          ...args: Parameters<typeof manager.transaction>
+        ) => {
+          calls += 1;
+          return calls === 2
+            ? Promise.reject(new Error("link failed"))
+            : (transaction as (...a: unknown[]) => Promise<unknown>)(...args);
+        }) as typeof manager.transaction);
+      try {
+        const { volunteer } = await verifyThroughLink(
+          "link-fails",
+          agent.id,
+          async () => failLinkTransaction(),
+        );
+        expect(calls).toBe(2);
+        expect(await linksOf(volunteer.id)).toHaveLength(0);
+        expect((await userOf("link-fails")).isActive).toBe(true);
+      } finally {
+        vi.mocked(manager.transaction).mockRestore?.();
+      }
     });
 
     it("does nothing without an NGO in the verify token", async () => {

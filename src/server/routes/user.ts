@@ -419,7 +419,11 @@ export default async function userRoutes(
             volunteerId,
             owner,
             user.id,
-          );
+          ).catch((err) => {
+            logger.error(
+              `Failed to connect volunteer ${volunteerId} to agent ${owner.id} on verification: ${err instanceof Error ? err.message : err}`,
+            );
+          });
         }
       }
 

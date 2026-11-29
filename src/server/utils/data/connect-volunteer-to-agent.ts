@@ -1,6 +1,7 @@
 import { VolunteerAuditLogType } from "need4deed-sdk";
 import { EntityManager } from "typeorm";
 import Agent from "../../../data/entity/opportunity/agent.entity";
+import VolunteerAgentLink from "../../../data/entity/volunteer/volunteer-agent-link.entity";
 import VolunteerAuditLog from "../../../data/entity/volunteer/volunteer-audit-log.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 
@@ -18,14 +19,15 @@ export async function connectVolunteerToAgent(
     if (owned) {
       return false;
     }
-    const inserted: unknown[] = await tx.query(
-      `INSERT INTO "public"."volunteer_agent_link" (volunteer_id, agent_id)
-       VALUES ($1, $2)
-       ON CONFLICT DO NOTHING
-       RETURNING volunteer_id`,
-      [volunteerId, agent.id],
-    );
-    if (!inserted.length) {
+    const { raw } = await tx
+      .createQueryBuilder()
+      .insert()
+      .into(VolunteerAgentLink)
+      .values({ volunteerId, agentId: agent.id })
+      .orIgnore()
+      .returning(["volunteer_id"])
+      .execute();
+    if (!(raw as unknown[]).length) {
       return false;
     }
     await tx.insert(
