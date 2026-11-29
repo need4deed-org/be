@@ -26,6 +26,7 @@ import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import Agent from "../../../data/entity/opportunity/agent.entity";
+import OpportunityFeedback from "../../../data/entity/opportunity/opportunity-feedback.entity";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
@@ -646,6 +647,104 @@ describe("NGO-owned volunteers hidden from staff (be#1457)", () => {
           })
         ).status,
       ).toBe(OpportunityVolunteerStatusType.MATCHED);
+    });
+
+    const isMasked = (name: string) =>
+      !name.includes(searchTerm) && /^[a-z]\*\*\*( [a-z]\*\*\*)*$/.test(name);
+
+    it.each<Caller>(["coordinator", "admin"])(
+      "masks the hidden volunteer in match lists for %s, keeping the row",
+      async (as) => {
+        const forOpportunity = (
+          await call(
+            "GET",
+            `/opportunity/${opportunity.id}/volunteer-linked`,
+            as,
+          )
+        ).json().data as { volunteerId: number; name: string }[];
+        const forAgent = (
+          await call("GET", `/agent/${ngo.id}/volunteer-linked`, as)
+        ).json().data as { volunteerId: number; name: string }[];
+        for (const rows of [forOpportunity, forAgent]) {
+          const row = rows.find(
+            ({ volunteerId }) => volunteerId === volunteers.ownedByNgo.id,
+          );
+          expect(row && isMasked(row.name)).toBe(true);
+        }
+
+        const opportunities = (
+          await call("GET", `/agent/${ngo.id}/opportunity-linked`, as)
+        ).json().data as {
+          id: number;
+          volunteers: { volunteerId: number; name: string }[];
+        }[];
+        const linked = opportunities
+          .find(({ id }) => id === opportunity.id)
+          ?.volunteers.find(
+            ({ volunteerId }) => volunteerId === volunteers.ownedByNgo.id,
+          );
+        expect(linked && isMasked(linked.name)).toBe(true);
+
+        const listed = (
+          await call(
+            "GET",
+            `/opportunity?limit=100&filter[search]=${encodeURIComponent(`Staff hidden opportunity ${suffix}`)}`,
+            as,
+          )
+        ).json().data as { id: number; volunteerNames: string[] }[];
+        const names = listed.find(
+          ({ id }) => id === opportunity.id,
+        )?.volunteerNames;
+        expect(names).toHaveLength(1);
+        expect(isMasked(names![0])).toBe(true);
+      },
+    );
+
+    it("keeps the volunteer's name in the NGO's own match list", async () => {
+      const rows = (
+        await call(
+          "GET",
+          `/opportunity/${opportunity.id}/volunteer-linked`,
+          "ngo",
+        )
+      ).json().data as { volunteerId: number; name: string }[];
+      expect(
+        rows.find(({ volunteerId }) => volunteerId === volunteers.ownedByNgo.id)
+          ?.name,
+      ).toContain(searchTerm);
+    });
+
+    it("masks the hidden volunteer's feedback for staff", async () => {
+      const volunteerUser = await fastify.db.userRepository.save(
+        new User({
+          email: `staff-hidden-owned-${suffix}@test.need4deed.org`,
+          password: "",
+          role: UserRole.VOLUNTEER,
+          isActive: true,
+          personId: volunteers.ownedByNgo.personId,
+        }),
+      );
+      const feedback = await fastify.db.opportunityFeedbackRepository.save(
+        new OpportunityFeedback({
+          opportunityId: opportunity.id,
+          authorUserId: volunteerUser.id,
+          text: `Great place ${suffix}`,
+        }),
+      );
+      try {
+        const rows = (
+          await call("GET", `/opportunity/${opportunity.id}/feedback`, "admin")
+        ).json().data as { id: number; text: string }[];
+        const entry = rows.find(({ id }) => id === feedback.id);
+        expect(entry).toBeDefined();
+        expect(JSON.stringify(entry)).not.toContain(searchTerm);
+        expect(entry!.text).not.toContain(`Great place`);
+      } finally {
+        await fastify.db.opportunityFeedbackRepository.delete({
+          id: feedback.id,
+        });
+        await fastify.db.userRepository.delete({ id: volunteerUser.id });
+      }
     });
 
     it("drops the hidden volunteer's id from event registrations", async () => {

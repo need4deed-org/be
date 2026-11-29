@@ -2,9 +2,11 @@ import { FastifyRequest } from "fastify";
 import { UserRole } from "need4deed-sdk";
 import { FindOptionsWhere, In, Raw } from "typeorm";
 import { NotFoundError } from "../../../config";
+import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { isStaffRole } from "../data/is-staff-role";
 import { getSharingPeerAgentIds } from "../data/live-sharing-agents";
+import { maskVolunteerIdentities } from "../data/mask-inactive-agent";
 import { andIntoWhere } from "../data/merge-into-where";
 import { getNeed4deedAgentId } from "../data/need4deed-agent";
 import { resolveCallerMask } from "./pre-serialization";
@@ -97,6 +99,40 @@ export async function assertNotHiddenFromStaff(
   if ((await findHiddenFromStaff(request, [volunteerId])).has(volunteerId)) {
     throw new NotFoundError(`Volunteer (id:${volunteerId}) not found.`);
   }
+}
+
+export async function maskMatchesHiddenFromStaff(
+  request: FastifyRequest,
+  opportunityVolunteers: OpportunityVolunteer[],
+): Promise<void> {
+  const scope = await resolveStaffVolunteerScope(request);
+  if (!scope) {
+    return;
+  }
+  maskVolunteerIdentities(
+    opportunityVolunteers.filter(
+      ({ volunteer }) => volunteer && isHiddenFromStaff(volunteer, scope),
+    ),
+  );
+}
+
+export async function findPersonsHiddenFromStaff(
+  request: FastifyRequest,
+  personIds: number[],
+): Promise<Set<number>> {
+  const scope = await resolveStaffVolunteerScope(request);
+  if (!scope || personIds.length === 0) {
+    return new Set();
+  }
+  const volunteers = await request.server.db.volunteerRepository.find({
+    select: { id: true, personId: true, ownerAgentId: true },
+    where: { personId: In(personIds) },
+  });
+  return new Set(
+    volunteers
+      .filter((volunteer) => isHiddenFromStaff(volunteer, scope))
+      .map(({ personId }) => personId),
+  );
 }
 
 export function isVolunteerVisible(

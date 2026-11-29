@@ -9,6 +9,7 @@ import {
   getOpportunityDistrictIdNeedingCentroid,
 } from "../../../services/dto/dto-opportunity";
 import { maskForCaller } from "../pii/pre-serialization";
+import { maskMatchesHiddenFromStaff } from "../pii/volunteer-visibility";
 import { getCategoryToDealHandler } from "./add-category-to-deal";
 import { getDistrictToOpportunityHandler } from "./add-district-to-opp";
 import { isStaffRole } from "./is-staff-role";
@@ -77,6 +78,12 @@ export async function dtoOpportunityListForCaller(
     `Saving category updates: ${dealUpdates.length}, opportunity updates: ${opportunityUpdates.length}`,
   );
 
+  await maskMatchesHiddenFromStaff(
+    request,
+    opportunities.flatMap(
+      ({ opportunityVolunteer }) => opportunityVolunteer ?? [],
+    ),
+  );
   await translateOpportunities(fastify, opportunities, lang);
   await maskForCaller(request, opportunities);
 
