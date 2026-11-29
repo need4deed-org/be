@@ -432,7 +432,14 @@ describe("NGO-owned volunteers (be#1056)", () => {
     it("lets an admin set and clear the owner", async () => {
       const set = await patchOwner("admin", agents.owner.id);
       expect(set.statusCode).toBe(200);
-      expect(set.json().data.ownerAgentId).toBe(agents.owner.id);
+      expect(set.json().data).toBeUndefined();
+      expect(
+        (
+          await fastify.db.volunteerRepository.findOneByOrFail({
+            id: volunteers.platform.id,
+          })
+        ).ownerAgentId,
+      ).toBe(agents.owner.id);
 
       const cleared = await patchOwner("admin", null);
       expect(cleared.statusCode).toBe(200);

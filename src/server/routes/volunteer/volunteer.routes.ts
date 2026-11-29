@@ -1,4 +1,4 @@
-import { FastifyInstance, FastifyPluginOptions } from "fastify";
+import { FastifyInstance, FastifyPluginOptions, FastifyRequest } from "fastify";
 import {
   ApiVolunteerGet,
   ApiVolunteerGetList,
@@ -81,6 +81,8 @@ import {
 import {
   applyStaffVolunteerScope,
   assertVolunteerVisible,
+  isHiddenFromStaff,
+  resolveStaffVolunteerScope,
   resolveVolunteerVisibility,
 } from "../../utils/pii/volunteer-visibility";
 import { volunteerDistrictRoutes } from "../district-map.routes";
@@ -97,6 +99,18 @@ import volunteerRegisterRoutes from "./register.routes";
 import volunteerSuggestionRequestRoutes from "./suggestion-request.routes";
 import volunteerOpportunityRoutes from "./volunteer-opportunity.routes";
 import volunteerRecommendedOpportunityRoutes from "./volunteer-recommended-opportunity.routes";
+
+function isAdminOwnerChange(request: FastifyRequest): boolean {
+  const body = request.body as Record<string, unknown> | undefined;
+  return (
+    request.method === "PATCH" &&
+    request.routeOptions.url === `${RoutePrefix.VOLUNTEER}/:id` &&
+    request.authUser?.role === UserRole.ADMIN &&
+    !!body &&
+    Object.keys(body).length === 1 &&
+    "ownerAgentId" in body
+  );
+}
 
 export default async function volunteerRoutes(
   fastify: FastifyInstance,
@@ -117,7 +131,11 @@ export default async function volunteerRoutes(
   fastify.addHook("onRequest", fastify.authenticate());
   fastify.addHook("preHandler", async (request) => {
     const { id } = (request.params ?? {}) as { id?: string };
-    if (id !== undefined && Number.isInteger(Number(id))) {
+    if (
+      id !== undefined &&
+      Number.isInteger(Number(id)) &&
+      !isAdminOwnerChange(request)
+    ) {
       await assertVolunteerVisible(request, Number(id));
     }
   });
@@ -327,7 +345,7 @@ export default async function volunteerRoutes(
               message: { type: "string" },
               data: { $ref: "volunteer-api-id#" },
             },
-            required: ["message", "data"],
+            required: ["message"],
           },
           ...responseErrors,
         },
@@ -670,6 +688,23 @@ export default async function volunteerRoutes(
               }),
           ),
         );
+      }
+
+      const staffScope = await resolveStaffVolunteerScope(request);
+      if (
+        staffScope &&
+        isHiddenFromStaff(
+          {
+            ownerAgentId: ownerChange
+              ? (ownerAgentId ?? null)
+              : volunteer.ownerAgentId,
+          },
+          staffScope,
+        )
+      ) {
+        return reply
+          .status(200)
+          .send({ message: `Volunteer (id=${id}) patched.` });
       }
 
       const isoCode = getLanguageCode(request.query.language) || Lang.DE;

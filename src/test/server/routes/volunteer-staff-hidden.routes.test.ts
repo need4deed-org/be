@@ -327,6 +327,73 @@ describe("NGO-owned volunteers hidden from staff (be#1457)", () => {
     });
   });
 
+  describe("PATCH /volunteer/:id ownerAgentId on a hidden volunteer", () => {
+    let otherNgo: Agent;
+
+    beforeAll(async () => {
+      otherNgo = await fastify.db.agentRepository.save(
+        new Agent({ title: `Staff hidden other NGO ${suffix}` }),
+      );
+    });
+
+    afterAll(async () => {
+      await fastify.db.volunteerRepository.update(volunteers.ownedByNgo.id, {
+        ownerAgentId: ngo.id,
+      });
+      await fastify.db.agentRepository.delete({ id: otherNgo.id });
+    });
+
+    const patch = (as: Caller, payload: object) =>
+      fastify.inject({
+        method: "PATCH",
+        url: `/volunteer/${volunteers.ownedByNgo.id}`,
+        payload,
+        cookies: { [accessCookieName]: cookies[as] },
+      });
+    const currentOwner = async () =>
+      (
+        await fastify.db.volunteerRepository.findOneByOrFail({
+          id: volunteers.ownedByNgo.id,
+        })
+      ).ownerAgentId;
+
+    it("lets an admin reassign it to another NGO without seeing the profile", async () => {
+      const res = await patch("admin", { ownerAgentId: otherNgo.id });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data).toBeUndefined();
+      expect(await currentOwner()).toBe(otherNgo.id);
+
+      const back = await patch("admin", { ownerAgentId: ngo.id });
+      expect(back.json().data).toBeUndefined();
+      expect(await currentOwner()).toBe(ngo.id);
+    });
+
+    it("404s an owner change sent along with other fields", async () => {
+      const res = await patch("admin", {
+        ownerAgentId: otherNgo.id,
+        infoAbout: "edited by staff",
+      });
+      expect(res.statusCode).toBe(404);
+      expect(await currentOwner()).toBe(ngo.id);
+    });
+
+    it("404s an owner change from a coordinator", async () => {
+      const res = await patch("coordinator", { ownerAgentId: null });
+      expect(res.statusCode).toBe(404);
+      expect(await currentOwner()).toBe(ngo.id);
+    });
+
+    it("returns the profile once an admin hands it back to need4deed", async () => {
+      const res = await patch("admin", { ownerAgentId: null });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data.id).toBe(volunteers.ownedByNgo.id);
+      expect(res.json().data.ownerAgentId).toBeNull();
+      await fastify.db.volunteerRepository.update(volunteers.ownedByNgo.id, {
+        ownerAgentId: ngo.id,
+      });
+    });
+  });
+
   describe("GET /volunteer/map", () => {
     it.each<Caller>(["coordinator", "admin"])(
       "leaves the hidden volunteer off the markers for %s",
