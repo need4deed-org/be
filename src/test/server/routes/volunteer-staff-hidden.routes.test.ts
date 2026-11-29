@@ -383,6 +383,11 @@ describe("NGO-owned volunteers hidden from staff (be#1457)", () => {
       expect(await currentOwner()).toBe(ngo.id);
     });
 
+    it("404s an owner PATCH that changes nothing", async () => {
+      const res = await patch("admin", { ownerAgentId: ngo.id });
+      expect(res.statusCode).toBe(404);
+    });
+
     it("404s an owner change sent along with other fields", async () => {
       const res = await patch("admin", {
         ownerAgentId: otherNgo.id,
@@ -586,6 +591,52 @@ describe("NGO-owned volunteers hidden from staff (be#1457)", () => {
       ).toBe(404);
     });
 
+    it("404s moving a comment or appreciation onto the hidden volunteer", async () => {
+      const moved = await call(
+        "PATCH",
+        `/comment/${ids.platformComment}`,
+        "admin",
+        {
+          entityType: EntityTableName.VOLUNTEER,
+          entityId: volunteers.ownedByNgo.id,
+        },
+      );
+      expect(moved.statusCode).toBe(404);
+      expect(
+        (
+          await fastify.db.commentRepository.findOneByOrFail({
+            id: ids.platformComment,
+          })
+        ).entityId,
+      ).toBe(volunteers.platform.id);
+
+      const appreciation = await fastify.db.appreciationRepository.save(
+        new Appreciation({
+          title: VolunteerStateAppreciationType.TOTE_BAG,
+          status: AppreciationStatusType.PENDING,
+          volunteerId: volunteers.platform.id,
+        }),
+      );
+      try {
+        const res = await call(
+          "PATCH",
+          `/appreciation/${appreciation.id}`,
+          "admin",
+          { volunteerId: volunteers.ownedByNgo.id },
+        );
+        expect(res.statusCode).toBe(404);
+        expect(
+          (
+            await fastify.db.appreciationRepository.findOneByOrFail({
+              id: appreciation.id,
+            })
+          ).volunteerId,
+        ).toBe(volunteers.platform.id);
+      } finally {
+        await fastify.db.appreciationRepository.delete({ id: appreciation.id });
+      }
+    });
+
     it("404s the hidden volunteer's appreciation, activity log and communication rows", async () => {
       const responses = [
         await call("PATCH", `/appreciation/${ids.appreciation}`, "admin", {
@@ -758,6 +809,20 @@ describe("NGO-owned volunteers hidden from staff (be#1457)", () => {
       ).find(({ id }) => id === ids.registration);
       expect(registration?.volunteerId).toBeNull();
     });
+  });
+
+  it("won't let an NGO member claim need4deed's website", async () => {
+    const res = await fastify.inject({
+      method: "PATCH",
+      url: `/agent/${ngo.id}`,
+      payload: { website: "https://www.need4deed.org/de" },
+      cookies: { [accessCookieName]: cookies.ngo },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(
+      (await fastify.db.agentRepository.findOneByOrFail({ id: ngo.id }))
+        .website ?? null,
+    ).toBeNull();
   });
 
   describe("GET /volunteer/map", () => {

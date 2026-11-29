@@ -366,6 +366,11 @@ export default async function commentRoutes(
           };
 
         Object.assign(comment, patch, { updatedAt: new Date() });
+        if (!(await isCommentTargetVisible(request, comment))) {
+          return reply
+            .status(404)
+            .send({ message: `Comment id:${id} not found.` });
+        }
 
         const errors = await validate(comment);
         if (errors.length > 0) {

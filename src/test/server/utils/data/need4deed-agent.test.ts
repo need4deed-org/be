@@ -6,9 +6,31 @@ import Agent from "../../../../data/entity/opportunity/agent.entity";
 import {
   findNeed4deedAgentId,
   getNeed4deedAgentId,
+  isNeed4deedWebsite,
 } from "../../../../server/utils/data/need4deed-agent";
 import { ensureNeed4deedAgent } from "../../../data/need4deed-agent-fixture";
 import { randomNumericSuffix } from "../../../random";
+
+describe("isNeed4deedWebsite", () => {
+  it.each([
+    "need4deed.org",
+    "https://www.need4deed.org/",
+    " HTTP://NEED4DEED.ORG:443/de?x=1 ",
+  ])("accepts %s", (website) => {
+    expect(isNeed4deedWebsite(website)).toBe(true);
+  });
+
+  it.each([
+    "https://need4deed.org.example.com/",
+    "https://notneed4deed.org",
+    "https://example.org/need4deed.org",
+    "https://app.need4deed.org.evil/",
+    null,
+    "",
+  ])("rejects %s", (website) => {
+    expect(isNeed4deedWebsite(website)).toBe(false);
+  });
+});
 
 describe("need4deed agent lookup", () => {
   let need4deedAgentId: number;

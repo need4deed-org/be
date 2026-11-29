@@ -441,6 +441,15 @@ export default async function volunteerRoutes(
         };
       }
 
+      const staffScope = await resolveStaffVolunteerScope(request);
+      if (
+        staffScope &&
+        !ownerChange &&
+        isHiddenFromStaff(volunteer, staffScope)
+      ) {
+        throw new NotFoundError(`Volunteer (id:${id}) not found.`);
+      }
+
       const personData = patchedPersonData
         ? { ...patchedPersonData, id: volunteer.personId }
         : undefined;
@@ -690,7 +699,6 @@ export default async function volunteerRoutes(
         );
       }
 
-      const staffScope = await resolveStaffVolunteerScope(request);
       if (
         staffScope &&
         isHiddenFromStaff(

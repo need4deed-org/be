@@ -3,7 +3,7 @@ import { EntityTableName, UserRole } from "need4deed-sdk";
 import { Equal, FindOptionsWhere, Raw } from "typeorm";
 import Comment from "../../../data/entity/comment.entity";
 import {
-  isVolunteerVisibleToCaller,
+  findHiddenFromStaff,
   resolveStaffVolunteerScope,
 } from "../pii/volunteer-visibility";
 import { getCallerAgentIds } from "./get-caller-agent-ids";
@@ -62,11 +62,10 @@ export async function isCommentTargetVisible(
   request: FastifyRequest,
   { entityType, entityId }: Pick<Comment, "entityType" | "entityId">,
 ): Promise<boolean> {
-  return entityType !== EntityTableName.VOLUNTEER ||
-    !entityId ||
-    !isStaffRole(request.authUser?.role)
-    ? true
-    : isVolunteerVisibleToCaller(request, entityId);
+  if (entityType !== EntityTableName.VOLUNTEER || !entityId) {
+    return true;
+  }
+  return !(await findHiddenFromStaff(request, [entityId])).has(entityId);
 }
 
 // NGO members read only comments tagging them on their own volunteers, plus their own: other notes stay staff-only.

@@ -6,7 +6,10 @@ import {
 } from "need4deed-sdk";
 import { NotFoundError } from "../../config/error/fastify";
 import { idParamSchema } from "../schema";
-import { assertVolunteerVisible } from "../utils/pii/volunteer-visibility";
+import {
+  assertNotHiddenFromStaff,
+  assertVolunteerVisible,
+} from "../utils/pii/volunteer-visibility";
 
 export default async function appreciationRoutes(
   fastify: FastifyInstance,
@@ -52,6 +55,12 @@ export default async function appreciationRoutes(
       await assertVolunteerVisible(request, appreciation.volunteerId);
 
       const patch = { ...request.body };
+      const { volunteerId: movedTo } = request.body as {
+        volunteerId?: number;
+      };
+      if (movedTo !== undefined && movedTo !== appreciation.volunteerId) {
+        await assertNotHiddenFromStaff(request, movedTo);
+      }
       if (
         patch.status === undefined &&
         (patch.dateDelivery !== undefined || patch.dateDue !== undefined)
