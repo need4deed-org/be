@@ -1,7 +1,9 @@
 import { FastifyRequest } from "fastify";
 import { UserRole } from "need4deed-sdk";
 import { NotFoundError } from "../../../config";
+import { isStaffRole } from "../data/is-staff-role";
 import { getSharingPeerAgentIds } from "../data/live-sharing-agents";
+import { getNeed4deedAgentId } from "../data/need4deed-agent";
 import { resolveCallerMask } from "./pre-serialization";
 import { CallerVisibility } from "./visible-persons";
 
@@ -10,7 +12,25 @@ type VolunteerOwnership = {
   personId: number | null;
 };
 
+export type StaffVolunteerScope = { need4deedAgentId: number | null };
+
 const withSharingOwners = new WeakSet<CallerVisibility>();
+
+export async function resolveStaffVolunteerScope(
+  request: FastifyRequest,
+): Promise<StaffVolunteerScope | null> {
+  if (!isStaffRole(request.authUser?.role)) {
+    return null;
+  }
+  return { need4deedAgentId: await getNeed4deedAgentId(request) };
+}
+
+export function isHiddenFromStaff(
+  { ownerAgentId }: Pick<VolunteerOwnership, "ownerAgentId">,
+  { need4deedAgentId }: StaffVolunteerScope,
+): boolean {
+  return ownerAgentId !== null && ownerAgentId !== need4deedAgentId;
+}
 
 export async function resolveVolunteerVisibility(
   request: FastifyRequest,
