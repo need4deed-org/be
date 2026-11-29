@@ -12,6 +12,7 @@ import {
 import { accessCookieName, refreshCookieName } from "../../../config/constants";
 import User from "../../../data/entity/user.entity";
 import { createServer } from "../../../server";
+import { signPasswordResetToken } from "../../../services/notify";
 
 vi.mock("../../../data", async () => {
   const actual = await vi.importActual("../../../data");
@@ -177,10 +178,10 @@ describe("POST /auth/reset-password", () => {
   });
 
   it("resets password with a valid reset token", async () => {
-    const resetToken = fastify.jwt.sign({
+    const resetToken = signPasswordResetToken(fastify.jwt, {
       id: 999,
       email: "test@example.com",
-      type: "reset",
+      password: "",
     });
 
     vi.spyOn(fastify.db.userRepository, "findOne").mockResolvedValue({

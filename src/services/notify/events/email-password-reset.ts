@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import type { JWT } from "@fastify/jwt";
 import { EmailTemplateName } from "need4deed-sdk";
 import { RESET_LIFESPAN_MS, urlPasswordReset } from "../../../config/constants";
@@ -19,15 +20,24 @@ export function resetPasswordResetTemplateCache(): void {
   loader.resetCache();
 }
 
+// ties a reset token to the password it replaces, so any password change voids it
+export function passwordFingerprint(passwordHash: string | undefined): string {
+  return createHash("sha256")
+    .update(passwordHash ?? "")
+    .digest("hex")
+    .slice(0, 16);
+}
+
 export function signPasswordResetToken(
   jwt: JWT,
-  user: Pick<User, "id" | "email">,
+  user: Pick<User, "id" | "email" | "password">,
 ): string {
   return jwt.sign(
     {
       id: user.id,
       email: user.email,
       type: "reset",
+      pwd: passwordFingerprint(user.password),
     },
     { expiresIn: `${RESET_LIFESPAN_MS}` },
   );
