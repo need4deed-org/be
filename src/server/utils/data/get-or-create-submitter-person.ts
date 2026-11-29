@@ -3,17 +3,16 @@ import {
   AgentRoleType,
   OpportunityLegacyFormData,
 } from "need4deed-sdk";
-import { DataSource, EntityManager, ILike } from "typeorm";
+import { DataSource, EntityManager } from "typeorm";
 import { dataSource } from "../../../data/data-source";
-import Address from "../../../data/entity/location/address.entity";
 import Postcode from "../../../data/entity/location/postcode.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Person from "../../../data/entity/person.entity";
 import { getRepository, normalizePostcode } from "../../../data/utils";
 import { getNameFields } from "../../../services/dto/utils";
-import { createAddress, patchOrReplaceAddress } from "./for-routes";
-import { escapeLikePattern } from "./person-name-ilike";
+import { createAddress } from "./for-routes";
+import { findPersonsByEmail } from "./resolve-person-by-email";
 
 type SubmitterFields = Pick<
   OpportunityLegacyFormData,
@@ -33,44 +32,22 @@ export function streetFromAddress(raw: string | undefined): string {
   return trimmed.replace(/[\s,]*\b\d{5}\b.*$/, "").trim();
 }
 
-async function syncSubmitterAddress(
+async function addSubmitterAddressIfMissing(
   person: Person,
   body: SubmitterFields,
   manager: DataSource | EntityManager,
 ): Promise<void> {
+  if (person.addressId) {
+    return;
+  }
   const street = streetFromAddress(body.rac_address);
   const plz = normalizePostcode(body.rac_plz ?? "");
   if (!street && !plz) {
     return;
   }
-
-  const postcodeRepository = getRepository(manager, Postcode);
   const resolved = plz
-    ? await postcodeRepository.findOneBy({ value: plz })
+    ? await getRepository(manager, Postcode).findOneBy({ value: plz })
     : null;
-
-  if (person.addressId) {
-    if (!street && !resolved) {
-      return;
-    }
-    const addressData: Partial<Address> & { id: number } = {
-      id: person.addressId,
-    };
-    if (street) {
-      addressData.street = street;
-    }
-    const patched = await patchOrReplaceAddress(
-      person.id,
-      addressData,
-      resolved ? { id: resolved.id } : {},
-      manager,
-    );
-    if (patched) {
-      person.addressId = patched;
-      return;
-    }
-  }
-
   const address = await createAddress(
     { street: street || undefined },
     resolved ? { id: resolved.id } : { value: FALLBACK_PLZ },
@@ -99,24 +76,88 @@ function resolveName(
   };
 }
 
+export type SubmitterOutcome =
+  | { outcome: "none" }
+  | { outcome: "contact"; person: Person }
+  | { outcome: "account"; personId: number };
+
+async function fillEmptyFields(
+  person: Person,
+  body: SubmitterFields,
+  email: string,
+  manager: DataSource | EntityManager,
+): Promise<void> {
+  const fullName = (body.rac_full_name ?? "").trim();
+  const { middleName, lastName } = fullName
+    ? resolveName(fullName, email)
+    : { middleName: undefined, lastName: undefined };
+  const phone = (body.rac_phone ?? "").trim();
+  const filled: Partial<Person> = {};
+  if (!person.middleName && !person.lastName && (middleName || lastName)) {
+    filled.middleName = middleName;
+    filled.lastName = lastName;
+  }
+  if (!person.phone && phone) {
+    filled.phone = phone;
+  }
+  if (Object.keys(filled).length) {
+    Object.assign(person, filled);
+    await getRepository(manager, Person).update({ id: person.id }, filled);
+  }
+}
+
+async function linkToAgent(
+  personId: number,
+  agentId: number,
+  manager: DataSource | EntityManager,
+): Promise<void> {
+  const agentPersonRepository = getRepository(manager, AgentPerson);
+  if (await agentPersonRepository.existsBy({ agentId, personId })) {
+    return;
+  }
+  // A public form must never claim (and so reveal) a hidden NGO.
+  const agent = await getRepository(manager, Agent).findOne({
+    select: { id: true, unclaimed: true },
+    where: { id: agentId },
+  });
+  await agentPersonRepository.save(
+    new AgentPerson({
+      agentId,
+      personId,
+      role: AgentRoleType.VOLUNTEER_COORDINATOR,
+      ...(agent?.unclaimed ? { status: AgentMembershipStatus.PENDING } : {}),
+    }),
+  );
+}
+
+// the form is anonymous: a Person with a login is never changed or linked from it
 export async function getOrCreateSubmitterPerson(
   body: SubmitterFields,
   agentId: number,
   manager: DataSource | EntityManager = dataSource,
-): Promise<Person | null> {
+): Promise<SubmitterOutcome> {
   const email = (body.rac_email ?? "").trim();
   if (!email) {
-    return null;
+    return { outcome: "none" };
   }
 
   const personRepository = getRepository(manager, Person);
-  const agentPersonRepository = getRepository(manager, AgentPerson);
+  const persons = await findPersonsByEmail(personRepository, email);
+  const account = persons.find((person) => person.users?.length);
+  if (account) {
+    const member = await getRepository(manager, AgentPerson).existsBy({
+      agentId,
+      personId: account.id,
+    });
+    return member
+      ? { outcome: "contact", person: account }
+      : { outcome: "account", personId: account.id };
+  }
 
-  let person = await personRepository.findOne({
-    where: { email: ILike(escapeLikePattern(email)) },
-  });
-
-  if (!person) {
+  let person = persons[0];
+  if (person) {
+    await fillEmptyFields(person, body, email, manager);
+  } else {
     const { firstName, middleName, lastName } = resolveName(
       body.rac_full_name,
       email,
@@ -130,46 +171,9 @@ export async function getOrCreateSubmitterPerson(
         phone: body.rac_phone || undefined,
       }),
     );
-  } else {
-    let dirty = false;
-    const fullName = (body.rac_full_name ?? "").trim();
-    if (fullName) {
-      const { firstName, middleName, lastName } = resolveName(fullName, email);
-      person.firstName = firstName;
-      person.middleName = middleName ?? (null as unknown as undefined);
-      person.lastName = lastName ?? (null as unknown as undefined);
-      dirty = true;
-    }
-    const phone = (body.rac_phone ?? "").trim();
-    if (phone) {
-      person.phone = phone;
-      dirty = true;
-    }
-    if (dirty) {
-      person = await personRepository.save(person);
-    }
   }
 
-  await syncSubmitterAddress(person, body, manager);
-
-  const existingLink = await agentPersonRepository.findOne({
-    where: { agentId, personId: person.id },
-  });
-  if (!existingLink) {
-    // A public form must never claim (and so reveal) a hidden NGO.
-    const agent = await getRepository(manager, Agent).findOne({
-      select: { id: true, unclaimed: true },
-      where: { id: agentId },
-    });
-    await agentPersonRepository.save(
-      new AgentPerson({
-        agentId,
-        personId: person.id,
-        role: AgentRoleType.VOLUNTEER_COORDINATOR,
-        ...(agent?.unclaimed ? { status: AgentMembershipStatus.PENDING } : {}),
-      }),
-    );
-  }
-
-  return person;
+  await addSubmitterAddressIfMissing(person, body, manager);
+  await linkToAgent(person.id, agentId, manager);
+  return { outcome: "contact", person };
 }

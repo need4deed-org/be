@@ -26,6 +26,7 @@ import {
   parseOpportunityLegacy,
 } from "../../../services";
 import { dealParserOpportunity } from "../../../services/dto/parser-deal-opportunity";
+import { escapeMrkdwn } from "../../../services/notify/transports/slack-email";
 import { opportunityLegacyBodySchema } from "../../schema";
 import {
   assertAppointmentNotTooSoon,
@@ -118,7 +119,10 @@ export default async function opportunityLegacyRoutes(
   fastify.post<{ Body: OpportunityLegacyFormData }>(
     "/",
     {
-      config: { public: true } as FastifyContextConfig,
+      config: {
+        public: true,
+        rateLimit: { max: 20, timeWindow: "15 minutes" },
+      } as FastifyContextConfig,
       schema: { body: opportunityLegacyBodySchema },
     },
     async (request, reply) => {
@@ -153,15 +157,19 @@ export default async function opportunityLegacyRoutes(
       const { addDistrictToOpportunity } = getDistrictToOpportunityHandler();
       Object.assign(opportunity, await addDistrictToOpportunity(opportunity));
 
+      let accountPersonId: number | undefined;
       if (opportunity.agent?.id) {
-        const person = await getOrCreateSubmitterPerson(
+        const submitter = await getOrCreateSubmitterPerson(
           request.body,
           opportunity.agent.id,
         );
-        if (person) {
-          opportunity.contactPersonId = person.id;
-          opportunity.submittedByPersonId = person.id;
+        if (submitter.outcome === "contact") {
+          opportunity.contactPersonId = submitter.person.id;
+          opportunity.submittedByPersonId = submitter.person.id;
         } else {
+          if (submitter.outcome === "account") {
+            accountPersonId = submitter.personId;
+          }
           const personRepository = getRepository(dataSource, Person);
           const contactPerson = parseContactPerson(request.body);
           await personRepository.save(contactPerson);
@@ -181,6 +189,15 @@ export default async function opportunityLegacyRoutes(
       );
 
       fastify.notify.arrival(getOpportunityNotificationText(opportunity.title));
+      if (accountPersonId !== undefined && opportunity.agent) {
+        fastify.notify
+          .arrival(
+            `Opportunity ${id} was submitted through the public form with the email of an existing account (person ${accountPersonId}) for ${escapeMrkdwn(opportunity.agent.title)} (id:${opportunity.agent.id}); that person was not changed or added as the NGO's contact — add them by hand if right.`,
+          )
+          .catch((err) =>
+            logger.warn(`legacy opportunity: account notice failed: ${err}`),
+          );
+      }
 
       return reply.status(200).send({
         message: `Your opportunity (${id}) has been submitted successfully!`,
