@@ -5,13 +5,14 @@ import {
 } from "need4deed-sdk";
 import { DataSource, EntityManager } from "typeorm";
 import { dataSource } from "../../../data/data-source";
+import Address from "../../../data/entity/location/address.entity";
 import Postcode from "../../../data/entity/location/postcode.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Person from "../../../data/entity/person.entity";
 import { getRepository, normalizePostcode } from "../../../data/utils";
 import { getNameFields } from "../../../services/dto/utils";
-import { createAddress } from "./for-routes";
+import { createAddress, isAddressShared } from "./for-routes";
 import { findPersonsByEmail } from "./resolve-person-by-email";
 
 type SubmitterFields = Pick<
@@ -32,12 +33,27 @@ export function streetFromAddress(raw: string | undefined): string {
   return trimmed.replace(/[\s,]*\b\d{5}\b.*$/, "").trim();
 }
 
+async function hasOwnAddress(
+  person: Person,
+  manager: DataSource | EntityManager,
+): Promise<boolean> {
+  const exists = await getRepository(manager, Address).existsBy({
+    id: person.addressId!,
+  });
+  return (
+    exists &&
+    !(await isAddressShared(person.addressId!, manager, {
+      exceptPersonId: person.id,
+    }))
+  );
+}
+
 async function addSubmitterAddressIfMissing(
   person: Person,
   body: SubmitterFields,
   manager: DataSource | EntityManager,
 ): Promise<void> {
-  if (person.addressId) {
+  if (person.addressId && (await hasOwnAddress(person, manager))) {
     return;
   }
   const street = streetFromAddress(body.rac_address);

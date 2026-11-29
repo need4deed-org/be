@@ -258,6 +258,7 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
     expect(res.statusCode).toBe(200);
     const opportunity = await opportunityOf(res.json().data.id);
     expect(opportunity.contactPersonId).toBe(person.id);
+    expect(opportunity.submittedByPersonId).toBeNull();
     const reloaded = await fastify.db.personRepository.findOneByOrFail({
       id: person.id,
     });
@@ -354,6 +355,54 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
         })
       ).firstName,
     ).toBe(`blank-${suffix}`);
+  });
+
+  it("gives a no-login Person on a shared address its own address", async () => {
+    spyArrival();
+    const postcode = await firstSeeded(fastify.db.postcodeRepository);
+    const shared = await getRepository(dataSource, Address).save(
+      new Address({ street: `Geteilt-${suffix} 9`, postcodeId: postcode.id }),
+    );
+    addressIds.push(shared.id);
+    const sharer = await savePerson({
+      firstName: "Sharer",
+      addressId: shared.id,
+    });
+    const person = await savePerson({
+      firstName: "Shira",
+      email: mail("shared-address"),
+      addressId: shared.id,
+    });
+
+    await submit("own", { email: mail("shared-address") });
+
+    const reloaded = await fastify.db.personRepository.findOneByOrFail({
+      id: person.id,
+    });
+    expect(reloaded.addressId).not.toBe(shared.id);
+    const keptShared = await getRepository(dataSource, Address).findOneByOrFail(
+      { id: shared.id },
+    );
+    expect(keptShared.street).toBe(`Geteilt-${suffix} 9`);
+    expect(
+      (await fastify.db.personRepository.findOneByOrFail({ id: sharer.id }))
+        .addressId,
+    ).toBe(shared.id);
+  });
+
+  it("gives a new contact the submitted address", async () => {
+    spyArrival();
+    await submit("own", { email: mail("new-address"), name: "Ada Address" });
+
+    const person = await fastify.db.personRepository.findOneByOrFail({
+      email: mail("new-address"),
+    });
+    const address = await getRepository(dataSource, Address).findOneOrFail({
+      where: { id: person.addressId! },
+      relations: ["postcode"],
+    });
+    expect(address.street).toBe(`Submitterweg-own-${suffix} 1`);
+    expect(address.postcode.value).toBe(plz);
   });
 
   it("a hidden (unclaimed) NGO only gets a PENDING membership", async () => {

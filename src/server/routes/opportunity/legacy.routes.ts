@@ -165,7 +165,13 @@ export default async function opportunityLegacyRoutes(
         );
         if (submitter.outcome === "contact") {
           opportunity.contactPersonId = submitter.person.id;
-          opportunity.submittedByPersonId = submitter.person.id;
+          const isAccount = submitter.person.users?.length;
+          if (
+            !isAccount ||
+            request.authUser?.personId === submitter.person.id
+          ) {
+            opportunity.submittedByPersonId = submitter.person.id;
+          }
         } else {
           if (submitter.outcome === "account") {
             accountPersonId = submitter.personId;
