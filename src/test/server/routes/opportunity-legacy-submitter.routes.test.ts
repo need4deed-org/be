@@ -1,0 +1,495 @@
+import { FastifyInstance } from "fastify";
+import {
+  AgentEngagementStatusType,
+  AgentMembershipStatus,
+  AgentRoleType,
+  OpportunityLegacyType,
+  UserRole,
+} from "need4deed-sdk";
+import { In } from "typeorm";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { dataSource } from "../../../data/data-source";
+import Address from "../../../data/entity/location/address.entity";
+import AgentPerson from "../../../data/entity/m2m/agent-person";
+import Agent from "../../../data/entity/opportunity/agent.entity";
+import Person from "../../../data/entity/person.entity";
+import User from "../../../data/entity/user.entity";
+import { getRepository, hashPassword } from "../../../data/utils";
+import { createServer } from "../../../server";
+import { randomNumericSuffix, uniqueRemoteAddress } from "../../random";
+import { firstSeeded } from "../../seeded";
+
+const PASSWORD = "test_password";
+
+describe("POST /opportunity/legacy — the submitter's Person", () => {
+  let fastify: FastifyInstance;
+  const suffix = randomNumericSuffix();
+  const domain = `legacy-submitter-${suffix}.example`;
+  const mail = (name: string) => `${name}-${suffix}@${domain}`;
+  let plz: string;
+  const agents: Record<string, Agent> = {};
+  const addressIds: number[] = [];
+  const opportunityIds: number[] = [];
+  const personIds: number[] = [];
+  const userIds: number[] = [];
+  let arrival: ReturnType<typeof vi.spyOn>;
+
+  async function makeAgent(name: string, unclaimed = false) {
+    const postcode = await firstSeeded(fastify.db.postcodeRepository);
+    plz = postcode.value;
+    const address = await getRepository(dataSource, Address).save(
+      new Address({
+        street: `Submitterweg-${name}-${suffix} 1`,
+        postcodeId: postcode.id,
+      }),
+    );
+    addressIds.push(address.id);
+    agents[name] = await fastify.db.agentRepository.save(
+      new Agent({
+        title: `Submitter ${name} ${suffix}`,
+        addressId: address.id,
+        engagementStatus: AgentEngagementStatusType.ACTIVE,
+        unclaimed,
+      }),
+    );
+    return agents[name];
+  }
+
+  async function submit(
+    agent: string,
+    submitter: { email: string; name?: string; phone?: string },
+    ip = uniqueRemoteAddress(),
+  ) {
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/opportunity/legacy",
+      remoteAddress: ip,
+      payload: {
+        title: `Submitter opportunity ${suffix}`,
+        opportunity_type: OpportunityLegacyType.VOLUNTEERING,
+        volunteers_number: 1,
+        category: "",
+        category_id: "",
+        language: "en",
+        languages: [],
+        activities: [],
+        skills: [],
+        rac_address: `Submitterweg-${agent}-${suffix} 1`,
+        rac_plz: plz,
+        rac_email: submitter.email,
+        rac_full_name: submitter.name ?? "",
+        rac_phone: submitter.phone ?? "",
+      },
+    });
+    if (res.statusCode === 200) {
+      opportunityIds.push(res.json().data.id);
+    }
+    return res;
+  }
+
+  async function savePerson(fields: Partial<Person>) {
+    const person = await fastify.db.personRepository.save(new Person(fields));
+    personIds.push(person.id);
+    return person;
+  }
+
+  async function saveAccount(person: Person, role = UserRole.AGENT) {
+    const user = await fastify.db.userRepository.save(
+      new User({
+        email: person.email!,
+        password: await hashPassword(PASSWORD),
+        role,
+        isActive: true,
+        language: "en",
+        timezone: "CET",
+        personId: person.id,
+      }),
+    );
+    userIds.push(user.id);
+    return user;
+  }
+
+  const membership = (agentId: number, personId: number) =>
+    fastify.db.agentPersonRepository.findOneBy({ agentId, personId });
+
+  const opportunityOf = (id: number) =>
+    fastify.db.opportunityRepository.findOneByOrFail({ id });
+
+  beforeAll(async () => {
+    fastify = await createServer();
+    await fastify.ready();
+    vi.spyOn(fastify.notify, "emailVerification").mockResolvedValue(undefined);
+    vi.spyOn(fastify.notify, "passwordReset").mockResolvedValue(undefined);
+    await Promise.all([
+      makeAgent("own"),
+      makeAgent("other"),
+      makeAgent("hidden", true),
+    ]);
+  });
+
+  afterEach(() => {
+    arrival?.mockRestore();
+  });
+
+  function spyArrival() {
+    arrival = vi.spyOn(fastify.notify, "arrival").mockResolvedValue(undefined);
+    return arrival;
+  }
+
+  afterAll(async () => {
+    vi.restoreAllMocks();
+    const opportunities = await fastify.db.opportunityRepository.findBy({
+      id: In(opportunityIds),
+    });
+    await fastify.db.opportunityRepository.delete({ id: In(opportunityIds) });
+    await fastify.db.dealRepository.delete({
+      id: In(opportunities.map((o) => o.dealId)),
+    });
+    const agentIds = Object.values(agents).map((a) => a.id);
+    await fastify.db.agentPersonRepository.delete({ agentId: In(agentIds) });
+    await fastify.db.userRepository.delete({ id: In(userIds) });
+    await fastify.db.userRepository
+      .createQueryBuilder()
+      .delete()
+      .where("email LIKE :pattern", { pattern: `%@${domain}` })
+      .execute();
+    const contactIds = opportunities
+      .map((o) => o.contactPersonId)
+      .filter((id): id is number => !!id);
+    const persons = await fastify.db.personRepository
+      .createQueryBuilder("p")
+      .where("p.id IN (:...ids) OR p.email LIKE :pattern", {
+        ids: [0, ...personIds, ...contactIds],
+        pattern: `%@${domain}`,
+      })
+      .getMany();
+    await fastify.db.personRepository.delete({
+      id: In(persons.map((p) => p.id)),
+    });
+    const personAddressIds = persons
+      .map((p) => p.addressId)
+      .filter((id): id is number => !!id);
+    await fastify.db.agentRepository.delete({ id: In(agentIds) });
+    await getRepository(dataSource, Address).delete({
+      id: In([...addressIds, ...personAddressIds]),
+    });
+    await fastify.close();
+  });
+
+  it("an NGO user submitting for another NGO gets no membership and no data change", async () => {
+    const notice = spyArrival();
+    const person = await savePerson({
+      firstName: "Nora",
+      lastName: "Member",
+      phone: "+49 30 1",
+      email: mail("ngo-user"),
+    });
+    await fastify.db.agentPersonRepository.save(
+      new AgentPerson({
+        agentId: agents.own.id,
+        personId: person.id,
+        role: AgentRoleType.VOLUNTEER_COORDINATOR,
+      }),
+    );
+    await saveAccount(person);
+
+    const res = await submit("other", {
+      email: mail("ngo-user"),
+      name: "Mallory Attacker",
+      phone: "+49 30 666",
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(await membership(agents.other.id, person.id)).toBeNull();
+    const reloaded = await fastify.db.personRepository.findOneByOrFail({
+      id: person.id,
+    });
+    expect(reloaded).toMatchObject({
+      firstName: "Nora",
+      lastName: "Member",
+      phone: "+49 30 1",
+    });
+    const opportunity = await opportunityOf(res.json().data.id);
+    expect(opportunity.contactPersonId).not.toBe(person.id);
+    expect(opportunity.submittedByPersonId).toBeNull();
+    const contact = await fastify.db.personRepository.findOneByOrFail({
+      id: opportunity.contactPersonId!,
+    });
+    expect(contact.email).toBeNull();
+    await vi.waitFor(() =>
+      expect(
+        notice.mock.calls.some(([text]) =>
+          String(text).includes(`existing account (person ${person.id})`),
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("an NGO user submitting for their own NGO stays its contact, unchanged", async () => {
+    const person = await savePerson({
+      firstName: "Olga",
+      lastName: "Own",
+      phone: "+49 30 2",
+      email: mail("own-user"),
+    });
+    await fastify.db.agentPersonRepository.save(
+      new AgentPerson({
+        agentId: agents.own.id,
+        personId: person.id,
+        role: AgentRoleType.VOLUNTEER_COORDINATOR,
+      }),
+    );
+    await saveAccount(person);
+    spyArrival();
+
+    const res = await submit("own", {
+      email: mail("own-user"),
+      name: "Other Name",
+    });
+
+    expect(res.statusCode).toBe(200);
+    const opportunity = await opportunityOf(res.json().data.id);
+    expect(opportunity.contactPersonId).toBe(person.id);
+    expect(opportunity.submittedByPersonId).toBeNull();
+    const reloaded = await fastify.db.personRepository.findOneByOrFail({
+      id: person.id,
+    });
+    expect(reloaded).toMatchObject({ firstName: "Olga", lastName: "Own" });
+  });
+
+  it("a Person without a login keeps filled fields, gets empty ones filled, and its address isn't patched", async () => {
+    spyArrival();
+    const postcode = await firstSeeded(fastify.db.postcodeRepository);
+    const address = await getRepository(dataSource, Address).save(
+      new Address({ street: `Bestehend-${suffix} 3`, postcodeId: postcode.id }),
+    );
+    addressIds.push(address.id);
+    const filled = await savePerson({
+      firstName: "Fred",
+      lastName: "Filled",
+      email: mail("filled"),
+      addressId: address.id,
+    });
+
+    const res = await submit("own", {
+      email: mail("filled"),
+      name: "Changed Name",
+      phone: "+49 30 3",
+    });
+
+    expect(res.statusCode).toBe(200);
+    const reloaded = await fastify.db.personRepository.findOneByOrFail({
+      id: filled.id,
+    });
+    expect(reloaded).toMatchObject({
+      firstName: "Fred",
+      lastName: "Filled",
+      phone: "+49 30 3",
+      addressId: address.id,
+    });
+    const keptAddress = await getRepository(
+      dataSource,
+      Address,
+    ).findOneByOrFail({
+      id: address.id,
+    });
+    expect(keptAddress.street).toBe(`Bestehend-${suffix} 3`);
+    expect(await membership(agents.own.id, filled.id)).toMatchObject({
+      status: AgentMembershipStatus.ACTIVE,
+    });
+  });
+
+  it("doesn't add another person's last name to a no-login Person", async () => {
+    spyArrival();
+    const fred = await savePerson({ firstName: "Fred", email: mail("fred") });
+
+    expect(
+      (await submit("own", { email: mail("fred"), name: "Mallory Attacker" }))
+        .statusCode,
+    ).toBe(200);
+
+    const reloaded = await fastify.db.personRepository.findOneByOrFail({
+      id: fred.id,
+    });
+    expect(reloaded.lastName).toBeNull();
+  });
+
+  it("fills the last name when the first name matches", async () => {
+    spyArrival();
+    const fred = await savePerson({ firstName: "Fred", email: mail("fred-2") });
+
+    await submit("own", { email: mail("fred-2"), name: "fred Filled" });
+
+    const reloaded = await fastify.db.personRepository.findOneByOrFail({
+      id: fred.id,
+    });
+    expect(reloaded.lastName).toBe("Filled");
+  });
+
+  it("splits a new contact's name and falls back to the email's local part", async () => {
+    spyArrival();
+    await submit("own", { email: mail("multi"), name: "Anna van der Berg" });
+    await submit("own", { email: mail("blank"), name: "   " });
+
+    expect(
+      await fastify.db.personRepository.findOneByOrFail({
+        email: mail("multi"),
+      }),
+    ).toMatchObject({
+      firstName: "Anna",
+      middleName: "van der",
+      lastName: "Berg",
+    });
+    expect(
+      (
+        await fastify.db.personRepository.findOneByOrFail({
+          email: mail("blank"),
+        })
+      ).firstName,
+    ).toBe(`blank-${suffix}`);
+  });
+
+  it("gives a no-login Person on a shared address its own address", async () => {
+    spyArrival();
+    const postcode = await firstSeeded(fastify.db.postcodeRepository);
+    const shared = await getRepository(dataSource, Address).save(
+      new Address({ street: `Geteilt-${suffix} 9`, postcodeId: postcode.id }),
+    );
+    addressIds.push(shared.id);
+    const sharer = await savePerson({
+      firstName: "Sharer",
+      addressId: shared.id,
+    });
+    const person = await savePerson({
+      firstName: "Shira",
+      email: mail("shared-address"),
+      addressId: shared.id,
+    });
+
+    await submit("own", { email: mail("shared-address") });
+
+    const reloaded = await fastify.db.personRepository.findOneByOrFail({
+      id: person.id,
+    });
+    expect(reloaded.addressId).not.toBe(shared.id);
+    const keptShared = await getRepository(dataSource, Address).findOneByOrFail(
+      { id: shared.id },
+    );
+    expect(keptShared.street).toBe(`Geteilt-${suffix} 9`);
+    expect(
+      (await fastify.db.personRepository.findOneByOrFail({ id: sharer.id }))
+        .addressId,
+    ).toBe(shared.id);
+  });
+
+  it("gives a new contact the submitted address", async () => {
+    spyArrival();
+    await submit("own", { email: mail("new-address"), name: "Ada Address" });
+
+    const person = await fastify.db.personRepository.findOneByOrFail({
+      email: mail("new-address"),
+    });
+    const address = await getRepository(dataSource, Address).findOneOrFail({
+      where: { id: person.addressId! },
+      relations: ["postcode"],
+    });
+    expect(address.street).toBe(`Submitterweg-own-${suffix} 1`);
+    expect(address.postcode.value).toBe(plz);
+  });
+
+  it("a hidden (unclaimed) NGO only gets a PENDING membership", async () => {
+    spyArrival();
+    const res = await submit("hidden", {
+      email: mail("hidden-contact"),
+      name: "Hilde Hidden",
+    });
+
+    expect(res.statusCode).toBe(200);
+    const person = await fastify.db.personRepository.findOneByOrFail({
+      email: mail("hidden-contact"),
+    });
+    expect(await membership(agents.hidden.id, person.id)).toMatchObject({
+      status: AgentMembershipStatus.PENDING,
+    });
+  });
+
+  it("a new contact submits, then registers as the NGO's user, verifies and logs in", async () => {
+    spyArrival();
+    const email = mail("new-contact");
+    expect(
+      (await submit("own", { email, name: "Nina New", phone: "+49 30 4" }))
+        .statusCode,
+    ).toBe(200);
+    const contact = await fastify.db.personRepository.findOneByOrFail({
+      email,
+    });
+    expect(await membership(agents.own.id, contact.id)).toMatchObject({
+      status: AgentMembershipStatus.ACTIVE,
+    });
+
+    const registered = await fastify.inject({
+      method: "POST",
+      url: "/user",
+      remoteAddress: uniqueRemoteAddress(),
+      payload: {
+        email,
+        password: PASSWORD,
+        role: UserRole.AGENT,
+        person: { firstName: "Nina", lastName: "New" },
+      },
+    });
+    expect(registered.statusCode).toBe(201);
+    const verified = await fastify.inject({
+      method: "POST",
+      url: "/user/verify-email",
+      payload: {
+        token: fastify.jwt.sign({
+          id: registered.json().id,
+          email,
+          type: "verify",
+        }),
+      },
+    });
+    expect(verified.statusCode).toBe(200);
+    expect(verified.json()).toMatchObject({ setPassword: true });
+    const user = await fastify.db.userRepository.findOneByOrFail({ email });
+    expect(user.personId).toBe(contact.id);
+
+    const reset = await fastify.inject({
+      method: "POST",
+      url: "/auth/password-reset",
+      payload: {
+        token: verified.json().resetToken,
+        newPassword: "chosen_password",
+      },
+    });
+    expect(reset.statusCode).toBe(200);
+    const login = await fastify.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email, password: "chosen_password" },
+    });
+    expect(login.statusCode).toBe(200);
+  });
+
+  it("429s the 21st submission from one IP within the window", async () => {
+    spyArrival();
+    const ip = uniqueRemoteAddress();
+    for (let i = 0; i < 20; i++) {
+      expect(
+        (await submit("own", { email: mail(`limit-${i}`) }, ip)).statusCode,
+      ).toBe(200);
+    }
+    expect(
+      (await submit("own", { email: mail("limit-20") }, ip)).statusCode,
+    ).toBe(429);
+  });
+});
