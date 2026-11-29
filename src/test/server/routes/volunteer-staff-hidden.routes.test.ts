@@ -600,6 +600,13 @@ describe("NGO-owned volunteers hidden from staff (be#1457)", () => {
       }
     });
 
+    it("leaves the hidden volunteer out of the staff member's own activity", async () => {
+      const res = await call("GET", "/user/me/activity?limit=100", "admin");
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toContain(`${searchTerm} platform`);
+      expect(res.body).not.toContain(`${searchTerm} ownedByNgo`);
+    });
+
     it("404s writing comments on the hidden volunteer", async () => {
       const created = await call("POST", "/comment", "coordinator", {
         text: "note",
