@@ -551,9 +551,9 @@ describe("POST /user — reclaims a pending (never-verified) User (be#1012)", ()
 
     const second = await register(email, "another_password");
 
-    expect(second.statusCode).toBe(400);
+    expect(second.statusCode).toBe(409);
     expect(second.json()).toMatchObject({
-      error: "PersonAlreadyRegisteredError",
+      error: "AccountDeactivatedError",
     });
     const users = await fastify.db.userRepository.findBy({ email });
     expect(users.map((u) => u.id)).toEqual([first.json().id]);

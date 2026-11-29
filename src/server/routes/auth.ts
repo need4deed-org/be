@@ -1,7 +1,7 @@
 import { FastifyInstance, FastifyPluginOptions, FastifyReply } from "fastify";
 import fp from "fastify-plugin";
 import { ApiAuthRefreshPost, ApiAuthRefreshResponse } from "need4deed-sdk";
-import { BadRequestError } from "../../config";
+import { AccountDeactivatedError, BadRequestError } from "../../config";
 import {
   ACCESS_LIFESPAN_MS,
   accessCookieName,
@@ -64,6 +64,7 @@ async function authRoutes(
     };
     Reply: {
       message: string;
+      error?: string;
       data?: { access: string; refresh: string };
     };
   }>(
@@ -113,7 +114,7 @@ async function authRoutes(
           return reply.status(404).send({ message: "User not found." });
         }
 
-        if (!user.isActive) {
+        if (!user.isActive && !user.deactivatedAt) {
           logger.warn(`Login failed for user ${user.id}: inactive`);
           return reply.status(403).send({ message: "User is not active." });
         }
@@ -121,6 +122,15 @@ async function authRoutes(
         if (!(await user.checkPassword(password))) {
           logger.warn(`Login failed for user ${user.id}: wrong-password`);
           return reply.status(401).send({ message: "Bad credentials." });
+        }
+
+        if (user.deactivatedAt) {
+          logger.warn(`Login failed for user ${user.id}: deactivated`);
+          const deactivated = new AccountDeactivatedError();
+          return reply.status(deactivated.statusCode).send({
+            error: AccountDeactivatedError.name,
+            message: deactivated.message,
+          });
         }
 
         const access = signAccessToken(fastify, user);
