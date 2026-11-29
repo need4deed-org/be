@@ -181,12 +181,13 @@ describe("POST /auth/reset-password", () => {
     const resetToken = signPasswordResetToken(fastify.jwt, {
       id: 999,
       email: "test@example.com",
-      password: "",
+      password: "stored-hash",
     });
 
     vi.spyOn(fastify.db.userRepository, "findOne").mockResolvedValue({
       id: 999,
       email: "test@example.com",
+      password: "stored-hash",
     } as any);
     const updateSpy = mockTransaction(fastify);
 
@@ -198,7 +199,7 @@ describe("POST /auth/reset-password", () => {
 
     expect(updateSpy).toHaveBeenCalledWith(
       User,
-      { id: 999 },
+      { id: 999, password: "stored-hash" },
       { password: "hashed-password-newpass123456" },
     );
     expect(response.statusCode).toBe(200);
