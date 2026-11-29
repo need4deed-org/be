@@ -29,6 +29,7 @@ import { errorName } from "../../../services/utils";
 import { idParamSchema, responseSchema } from "../../schema";
 import { ParamsId, ReplyMessage } from "../../types";
 import {
+  AGENT_MATCH_STATUSES,
   assertAgentCanCreateMatch,
   isOwnersPendingSuggestion,
 } from "../../utils/data/assert-agent-can-create-match";
@@ -266,10 +267,6 @@ const AGENT_SETTABLE_STATUSES = new Set([
   OpportunityVolunteerStatusType.ACTIVE,
   OpportunityVolunteerStatusType.PAST,
 ]);
-const AGENT_CHANGEABLE_STATUSES = new Set([
-  OpportunityVolunteerStatusType.MATCHED,
-  OpportunityVolunteerStatusType.ACTIVE,
-]);
 const AGENT_REMOVABLE_STATUSES = new Set([
   OpportunityVolunteerStatusType.PENDING,
   OpportunityVolunteerStatusType.MATCHED,
@@ -318,7 +315,7 @@ async function assertCanChangeMatch(
       ? AGENT_REMOVABLE_STATUSES.has(ov.status)
       : change !== undefined &&
         AGENT_SETTABLE_STATUSES.has(change) &&
-        AGENT_CHANGEABLE_STATUSES.has(ov.status);
+        AGENT_MATCH_STATUSES.has(ov.status);
   if (!isAllowed) {
     throw new UnauthorizedError("Permission denied");
   }

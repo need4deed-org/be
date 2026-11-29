@@ -20,7 +20,7 @@ type Suggestion = Pick<
 >;
 type OwnedVolunteer = { callerAgentIds: number[]; ownerAgentId: number };
 
-const OWN_OPPORTUNITY_STATUSES = new Set([
+export const AGENT_MATCH_STATUSES = new Set([
   OpportunityVolunteerStatusType.MATCHED,
   OpportunityVolunteerStatusType.ACTIVE,
 ]);
@@ -107,10 +107,12 @@ export async function assertAgentCanCreateMatch(
   ) {
     throw new NotFoundError(`Opportunity (id:${opportunityId}) not found.`);
   }
-  const isOwnOpportunity = owned.callerAgentIds.includes(opportunity.agentId);
   if (
     status !== OpportunityVolunteerStatusType.PENDING &&
-    !(isOwnOpportunity && OWN_OPPORTUNITY_STATUSES.has(status))
+    !(
+      opportunity.agentId === owned.ownerAgentId &&
+      AGENT_MATCH_STATUSES.has(status)
+    )
   ) {
     throw new UnauthorizedError("Permission denied");
   }

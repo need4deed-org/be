@@ -45,7 +45,8 @@ type VolunteerKey =
   | "withdrawn"
   | "inactivePeer"
   | "linkedMatched"
-  | "linkedActive";
+  | "linkedActive"
+  | "unlinked";
 
 const AGENTS: Record<
   AgentKey,
@@ -62,7 +63,7 @@ const AGENTS: Record<
 const MEMBERSHIPS: Record<Exclude<Caller, "coordinator">, AgentKey[]> = {
   home: ["home"],
   peer: ["peer", "inactivePeer"],
-  private: ["private"],
+  private: ["private", "closed"],
   dormant: ["dormant"],
 };
 
@@ -227,6 +228,7 @@ describe("NGO suggests its own volunteers (be#1316)", () => {
       inactivePeer: agents.inactivePeer.id,
       linkedMatched: agents.home.id,
       linkedActive: agents.home.id,
+      unlinked: agents.home.id,
     };
     for (const [key, ownerAgentId] of Object.entries(owners) as [
       VolunteerKey,
@@ -249,9 +251,6 @@ describe("NGO suggests its own volunteers (be#1316)", () => {
   afterAll(async () => {
     vi.restoreAllMocks();
     const volunteerIds = Object.values(volunteers).map(({ id }) => id);
-    await fastify.db.volunteerAuditLogRepository.delete({
-      volunteerId: In(volunteerIds),
-    });
     await fastify.db.communicationRepository.delete({
       volunteerId: In(volunteerIds),
     });
@@ -399,13 +398,17 @@ describe("NGO suggests its own volunteers (be#1316)", () => {
     });
 
     it("403s past", async () => {
-      expect((await suggest("home", "home", "home", PAST)).statusCode).toBe(
-        403,
-      );
+      const res = await suggest("home", "unlinked", "home", PAST);
+      expect(res.statusCode).toBe(403);
     });
 
     it("403s matched on a sharing NGO's opportunity", async () => {
       const res = await suggest("home", "linkedMatched", "peer", MATCHED);
+      expect(res.statusCode).toBe(403);
+    });
+
+    it("403s matched on another of its NGOs' opportunities when neither shares", async () => {
+      const res = await suggest("private", "private", "closed", MATCHED);
       expect(res.statusCode).toBe(403);
     });
 
