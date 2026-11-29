@@ -18,7 +18,6 @@ import {
 } from "need4deed-sdk";
 import { EntityManager, FindOptionsWhere, ILike, In } from "typeorm";
 import {
-  AccountDeactivatedError,
   BadRequestError,
   InvalidOrganizationEmailError,
   NotFoundError,
@@ -509,14 +508,8 @@ export default async function userRoutes(
         fastify.db.userRepository.manager,
         email,
         async (manager) => {
-          const existing = await manager.findOne(User, {
-            where: { email },
-            select: { id: true, deactivatedAt: true },
-          });
-          if (existing?.deactivatedAt) {
-            throw new AccountDeactivatedError();
-          }
-          if (existing) {
+          // the same answer for deactivated accounts: only login, after the password, may reveal it
+          if (await manager.existsBy(User, { email })) {
             throw new PersonAlreadyRegisteredError();
           }
           const person = await resolveSelfRegistrationPerson(
