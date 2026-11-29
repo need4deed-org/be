@@ -377,6 +377,7 @@ async function authRoutes(
         user.email !== payload.email ||
         user.deactivatedAt ||
         isIssuedBeforeCutoff(user, payload.iat) ||
+        !user.password ||
         payload.pwd !== passwordFingerprint(user.password)
       ) {
         return reply.status(400).send({ message: TOKEN_ERROR_MESSAGE });

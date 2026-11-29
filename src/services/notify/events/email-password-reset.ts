@@ -22,10 +22,11 @@ export function resetPasswordResetTemplateCache(): void {
 
 // ties a reset token to the password it replaces, so any password change voids it
 export function passwordFingerprint(passwordHash: string | undefined): string {
-  return hmacSha256Hex(process.env.JWT_SECRET ?? "", passwordHash ?? "").slice(
-    0,
-    16,
-  );
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    throw new Error("JWT_SECRET is not defined in environment variables.");
+  }
+  return hmacSha256Hex(secret, `pwd-reset:${passwordHash ?? ""}`).slice(0, 16);
 }
 
 export function signPasswordResetToken(
