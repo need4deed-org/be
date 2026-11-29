@@ -1,8 +1,11 @@
 import { FastifyRequest } from "fastify";
 import { UserRole } from "need4deed-sdk";
+import { FindOptionsWhere, Raw } from "typeorm";
 import { NotFoundError } from "../../../config";
+import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { isStaffRole } from "../data/is-staff-role";
 import { getSharingPeerAgentIds } from "../data/live-sharing-agents";
+import { andIntoWhere } from "../data/merge-into-where";
 import { getNeed4deedAgentId } from "../data/need4deed-agent";
 import { resolveCallerMask } from "./pre-serialization";
 import { CallerVisibility } from "./visible-persons";
@@ -50,6 +53,22 @@ export async function resolveVolunteerVisibility(
   ]);
   sharing.forEach((id) => visibility.ownerAgentIds.add(id));
   return visibility;
+}
+
+export async function applyStaffVolunteerScope(
+  request: FastifyRequest,
+  where: FindOptionsWhere<Volunteer>,
+): Promise<void> {
+  const scope = await resolveStaffVolunteerScope(request);
+  if (scope) {
+    andIntoWhere(
+      where,
+      "ownerAgentId",
+      Raw((column) => `(${column} IS NULL OR ${column} = :staffVisibleOwner)`, {
+        staffVisibleOwner: scope.need4deedAgentId,
+      }),
+    );
+  }
 }
 
 export function isVolunteerVisible(

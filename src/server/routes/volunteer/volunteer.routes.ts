@@ -79,6 +79,7 @@ import {
   resolveCallerMask,
 } from "../../utils/pii/pre-serialization";
 import {
+  applyStaffVolunteerScope,
   assertVolunteerVisible,
   resolveVolunteerVisibility,
 } from "../../utils/pii/volunteer-visibility";
@@ -252,6 +253,7 @@ export default async function volunteerRoutes(
         resolveCommuteFilter(filter, QueryParamsKeys.COMMUTE_OPPORTUNITY_ID),
       ]);
       const where = getVolunteerWhere(filter, visibility, availabilityDealIds);
+      await applyStaffVolunteerScope(request, where);
       if (commute) {
         andIntoWhere(where, "id", volunteerCommuteIdWhere(commute));
       }
