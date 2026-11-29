@@ -2,9 +2,12 @@ import { FastifyInstance } from "fastify";
 import { UserRole } from "need4deed-sdk";
 import { In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import Deal from "../../../data/entity/deal.entity";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
-import { hashPassword } from "../../../data/utils";
+import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
+import { DealType } from "../../../data/types";
+import { getPostcode, hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
 import {
   pruneUnverifiedRegistrations,
@@ -18,6 +21,8 @@ describe("pruneUnverifiedRegistrations", () => {
   const suffix = randomNumericSuffix();
   const userIds: number[] = [];
   const personIds: number[] = [];
+  const volunteerIds: number[] = [];
+  const dealIds: number[] = [];
   const stale = () =>
     new Date(Date.now() - UNVERIFIED_REGISTRATION_RETENTION_MS - DAY);
 
@@ -28,15 +33,17 @@ describe("pruneUnverifiedRegistrations", () => {
       isActive = false,
       deactivatedAt = null,
       olderPerson = false,
+      personEmail = null,
     }: {
       createdAt: Date;
       isActive?: boolean;
       deactivatedAt?: Date | null;
       olderPerson?: boolean;
+      personEmail?: string | null;
     },
   ) {
     const person = await fastify.db.personRepository.save(
-      new Person({ firstName: "Prune", lastName: name }),
+      new Person({ firstName: "Prune", lastName: name, email: personEmail }),
     );
     personIds.push(person.id);
     await fastify.db.personRepository.update(
@@ -75,6 +82,8 @@ describe("pruneUnverifiedRegistrations", () => {
 
   afterAll(async () => {
     await fastify.db.userRepository.delete({ id: In(userIds) });
+    await fastify.db.volunteerRepository.delete({ id: In(volunteerIds) });
+    await fastify.db.dealRepository.delete({ id: In(dealIds) });
     await fastify.db.personRepository.delete({ id: In(personIds) });
     await fastify.close();
   });
@@ -123,5 +132,53 @@ describe("pruneUnverifiedRegistrations", () => {
     for (const id of ids) {
       expect(await userExists(id)).toBe(true);
     }
+  });
+
+  it("keeps a registration whose Person has an email (not from the email-less sign-up)", async () => {
+    const { user, person } = await makeRegistration("with-email", {
+      createdAt: stale(),
+      personEmail: `prune-with-email-${suffix}@example.com`,
+    });
+
+    expect(
+      await pruneUnverifiedRegistrations(fastify, { userIds: [user.id] }),
+    ).toBe(0);
+
+    expect(await userExists(user.id)).toBe(true);
+    expect(await personExists(person.id)).toBe(true);
+  });
+
+  it("keeps the Person when something else references it", async () => {
+    const { user, person } = await makeRegistration("referenced", {
+      createdAt: stale(),
+    });
+    const postcode = await getPostcode("10115");
+    const deal = await fastify.db.dealRepository.save(
+      new Deal({ type: DealType.VOLUNTEER, postcodeId: postcode.id }),
+    );
+    dealIds.push(deal.id);
+    const volunteer = await fastify.db.volunteerRepository.save(
+      new Volunteer({ personId: person.id, dealId: deal.id }),
+    );
+    volunteerIds.push(volunteer.id);
+
+    await pruneUnverifiedRegistrations(fastify, { userIds: [user.id] });
+
+    expect(await userExists(user.id)).toBe(false);
+    expect(await personExists(person.id)).toBe(true);
+  });
+
+  it("prunes across several batches", async () => {
+    const ids: number[] = [];
+    for (const name of ["batch-1", "batch-2", "batch-3"]) {
+      ids.push((await makeRegistration(name, { createdAt: stale() })).user.id);
+    }
+
+    expect(
+      await pruneUnverifiedRegistrations(fastify, {
+        userIds: ids,
+        batchSize: 1,
+      }),
+    ).toBe(3);
   });
 });
