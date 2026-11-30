@@ -608,6 +608,16 @@ describe("POST /agent/:id/volunteer-import (be#1332, be#1454)", () => {
     );
   });
 
+  it("gives created volunteers' ids to the NGO but not to an admin", async () => {
+    const byAdmin = report(await importRows([row("ids-admin")]));
+    expect(byAdmin.rows[0].outcome).toBe("created");
+    expect(byAdmin.rows[0]).not.toHaveProperty("volunteerId");
+
+    const byNgo = report(await importRows([row("ids-ngo")], { as: "ngo" }));
+    expect(byNgo.rows[0].outcome).toBe("created");
+    expect(byNgo.rows[0].volunteerId).toEqual(expect.any(Number));
+  });
+
   it("lets an NGO member import for its own NGO only", async () => {
     const own = await importRows([row("by-ngo")], { as: "ngo" });
     expect(own.statusCode).toBe(201);

@@ -25,6 +25,7 @@ import { getAgentByAddress } from "./get-agent-by-postcode";
 import { isAgentDomainAllowed } from "./is-agent-domain-allowed";
 import { isEmailDomainTrusted } from "./is-trusted-domain";
 import { linkAgentToDomainOrganizationSafely } from "./link-agent-organization";
+import { assertNotNeed4deedWebsite } from "./need4deed-agent";
 
 export interface RegisterAgentResult {
   agentId: number;
@@ -171,6 +172,7 @@ async function createBareAgent(
         )
       : null;
 
+  assertNotNeed4deedWebsite(input.website);
   const newAgent = new Agent({
     title: input.title,
     organizationId: input.organizationId,

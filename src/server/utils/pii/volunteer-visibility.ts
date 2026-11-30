@@ -1,7 +1,14 @@
 import { FastifyRequest } from "fastify";
 import { UserRole } from "need4deed-sdk";
+import { FindOptionsWhere, In, Raw } from "typeorm";
 import { NotFoundError } from "../../../config";
+import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
+import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
+import { isStaffRole } from "../data/is-staff-role";
 import { getSharingPeerAgentIds } from "../data/live-sharing-agents";
+import { maskVolunteerIdentities } from "../data/mask-inactive-agent";
+import { andIntoWhere } from "../data/merge-into-where";
+import { getNeed4deedAgentId } from "../data/need4deed-agent";
 import { resolveCallerMask } from "./pre-serialization";
 import { CallerVisibility } from "./visible-persons";
 
@@ -10,7 +17,25 @@ type VolunteerOwnership = {
   personId: number | null;
 };
 
+export type StaffVolunteerScope = { need4deedAgentId: number | null };
+
 const withSharingOwners = new WeakSet<CallerVisibility>();
+
+export async function resolveStaffVolunteerScope(
+  request: FastifyRequest,
+): Promise<StaffVolunteerScope | null> {
+  if (!isStaffRole(request.authUser?.role)) {
+    return null;
+  }
+  return { need4deedAgentId: await getNeed4deedAgentId(request) };
+}
+
+export function isHiddenFromStaff(
+  { ownerAgentId }: Pick<VolunteerOwnership, "ownerAgentId">,
+  { need4deedAgentId }: StaffVolunteerScope,
+): boolean {
+  return ownerAgentId !== null && ownerAgentId !== need4deedAgentId;
+}
 
 export async function resolveVolunteerVisibility(
   request: FastifyRequest,
@@ -32,6 +57,89 @@ export async function resolveVolunteerVisibility(
   return visibility;
 }
 
+export async function applyStaffVolunteerScope(
+  request: FastifyRequest,
+  where: FindOptionsWhere<Volunteer>,
+): Promise<void> {
+  const scope = await resolveStaffVolunteerScope(request);
+  if (scope) {
+    andIntoWhere(
+      where,
+      "ownerAgentId",
+      Raw((column) => `(${column} IS NULL OR ${column} = :staffVisibleOwner)`, {
+        staffVisibleOwner: scope.need4deedAgentId,
+      }),
+    );
+  }
+}
+
+export async function findHiddenFromStaff(
+  request: FastifyRequest,
+  volunteerIds: number[],
+): Promise<Set<number>> {
+  const scope = await resolveStaffVolunteerScope(request);
+  if (!scope || volunteerIds.length === 0) {
+    return new Set();
+  }
+  const volunteers = await request.server.db.volunteerRepository.find({
+    select: { id: true, ownerAgentId: true },
+    where: { id: In(volunteerIds) },
+  });
+  return new Set(
+    volunteers
+      .filter((volunteer) => isHiddenFromStaff(volunteer, scope))
+      .map(({ id }) => id),
+  );
+}
+
+export async function assertNotHiddenFromStaff(
+  request: FastifyRequest,
+  volunteerId: number,
+): Promise<void> {
+  if ((await findHiddenFromStaff(request, [volunteerId])).has(volunteerId)) {
+    throw new NotFoundError(`Volunteer (id:${volunteerId}) not found.`);
+  }
+}
+
+export async function maskMatchesHiddenFromStaff(
+  request: FastifyRequest,
+  opportunityVolunteers: OpportunityVolunteer[],
+): Promise<void> {
+  const scope = await resolveStaffVolunteerScope(request);
+  if (!scope) {
+    return;
+  }
+  maskVolunteerIdentities(
+    opportunityVolunteers.filter(
+      ({ volunteer }) => volunteer && isHiddenFromStaff(volunteer, scope),
+    ),
+  );
+}
+
+export async function findPersonsHiddenFromStaff(
+  request: FastifyRequest,
+  personIds: number[],
+): Promise<Set<number>> {
+  const scope = await resolveStaffVolunteerScope(request);
+  if (!scope || personIds.length === 0) {
+    return new Set();
+  }
+  const volunteers = await request.server.db.volunteerRepository.find({
+    select: { id: true, personId: true, ownerAgentId: true },
+    where: { personId: In(personIds) },
+  });
+  const visible = new Set(
+    volunteers
+      .filter((volunteer) => !isHiddenFromStaff(volunteer, scope))
+      .map(({ personId }) => personId),
+  );
+  return new Set(
+    volunteers
+      .map(({ personId }) => personId)
+      .filter((personId) => !visible.has(personId)),
+  );
+}
+
 export function isVolunteerVisible(
   volunteer: VolunteerOwnership,
   visibility: CallerVisibility | null,
@@ -46,19 +154,34 @@ export function isVolunteerVisible(
   );
 }
 
-export async function assertVolunteerVisible(
+export async function isVolunteerVisibleToCaller(
   request: FastifyRequest,
   volunteerId: number,
-): Promise<void> {
-  const visibility = await resolveVolunteerVisibility(request);
-  if (!visibility) {
-    return;
+): Promise<boolean> {
+  const [visibility, staffScope] = await Promise.all([
+    resolveVolunteerVisibility(request),
+    resolveStaffVolunteerScope(request),
+  ]);
+  if (!visibility && !staffScope) {
+    return true;
   }
   const volunteer = await request.server.db.volunteerRepository.findOne({
     select: { id: true, ownerAgentId: true, personId: true },
     where: { id: volunteerId },
   });
-  if (!volunteer || !isVolunteerVisible(volunteer, visibility)) {
+  if (!volunteer) {
+    return false;
+  }
+  return staffScope
+    ? !isHiddenFromStaff(volunteer, staffScope)
+    : isVolunteerVisible(volunteer, visibility);
+}
+
+export async function assertVolunteerVisible(
+  request: FastifyRequest,
+  volunteerId: number,
+): Promise<void> {
+  if (!(await isVolunteerVisibleToCaller(request, volunteerId))) {
     throw new NotFoundError(`Volunteer (id:${volunteerId}) not found.`);
   }
 }

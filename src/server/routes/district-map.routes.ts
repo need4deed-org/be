@@ -80,7 +80,10 @@ import {
   maskForCaller,
   resolveCallerMask,
 } from "../utils/pii/pre-serialization";
-import { resolveVolunteerVisibility } from "../utils/pii/volunteer-visibility";
+import {
+  applyStaffVolunteerScope,
+  resolveVolunteerVisibility,
+} from "../utils/pii/volunteer-visibility";
 
 type DistrictFilterValue = string | number | boolean | Array<string | number>;
 
@@ -823,6 +826,7 @@ export async function volunteerDistrictRoutes(fastify: FastifyInstance) {
         findAvailabilityDealIds(filter.availability),
       ]);
       const where = getVolunteerWhere(filter, visibility, availabilityDealIds);
+      await applyStaffVolunteerScope(request, where);
       const [volunteers, districts] = await Promise.all([
         fastify.db.volunteerRepository.find({
           where,
@@ -891,6 +895,7 @@ export async function volunteerDistrictRoutes(fastify: FastifyInstance) {
         findAvailabilityDealIds(filter.availability),
       ]);
       const where = getVolunteerWhere(filter, visibility, availabilityDealIds);
+      await applyStaffVolunteerScope(request, where);
       const [[volunteers, total], centroids] = await Promise.all([
         fastify.db.volunteerRepository.findAndCount({
           where: getVolunteerDistrictWhere(where, request.query.districtId),

@@ -8,6 +8,7 @@ import {
   idParamSchema,
 } from "../schema";
 import { ParamsId, ReplyData } from "../types";
+import { unlinkVolunteersHiddenFromStaff } from "../utils/data/unlink-hidden-registration-volunteers";
 
 function csvCell(value: string): string {
   const guarded = /^[=+\-@]/.test(value) ? `'${value}` : value;
@@ -51,6 +52,7 @@ export default async function eventN4DRegistrationListRoutes(
     async (request, reply) => {
       const { id } = request.params;
       const registrations = await findRegistrations(id);
+      await unlinkVolunteersHiddenFromStaff(request, registrations);
 
       return reply.status(200).send({
         message: `Registrations for event id:${id}.`,

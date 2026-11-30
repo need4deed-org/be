@@ -1,4 +1,4 @@
-import { FastifyInstance, FastifyPluginOptions } from "fastify";
+import { FastifyInstance, FastifyPluginOptions, FastifyRequest } from "fastify";
 import {
   ApiVolunteerImportPost,
   ApiVolunteerImportResult,
@@ -8,6 +8,7 @@ import { idParamSchema, responseErrors } from "../../schema";
 import { ParamsId, ReplyData } from "../../types";
 import { assertAgentMemberOrStaffOr404 } from "../../utils/data/agent-membership";
 import { importOwnedVolunteers } from "../../utils/data/import-owned-volunteers";
+import { findHiddenFromStaff } from "../../utils/pii/volunteer-visibility";
 
 const reportSchema = {
   type: "object",
@@ -17,6 +18,23 @@ const reportSchema = {
   },
   required: ["message"],
 };
+
+async function stripVolunteerIdsHiddenFromStaff(
+  request: FastifyRequest,
+  report: ApiVolunteerImportResult,
+): Promise<void> {
+  const hidden = await findHiddenFromStaff(
+    request,
+    report.rows.flatMap(({ volunteerId }) =>
+      volunteerId === undefined ? [] : [volunteerId],
+    ),
+  );
+  report.rows.forEach((row) => {
+    if (row.volunteerId !== undefined && hidden.has(row.volunteerId)) {
+      delete row.volunteerId;
+    }
+  });
+}
 
 export default async function agentVolunteerImportRoutes(
   fastify: FastifyInstance,
@@ -45,6 +63,7 @@ export default async function agentVolunteerImportRoutes(
       const { id } = request.params;
       await assertAgentMemberOrStaffOr404(request, id);
       const report = await importOwnedVolunteers(request, id, request.body);
+      await stripVolunteerIdsHiddenFromStaff(request, report);
       if (report.invalid > 0 && report.invalid === report.rows.length) {
         return reply
           .status(400)

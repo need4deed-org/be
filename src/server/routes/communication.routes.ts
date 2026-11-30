@@ -3,6 +3,7 @@ import { ApiVolunteerCommunicationPatch, UserRole } from "need4deed-sdk";
 import { dtoCommunication } from "../../services/dto/dto-communication";
 import { idParamSchema } from "../schema";
 import { assertCommunicationAuthor } from "../utils";
+import { assertVolunteerVisible } from "../utils/pii/volunteer-visibility";
 
 export default async function communicationRoutes(
   fastify: FastifyInstance,
@@ -41,6 +42,9 @@ export default async function communicationRoutes(
       const communication = await communicationRepository.findOne({
         where: { id },
       });
+      if (communication?.volunteerId) {
+        await assertVolunteerVisible(request, communication.volunteerId);
+      }
 
       if (!communication) {
         return reply.status(404).send({
@@ -85,6 +89,9 @@ export default async function communicationRoutes(
       const communication = await communicationRepository.findOne({
         where: { id },
       });
+      if (communication?.volunteerId) {
+        await assertVolunteerVisible(request, communication.volunteerId);
+      }
 
       if (!communication) {
         return reply.status(404).send({
