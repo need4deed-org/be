@@ -629,7 +629,7 @@ describe("NGO-owned volunteers hidden from staff (be#1457)", () => {
       ).toBe(404);
     });
 
-    it("404s moving a comment or appreciation onto the hidden volunteer", async () => {
+    it("never moves a comment, and 404s moving an appreciation onto the hidden volunteer", async () => {
       const moved = await call(
         "PATCH",
         `/comment/${ids.platformComment}`,
@@ -639,7 +639,7 @@ describe("NGO-owned volunteers hidden from staff (be#1457)", () => {
           entityId: volunteers.ownedByNgo.id,
         },
       );
-      expect(moved.statusCode).toBe(404);
+      expect(moved.statusCode).toBe(200);
       expect(
         (
           await fastify.db.commentRepository.findOneByOrFail({
