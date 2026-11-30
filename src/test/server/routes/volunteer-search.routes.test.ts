@@ -139,7 +139,7 @@ describe("GET /volunteer search across profile fields", () => {
       return cookie.value;
     };
     coordinatorCookie = await login(UserRole.COORDINATOR, "coordinator");
-    userCookie = await login(UserRole.USER, "user");
+    userCookie = await login(UserRole.AGENT, "user");
     await addCoordinatorComment(
       EntityTableName.VOLUNTEER,
       volunteer.id,

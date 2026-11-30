@@ -318,7 +318,7 @@ describe("GET /volunteer", () => {
       new User({
         email: `unrelated-user-vol-list-${suffix}@test.need4deed.org`,
         password: pwHash,
-        role: UserRole.USER,
+        role: UserRole.AGENT,
         isActive: true,
         personId: unrelatedPerson.id,
       }),

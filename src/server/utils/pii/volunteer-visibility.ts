@@ -140,6 +140,11 @@ export async function findPersonsHiddenFromStaff(
   );
 }
 
+// volunteers and plain users only ever see their own profile, never the pool
+export function isSelfOnlyRole(role: UserRole | undefined): boolean {
+  return role === UserRole.VOLUNTEER || role === UserRole.USER;
+}
+
 export function isVolunteerVisible(
   volunteer: VolunteerOwnership,
   visibility: CallerVisibility | null,
@@ -171,6 +176,12 @@ export async function isVolunteerVisibleToCaller(
   });
   if (!volunteer) {
     return false;
+  }
+  if (isSelfOnlyRole(request.authUser?.role)) {
+    return (
+      volunteer.personId !== null &&
+      volunteer.personId === request.authUser?.personId
+    );
   }
   return staffScope
     ? !isHiddenFromStaff(volunteer, staffScope)
