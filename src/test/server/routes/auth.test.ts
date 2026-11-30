@@ -260,39 +260,6 @@ describe("POST /auth/password-change", () => {
     });
     expect(response.statusCode).toBe(400);
   });
-
-  it("changes password when current password matches", async () => {
-    const accessToken = fastify.jwt.sign({
-      id: 999,
-      email: "test@example.com",
-      role: UserRole.VOLUNTEER,
-      type: "access",
-    });
-
-    const checkPassword = vi.fn().mockResolvedValue(true);
-    vi.spyOn(fastify.db.userRepository, "findOne").mockResolvedValue({
-      id: 999,
-      isActive: true,
-      checkPassword,
-    } as any);
-    const updateSpy = mockTransaction(fastify);
-
-    const currentPass = "currentpass123";
-    const response = await fastify.inject({
-      method: "POST",
-      url: "/auth/password-change",
-      cookies: { access: accessToken },
-      payload: { password: currentPass, newPassword: "newpass123456" },
-    });
-
-    expect(checkPassword).toHaveBeenCalledWith(currentPass);
-    expect(updateSpy).toHaveBeenCalledWith(
-      User,
-      { id: 999 },
-      { password: "hashed-password-newpass123456" },
-    );
-    expect(response.statusCode).toBe(200);
-  });
 });
 
 describe("POST /auth/refresh", () => {

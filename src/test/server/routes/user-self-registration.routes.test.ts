@@ -287,6 +287,10 @@ describe("POST /user → verify-email → login", () => {
       200,
     );
     expect((await login("ngo-contact", NEW_PASSWORD)).statusCode).toBe(200);
+    const statusAfterReset = await fastify.inject({
+      url: `/agent/register/status?token=${token}`,
+    });
+    expect(statusAfterReset.statusCode).toBe(200);
   });
 
   it("keeps the registration Person when the matched one was claimed meanwhile", async () => {

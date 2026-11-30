@@ -30,7 +30,10 @@ import {
   userLoginSchema,
 } from "../schema/user.schema";
 import { ReplyMessage, RoutePrefix } from "../types";
-import { isIssuedBeforeCutoff } from "../utils/credentials-cutoff";
+import {
+  credentialsCutoffNow,
+  isIssuedBeforeCutoff,
+} from "../utils/credentials-cutoff";
 import {
   createRefreshSession,
   revokeRefreshSession,
@@ -60,6 +63,33 @@ async function authRoutes(
   options: FastifyPluginOptions,
 ) {
   const prefixedPath = options.prefix || RoutePrefix.AUTH;
+
+  async function issueSessionTokens(
+    user: User,
+    reply: FastifyReply,
+  ): Promise<{ access: string; refresh: string }> {
+    const access = signAccessToken(fastify, user);
+    if (!access) {
+      throw new Error("No token generated.");
+    }
+    const session = await createRefreshSession(
+      fastify.db.refreshSessionRepository.manager,
+      user.id,
+    );
+    const refresh = signRefreshToken(fastify, user, session);
+    if (!refresh) {
+      throw new Error("No token generated.");
+    }
+    reply.setCookie(accessCookieName, access, {
+      ...cookieOptions,
+      expires: new Date(Date.now() + ACCESS_LIFESPAN_MS),
+    });
+    reply.setCookie(refreshCookieName, refresh, {
+      ...cookieOptions,
+      expires: new Date(Date.now() + REFRESH_LIFESPAN_MS),
+    });
+    return { access, refresh };
+  }
 
   fastify.post<{
     Body: {
@@ -139,12 +169,6 @@ async function authRoutes(
           });
         }
 
-        const access = signAccessToken(fastify, user);
-
-        if (!access) {
-          throw new Error("No token generated.");
-        }
-
         const previous = getRefreshPayload(request);
         if (previous) {
           await revokeRefreshSession(
@@ -153,25 +177,7 @@ async function authRoutes(
             previous.sid,
           );
         }
-        const session = await createRefreshSession(
-          fastify.db.refreshSessionRepository.manager,
-          user.id,
-        );
-        const refresh = signRefreshToken(fastify, user, session);
-
-        if (!refresh) {
-          throw new Error("No token generated.");
-        }
-
-        reply.setCookie(accessCookieName, access, {
-          ...cookieOptions,
-          expires: new Date(Date.now() + ACCESS_LIFESPAN_MS),
-        });
-
-        reply.setCookie(refreshCookieName, refresh, {
-          ...cookieOptions,
-          expires: new Date(Date.now() + REFRESH_LIFESPAN_MS),
-        });
+        const { access, refresh } = await issueSessionTokens(user, reply);
 
         return reply.status(200).send({
           message: "Login successful.",
@@ -457,15 +463,17 @@ async function authRoutes(
       }
 
       const hashed = await hashPassword(newPassword);
-      const refresh = getRefreshPayload(request);
+      const cutoff = credentialsCutoffNow();
       await fastify.db.userRepository.manager.transaction(async (tx) => {
-        await tx.update(User, { id: authUser.id }, { password: hashed });
-        await revokeUserRefreshSessions(
-          tx,
-          authUser.id,
-          refresh?.id === authUser.id ? refresh.sid : undefined,
+        await tx.update(
+          User,
+          { id: authUser.id },
+          { password: hashed, credentialsValidAfter: cutoff },
         );
+        await revokeUserRefreshSessions(tx, authUser.id);
       });
+      authUser.credentialsValidAfter = cutoff;
+      await issueSessionTokens(authUser, reply);
       logger.info(`Password set for user ${authUser.id} via change-password`);
 
       return reply.status(200).send({
