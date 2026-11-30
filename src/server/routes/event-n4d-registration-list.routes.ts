@@ -8,18 +8,8 @@ import {
   idParamSchema,
 } from "../schema";
 import { ParamsId, ReplyData } from "../types";
+import { toCsv } from "../utils/data/csv";
 import { unlinkVolunteersHiddenFromStaff } from "../utils/data/unlink-hidden-registration-volunteers";
-
-function csvCell(value: string): string {
-  const guarded = /^[=+\-@]/.test(value) ? `'${value}` : value;
-  return /["\r\n,]/.test(guarded)
-    ? `"${guarded.replace(/"/g, '""')}"`
-    : guarded;
-}
-
-function toCsv(rows: string[][]): string {
-  return rows.map((row) => row.map(csvCell).join(",")).join("\n");
-}
 
 export default async function eventN4DRegistrationListRoutes(
   fastify: FastifyInstance,
