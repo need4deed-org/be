@@ -3,6 +3,7 @@ import { FindOptionsWhere, In, Raw } from "typeorm";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { QuerystringVolunteerFiltering } from "../../types";
 import { CallerVisibility } from "../pii/visible-persons";
+import { isSelfOnlyRole } from "../pii/volunteer-visibility";
 import { normalizeStringArrayInput } from "./for-routes";
 import { dealIdIn } from "./get-availability-deal-ids";
 import { andIntoWhere } from "./merge-into-where";
@@ -63,7 +64,17 @@ export function getVolunteerWhere(
       Raw((column) => `${column} IN (${sql})`, params),
     );
   }
-  if (visibility) {
+  if (visibility && isSelfOnlyRole(visibility.role)) {
+    andIntoWhere(
+      where,
+      "id",
+      Raw(
+        (column) =>
+          `${column} IN (SELECT v.id FROM "public"."volunteer" v JOIN "public"."user" u ON u.person_id = v.person_id WHERE u.id = :selfUserId)`,
+        { selfUserId: visibility.userId },
+      ),
+    );
+  } else if (visibility) {
     andIntoWhere(
       where,
       "id",
