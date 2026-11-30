@@ -56,7 +56,7 @@ export default function volunteerAppreciationRoutes(
           volunteerId,
         );
         where = hasAppreciationAccess(access)
-          ? agentAppreciationWhere(request, volunteerId, access)
+          ? [agentAppreciationWhere(volunteerId, access)]
           : [];
       }
       const appreciations = where.length
@@ -103,18 +103,19 @@ export default function volunteerAppreciationRoutes(
     async (request, reply) => {
       const volunteerId = Number(request.params.id);
       const userId = request.authUser!.id;
-      const appreciationData = request.body;
+      const { title, status, dateDue, dateDelivery, opportunityId } =
+        request.body;
       if (request.authUser?.role === UserRole.AGENT) {
-        await assertAgentCanAppreciate(
-          request,
-          volunteerId,
-          appreciationData.opportunityId,
-        );
+        await assertAgentCanAppreciate(request, volunteerId, opportunityId);
       }
 
       const appreciationRepository = fastify.db.appreciationRepository;
       const newAppreciation = appreciationRepository.create({
-        ...appreciationData,
+        title,
+        status,
+        dateDue,
+        dateDelivery,
+        opportunityId,
         volunteerId,
         userId,
       });

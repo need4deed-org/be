@@ -297,15 +297,13 @@ describe("NGO users appreciate their own and matched volunteers (be#1456)", () =
       expect(await listedIds("home", "owned")).toEqual([own.id, elsewhere.id]);
     });
 
-    it("shows a matched volunteer's rows on the NGO's opportunities and the caller's own, not another NGO's", async () => {
+    it("shows a matched volunteer's rows only on the opportunities they are matched with", async () => {
       const onHome = await seed("coordinator", "matched", "home");
       const onOther = await seed("other", "matched", "other");
+      await seed("home", "matched", "homeUnmatched");
       expect(await listedIds("home", "matched")).toEqual([onHome.id]);
       expect(await listedIds("other", "matched")).toEqual([onOther.id]);
-      expect(await listedIds("coordinator", "matched")).toEqual([
-        onHome.id,
-        onOther.id,
-      ]);
+      expect(await listedIds("coordinator", "matched")).toHaveLength(3);
     });
 
     it("lists nothing for a pending or unrelated volunteer", async () => {
@@ -336,6 +334,26 @@ describe("NGO users appreciate their own and matched volunteers (be#1456)", () =
 
     it("adds one for a volunteer whose match is past", async () => {
       expect((await create("home", "lapsed", "home")).statusCode).toBe(201);
+    });
+
+    it("ignores an id in the body instead of overwriting that row", async () => {
+      const target = await seed("coordinator", "matched", "other");
+      const res = await fastify.inject({
+        method: "POST",
+        url: `/volunteer/${volunteers.owned.id}/appreciation`,
+        cookies: { [accessCookieName]: cookies.home },
+        payload: { ...body(), id: target.id },
+      });
+      expect(res.statusCode).toBe(201);
+      expect(res.json().data.id).not.toBe(target.id);
+      expect(
+        await fastify.db.appreciationRepository.findOneByOrFail({
+          id: target.id,
+        }),
+      ).toMatchObject({
+        volunteerId: volunteers.matched.id,
+        userId: userIds.coordinator,
+      });
     });
 
     it("400s a matched volunteer without an opportunity", async () => {
@@ -396,6 +414,26 @@ describe("NGO users appreciate their own and matched volunteers (be#1456)", () =
         expect((await patch("home", id, delivered)).statusCode).toBe(404);
         expect((await remove("home", id)).statusCode).toBe(404);
       }
+    });
+
+    it("ignores an id or userId in the body", async () => {
+      const own = await seed("home", "owned", "home");
+      const target = await seed("coordinator", "matched", "other");
+      const res = await patch("home", own.id, {
+        ...delivered,
+        id: target.id,
+        userId: userIds.colleague,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data).toMatchObject({
+        id: own.id,
+        userId: userIds.home,
+      });
+      expect(
+        await fastify.db.appreciationRepository.findOneByOrFail({
+          id: target.id,
+        }),
+      ).toMatchObject({ dateDelivery: null, userId: userIds.coordinator });
     });
 
     it("400s moving a row to another volunteer", async () => {

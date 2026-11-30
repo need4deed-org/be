@@ -71,10 +71,22 @@ export default async function appreciationRoutes(
       }
       await assertVolunteerVisible(request, appreciation.volunteerId);
 
-      const patch = { ...request.body };
+      const { title, status, dateDue, dateDelivery, opportunityId } =
+        request.body;
       const { volunteerId: movedTo } = request.body as {
         volunteerId?: number;
       };
+      const patch: ApiAppreciationPatch & { volunteerId?: number } =
+        Object.fromEntries(
+          Object.entries({
+            title,
+            status,
+            dateDue,
+            dateDelivery,
+            opportunityId,
+            volunteerId: movedTo,
+          }).filter(([, value]) => value !== undefined),
+        );
       const isMoved =
         movedTo !== undefined && movedTo !== appreciation.volunteerId;
       if (request.authUser?.role === UserRole.AGENT) {

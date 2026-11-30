@@ -25,7 +25,7 @@ export const AGENT_MATCH_STATUSES = new Set([
   OpportunityVolunteerStatusType.ACTIVE,
 ]);
 
-const isInactive = (
+export const isInactive = (
   agent: Pick<Agent, "engagementStatus"> | null | undefined,
 ) => agent?.engagementStatus === AgentEngagementStatusType.INACTIVE;
 

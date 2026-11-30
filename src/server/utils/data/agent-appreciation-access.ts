@@ -1,16 +1,14 @@
 import { FastifyRequest } from "fastify";
-import {
-  AgentEngagementStatusType,
-  OpportunityVolunteerStatusType,
-} from "need4deed-sdk";
-import { FindOptionsWhere, In, Not } from "typeorm";
+import { OpportunityVolunteerStatusType } from "need4deed-sdk";
+import { FindOptionsWhere, In } from "typeorm";
 import {
   BadRequestError,
   NotFoundError,
   UnauthorizedError,
 } from "../../../config";
 import Appreciation from "../../../data/entity/volunteer/appreciation.entity";
-import { getCallerAgentIds } from "./get-caller-agent-ids";
+import { isInactive } from "./assert-agent-can-create-match";
+import { getActiveAgentMemberships } from "./get-agent-memberships";
 
 const APPRECIABLE_MATCH_STATUSES = [
   OpportunityVolunteerStatusType.MATCHED,
@@ -33,18 +31,18 @@ export const hasAppreciationAccess = ({
 async function getActiveCallerAgentIds(
   request: FastifyRequest,
 ): Promise<number[]> {
-  const memberOf = await getCallerAgentIds(request, request.authUser?.personId);
-  if (memberOf.length === 0) {
+  const personId = request.authUser?.personId;
+  if (personId === null || personId === undefined) {
     return [];
   }
-  const agents = await request.server.db.agentRepository.find({
-    select: { id: true },
-    where: {
-      id: In(memberOf),
-      engagementStatus: Not(AgentEngagementStatusType.INACTIVE),
-    },
-  });
-  return agents.map(({ id }) => id);
+  const memberships = await getActiveAgentMemberships(personId);
+  return [
+    ...new Set(
+      memberships
+        .filter(({ agent }) => !isInactive(agent))
+        .map(({ agentId }) => agentId),
+    ),
+  ];
 }
 
 export async function resolveAgentAppreciationAccess(
@@ -78,17 +76,12 @@ export async function resolveAgentAppreciationAccess(
 }
 
 export function agentAppreciationWhere(
-  request: FastifyRequest,
   volunteerId: number,
   access: AgentAppreciationAccess,
-): FindOptionsWhere<Appreciation>[] {
-  if (access.ownsVolunteer) {
-    return [{ volunteerId }];
-  }
-  return [
-    { volunteerId, opportunity: { agentId: In(access.agentIds) } },
-    { volunteerId, userId: request.authUser?.id },
-  ];
+): FindOptionsWhere<Appreciation> {
+  return access.ownsVolunteer
+    ? { volunteerId }
+    : { volunteerId, opportunityId: In(access.matchedOpportunityIds) };
 }
 
 export async function assertAgentCanAppreciate(
