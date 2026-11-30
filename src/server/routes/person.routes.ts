@@ -18,6 +18,10 @@ import { responseErrors } from "../schema/responseErrors";
 import { ParamsId, ReplyData } from "../types";
 import { getAgentPersonRepresentative } from "../utils/data/get-agent-person-representative";
 import { updatePersonAddress } from "../utils/data/update-person-address";
+import {
+  findPersonsHiddenFromStaff,
+  isPersonHiddenFromStaff,
+} from "../utils/pii/volunteer-visibility";
 
 export default async function personRoutes(
   fastify: FastifyInstance,
@@ -52,7 +56,14 @@ export default async function personRoutes(
       try {
         const personRepository = fastify.db.personRepository;
         const persons = await personRepository.find();
-        return { message: "List of persons", data: persons };
+        const hidden = await findPersonsHiddenFromStaff(
+          request,
+          persons.map(({ id }) => id),
+        );
+        return {
+          message: "List of persons",
+          data: persons.filter(({ id }) => !hidden.has(id)),
+        };
       } catch (error) {
         logger.error(`Error fetching persons: ${error}`);
         return reply.status(500).send({
@@ -83,9 +94,13 @@ export default async function personRoutes(
             .send({ message: "Insufficient permissions." });
         }
 
-        const person = await fastify.db.personRepository.findOne({
-          where: { id: parsedPersonId },
-        });
+        const person =
+          user.personId === parsedPersonId ||
+          !(await isPersonHiddenFromStaff(request, parsedPersonId))
+            ? await fastify.db.personRepository.findOne({
+                where: { id: parsedPersonId },
+              })
+            : null;
 
         if (!person) {
           return reply
@@ -124,6 +139,12 @@ export default async function personRoutes(
 
       if (authUser.role !== UserRole.ADMIN && authUser.personId !== personId) {
         throw new UnauthorizedError("Insufficient permissions.");
+      }
+      if (
+        authUser.personId !== personId &&
+        (await isPersonHiddenFromStaff(request, personId))
+      ) {
+        throw new NotFoundError(`Person with id ${personId} not found.`);
       }
 
       const person = await fastify.db.personRepository.findOne({

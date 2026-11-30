@@ -3,6 +3,7 @@ import { UserRole } from "need4deed-sdk";
 import { FindOptionsWhere, In, Raw } from "typeorm";
 import { NotFoundError } from "../../../config";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
+import User from "../../../data/entity/user.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { isStaffRole } from "../data/is-staff-role";
 import { getSharingPeerAgentIds } from "../data/live-sharing-agents";
@@ -183,5 +184,54 @@ export async function assertVolunteerVisible(
 ): Promise<void> {
   if (!(await isVolunteerVisibleToCaller(request, volunteerId))) {
     throw new NotFoundError(`Volunteer (id:${volunteerId}) not found.`);
+  }
+}
+
+export async function excludeHiddenVolunteerUsers(
+  request: FastifyRequest,
+  where: FindOptionsWhere<User> | FindOptionsWhere<User>[],
+): Promise<void> {
+  const scope = await resolveStaffVolunteerScope(request);
+  if (!scope) {
+    return;
+  }
+  andIntoWhere(
+    where,
+    "id",
+    Raw(
+      (column) =>
+        `${column} NOT IN (SELECT u.id FROM "public"."user" u WHERE u.role = :hiddenVolunteerRole AND EXISTS (SELECT 1 FROM volunteer hv WHERE hv.person_id = u.person_id) AND NOT EXISTS (SELECT 1 FROM volunteer sv WHERE sv.person_id = u.person_id AND (sv.owner_agent_id IS NULL OR sv.owner_agent_id = :staffVisibleOwner)))`,
+      {
+        hiddenVolunteerRole: UserRole.VOLUNTEER,
+        staffVisibleOwner: scope.need4deedAgentId,
+      },
+    ),
+  );
+}
+
+export async function isPersonHiddenFromStaff(
+  request: FastifyRequest,
+  personId: number,
+): Promise<boolean> {
+  return (await findPersonsHiddenFromStaff(request, [personId])).has(personId);
+}
+
+const VOLUNTEER_LABEL = /Volunteer #(\d+)/g;
+
+export async function anonymizeHiddenVolunteerLabels(
+  request: FastifyRequest,
+  entries: { detail: string }[],
+): Promise<void> {
+  const ids = entries.flatMap(({ detail }) =>
+    [...detail.matchAll(VOLUNTEER_LABEL)].map(([, id]) => Number(id)),
+  );
+  const hidden = await findHiddenFromStaff(request, [...new Set(ids)]);
+  if (hidden.size === 0) {
+    return;
+  }
+  for (const entry of entries) {
+    entry.detail = entry.detail.replace(VOLUNTEER_LABEL, (label, id) =>
+      hidden.has(Number(id)) ? "A volunteer of another NGO" : label,
+    );
   }
 }
