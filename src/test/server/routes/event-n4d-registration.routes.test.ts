@@ -359,7 +359,7 @@ describe("sign-ups for need4deed events", () => {
       url: `/volunteer/${volunteer.id}/events`,
       cookies: { [accessCookieName]: volunteerCookie },
     });
-    expect(res.statusCode).toBe(403);
+    expect(res.statusCode).toBe(404);
   });
 
   it("lets a coordinator delete a sign-up, and 404s the second time", async () => {

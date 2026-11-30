@@ -22,7 +22,7 @@ const PASSWORD = "test_password";
 describe("GET /volunteer search across profile fields", () => {
   let fastify: FastifyInstance;
   let coordinatorCookie: string;
-  let userCookie: string;
+  let maskedCookie: string;
   let volunteer: Volunteer;
   let deal: Deal;
   let skill: Skill;
@@ -139,7 +139,7 @@ describe("GET /volunteer search across profile fields", () => {
       return cookie.value;
     };
     coordinatorCookie = await login(UserRole.COORDINATOR, "coordinator");
-    userCookie = await login(UserRole.USER, "user");
+    maskedCookie = await login(UserRole.AGENT, "masked-agent");
     await addCoordinatorComment(
       EntityTableName.VOLUNTEER,
       volunteer.id,
@@ -172,7 +172,9 @@ describe("GET /volunteer search across profile fields", () => {
   });
 
   it("finds a volunteer by a translated skill title", async () => {
-    expect(await search(userCookie, skillTranslation)).toContain(volunteer.id);
+    expect(await search(maskedCookie, skillTranslation)).toContain(
+      volunteer.id,
+    );
   });
 
   it("finds a volunteer by their about text for staff", async () => {
@@ -180,18 +182,18 @@ describe("GET /volunteer search across profile fields", () => {
   });
 
   it("does not search the about text for a masked caller", async () => {
-    expect(await search(userCookie, aboutToken)).toEqual([]);
+    expect(await search(maskedCookie, aboutToken)).toEqual([]);
   });
 
   it("still finds a volunteer by skill for a masked caller", async () => {
-    expect(await search(userCookie, skillTitle)).toContain(volunteer.id);
+    expect(await search(maskedCookie, skillTitle)).toContain(volunteer.id);
   });
 
   it("finds a volunteer by a word in a coordinator comment, for staff only", async () => {
     expect(await search(coordinatorCookie, commentToken)).toEqual([
       volunteer.id,
     ]);
-    expect(await search(userCookie, commentToken)).toEqual([]);
+    expect(await search(maskedCookie, commentToken)).toEqual([]);
   });
 
   it("finds a volunteer by full name for staff", async () => {
@@ -210,8 +212,8 @@ describe("GET /volunteer search across profile fields", () => {
   });
 
   it("does not match a hidden volunteer's email or phone for a masked caller", async () => {
-    expect(await search(userCookie, targetEmail)).toEqual([]);
-    expect(await search(userCookie, targetPhoneDigits)).toEqual([]);
-    expect(await search(userCookie, `Search Target-${suffix}`)).toEqual([]);
+    expect(await search(maskedCookie, targetEmail)).toEqual([]);
+    expect(await search(maskedCookie, targetPhoneDigits)).toEqual([]);
+    expect(await search(maskedCookie, `Search Target-${suffix}`)).toEqual([]);
   });
 });

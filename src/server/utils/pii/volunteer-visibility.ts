@@ -145,6 +145,11 @@ export async function findPersonsHiddenFromStaff(
   );
 }
 
+// volunteers and plain users only ever see their own profile, never the pool
+export function isSelfOnlyRole(role: UserRole | undefined): boolean {
+  return role === UserRole.VOLUNTEER || role === UserRole.USER;
+}
+
 export function isVolunteerVisible(
   volunteer: VolunteerOwnership,
   visibility: CallerVisibility | null,
@@ -163,6 +168,16 @@ export async function isVolunteerVisibleToCaller(
   request: FastifyRequest,
   volunteerId: number,
 ): Promise<boolean> {
+  const user = request.authUser;
+  if (!user || isSelfOnlyRole(user.role)) {
+    if (!user?.personId) {
+      return false;
+    }
+    return request.server.db.volunteerRepository.existsBy({
+      id: volunteerId,
+      personId: user.personId,
+    });
+  }
   const [visibility, staffScope] = await Promise.all([
     resolveVolunteerVisibility(request),
     resolveStaffVolunteerScope(request),
