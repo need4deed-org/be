@@ -1,5 +1,4 @@
 import {
-  Lang,
   LanguageMatch,
   OpportunitySortField,
   QueryParamsKeys,
@@ -337,15 +336,10 @@ export const volunteerOpportunityListQuerySchema = {
   additionalProperties: false,
 };
 
-const langEnumProp = {
-  language: { type: "string", enum: ["", ...Object.values(Lang)] },
-};
-
 const withoutPaging = ({
   page: _page,
   limit: _limit,
   listType: _listType,
-  language: _language,
   ...rest
 }: Record<string, unknown>) => rest;
 
@@ -353,7 +347,6 @@ export const volunteerExportQuerySchema = {
   ...volunteerListQuerySchema,
   properties: {
     ...withoutPaging(volunteerListQuerySchema.properties),
-    ...langEnumProp,
   },
 };
 
@@ -361,6 +354,5 @@ export const opportunityExportQuerySchema = {
   ...opportunityListQuerySchema,
   properties: {
     ...withoutPaging(opportunityListQuerySchema.properties),
-    ...langEnumProp,
   },
 };

@@ -1,7 +1,5 @@
 import { FastifyRequest } from "fastify";
 import {
-  EntityTableName,
-  joinCsvList,
   joinCsvPair,
   Lang,
   OpportunityVolunteerStatusType,
@@ -9,13 +7,13 @@ import {
   SortOrder,
   VOLUNTEER_EXPORT_CSV_COLUMNS,
   VOLUNTEER_EXPORT_CSV_HEADERS,
-  VolunteerExportCsvColumn,
-  volunteerTypesFromStatusType,
 } from "need4deed-sdk";
 import { In, Raw } from "typeorm";
-import Appreciation from "../../../data/entity/volunteer/appreciation.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
-import { getAvailability } from "../../../services/dto/utils";
+import {
+  dtoVolunteerExportRow,
+  VolunteerExportExtras,
+} from "../../../services/dto/dto-csv-export";
 import { QuerystringVolunteerFiltering } from "../../types";
 import {
   applyStaffVolunteerScope,
@@ -26,14 +24,13 @@ import {
   resolveCommuteFilter,
   volunteerCommuteIdWhere,
 } from "./commute-where";
-import { joinCsvAvailability } from "./csv";
 import { findAvailabilityDealIds } from "./get-availability-deal-ids";
 import {
   getVolunteerWhere,
   normalizeVolunteerStatusFilter,
 } from "./get-volunteer-where";
 import { andIntoWhere } from "./merge-into-where";
-import { loadOptionTitles, OptionTitles } from "./option-titles";
+import { loadOptionTitles } from "./option-titles";
 import { translateOpportunities } from "./translate-opportunities";
 
 const EXPORT_MATCH_STATUSES = [
@@ -55,12 +52,6 @@ const VOLUNTEER_EXPORT_RELATIONS = [
 export type VolunteerExportQuery = QuerystringVolunteerFiltering & {
   language?: Lang;
   sortOrder?: SortOrder;
-};
-
-type VolunteerExportExtras = {
-  opportunities: string[];
-  totalHours: number;
-  appreciations: string[];
 };
 
 async function findExportVolunteers(
@@ -167,7 +158,7 @@ async function findExportExtras(
       0,
     );
   }
-  for (const appreciation of appreciations as Appreciation[]) {
+  for (const appreciation of appreciations) {
     extras
       .get(appreciation.volunteerId)
       ?.appreciations.push(
@@ -175,53 +166,6 @@ async function findExportExtras(
       );
   }
   return extras;
-}
-
-function volunteerExportCells(
-  volunteer: Volunteer,
-  extra: VolunteerExportExtras,
-  showPerson: boolean,
-  titleOf: OptionTitles,
-): Record<VolunteerExportCsvColumn, string> {
-  const { deal } = volunteer;
-  const person = showPerson ? volunteer.person : undefined;
-  const titles = <K extends string>(
-    list: EntityTableName,
-    items: Record<K, { id: number; title: string }>[] | undefined,
-    key: K,
-  ) =>
-    joinCsvList(
-      (items ?? []).filter(Boolean).map((item) => titleOf(list, item[key])),
-    );
-  return {
-    firstName: person?.firstName ?? "",
-    lastName: person?.lastName ?? "",
-    email: person?.email ?? "",
-    phone: person?.phone ?? "",
-    postcode: (showPerson && deal.postcode?.value) || "",
-    languages: joinCsvList(
-      (deal.dealLanguage ?? [])
-        .filter(Boolean)
-        .map(({ language, proficiency }) =>
-          joinCsvPair(titleOf(EntityTableName.LANGUAGE, language), proficiency),
-        ),
-    ),
-    activities: titles(EntityTableName.ACTIVITY, deal.dealActivity, "activity"),
-    skills: titles(EntityTableName.SKILL, deal.dealSkill, "skill"),
-    districts: titles(EntityTableName.DISTRICT, deal.dealDistrict, "district"),
-    availability: joinCsvAvailability(getAvailability(deal.dealTimeslot) ?? []),
-    statusTypes: joinCsvList(
-      volunteerTypesFromStatusType(volunteer.statusType),
-    ),
-    statusEngagement: volunteer.statusEngagement ?? "",
-    goodConductCertificate: volunteer.statusCGC ?? "",
-    measlesVaccination: volunteer.statusVaccination ?? "",
-    infoAbout: volunteer.infoAbout ?? "",
-    infoExperience: volunteer.infoExperience ?? "",
-    opportunities: joinCsvList(extra.opportunities),
-    totalHours: extra.totalHours ? String(extra.totalHours) : "",
-    appreciations: joinCsvList(extra.appreciations),
-  };
 }
 
 export async function buildVolunteerExportRows(
@@ -251,13 +195,12 @@ export async function buildVolunteerExportRows(
   return [
     headers,
     ...volunteers.map((volunteer) => {
-      const cells = volunteerExportCells(
+      return dtoVolunteerExportRow(
         volunteer,
         extras.get(volunteer.id)!,
         canSeePerson(volunteer),
         titleOf,
       );
-      return VOLUNTEER_EXPORT_CSV_COLUMNS.map((column) => cells[column]);
     }),
-  ];
+  ].filter((row): row is string[] => Boolean(row));
 }

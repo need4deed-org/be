@@ -3,6 +3,7 @@ import {
   CSV_EXPORT_CONTENT_TYPE,
   CSV_UTF8_BOM,
   OPPORTUNITY_EXPORT_CSV_COLUMNS,
+  QueryParamsKeys,
   VOLUNTEER_EXPORT_CSV_COLUMNS,
 } from "need4deed-sdk";
 import {
@@ -10,7 +11,8 @@ import {
   opportunityExportQuerySchema,
   volunteerExportQuerySchema,
 } from "../../schema";
-import { ParamsId } from "../../types";
+import { ParamsId, RoutePrefix } from "../../types";
+import { parseAgentIdsFilter } from "../../utils/data/agent-ids-filter";
 import { toCsv } from "../../utils/data/csv";
 import { resolveExportAgentIds } from "../../utils/data/export-agent-scope";
 import {
@@ -43,7 +45,7 @@ export default async function agentExportRoutes(
   _options: FastifyPluginOptions,
 ) {
   fastify.get<{ Params: ParamsId; Querystring: VolunteerExportQuery }>(
-    "/:id/volunteer/export",
+    `/:id${RoutePrefix.VOLUNTEER}${RoutePrefix.EXPORT}`,
     {
       schema: {
         params: idParamSchema,
@@ -66,7 +68,7 @@ export default async function agentExportRoutes(
   );
 
   fastify.get<{ Params: ParamsId; Querystring: OpportunityExportQuery }>(
-    "/:id/opportunity/export",
+    `/:id${RoutePrefix.OPPORTUNITY}${RoutePrefix.EXPORT}`,
     {
       schema: {
         params: idParamSchema,
@@ -76,10 +78,15 @@ export default async function agentExportRoutes(
     },
     async (request, reply) => {
       const { id } = request.params;
+      const { filter } = request.query;
+      const picked = [
+        ...[filter?.agentId ?? []].flat(),
+        ...(parseAgentIdsFilter(filter?.[QueryParamsKeys.AGENT]) ?? []),
+      ];
       const agentIds = await resolveExportAgentIds(
         request,
         id,
-        request.query.filter?.agentId,
+        picked.length ? picked : undefined,
       );
       const lang = requestLanguage(request.query);
       const rows = await buildOpportunityExportRows(

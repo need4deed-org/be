@@ -1,10 +1,6 @@
-import { EntityTableName, Lang } from "need4deed-sdk";
+import { Lang } from "need4deed-sdk";
+import { OptionTitles } from "../../../services/dto/dto-csv-export";
 import { getOptions } from "./for-routes";
-
-export type OptionTitles = (
-  list: EntityTableName,
-  item: { id: number; title?: string },
-) => string;
 
 export async function loadOptionTitles(lang: Lang): Promise<OptionTitles> {
   const options = await getOptions(undefined, lang);

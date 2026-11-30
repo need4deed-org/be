@@ -1,13 +1,9 @@
 import { FastifyRequest } from "fastify";
 import {
   ApiOpportunityGetList,
-  EntityTableName,
-  joinCsvList,
-  joinCsvPair,
   Lang,
   OPPORTUNITY_EXPORT_CSV_COLUMNS,
   OPPORTUNITY_EXPORT_CSV_HEADERS,
-  OpportunityExportCsvColumn,
   OpportunitySortField,
   OpportunityVolunteerStatusType,
   SortOrder,
@@ -17,10 +13,10 @@ import { dataSource } from "../../../data/data-source";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import Category from "../../../data/entity/profile/category.entity";
 import { getRepository } from "../../../data/utils";
+import { dtoOpportunityExportRow } from "../../../services/dto/dto-csv-export";
 import { QuerystringOpportunityList } from "../../types";
 import { findHiddenFromStaff } from "../pii/volunteer-visibility";
 import { assertCommuteFilterAccess } from "./commute-where";
-import { joinCsvAvailability } from "./csv";
 import { getOpportunityListWhere } from "./get-opportunity-list-where";
 import { isStaffRole } from "./is-staff-role";
 import { andIntoWhere } from "./merge-into-where";
@@ -28,7 +24,7 @@ import {
   dtoOpportunityListForCaller,
   loadOpportunityList,
 } from "./opportunity-list";
-import { loadOptionTitles, OptionTitles } from "./option-titles";
+import { loadOptionTitles } from "./option-titles";
 
 const MATCHED_STATUSES: OpportunityVolunteerStatusType[] = [
   OpportunityVolunteerStatusType.MATCHED,
@@ -88,59 +84,6 @@ function sortByStartDate(
     }
     return (startA - startB) * direction;
   });
-}
-
-function opportunityExportCells(
-  opportunity: Opportunity,
-  dto: ApiOpportunityGetList,
-  matchedNames: string[],
-  matchedCount: number,
-  categoryTitles: Map<number, string>,
-  titleOf: OptionTitles,
-): Record<OpportunityExportCsvColumn, string> {
-  const address = opportunity.address;
-  return {
-    title: dto.title ?? "",
-    agentTitle: dto.agentTitle ?? "",
-    category: categoryTitles.get(Number(dto.category?.id)) ?? "",
-    volunteerType: dto.volunteerType ?? "",
-    statusOpportunity: dto.statusOpportunity ?? "",
-    statusMatch: dto.statusMatch ?? "",
-    availability: joinCsvAvailability(dto.availability ?? []),
-    appointmentDate: dto.appointmentDate ?? "",
-    appointmentTime: dto.appointmentTime ?? "",
-    address: [address?.street, address?.city].filter(Boolean).join(", "),
-    postcode: dto.postcode ?? "",
-    district: dto.district?.id
-      ? titleOf(EntityTableName.DISTRICT, { id: Number(dto.district.id) })
-      : "",
-    languages: joinCsvList(
-      (dto.languages ?? []).map(({ id, title, proficiency }) =>
-        joinCsvPair(
-          titleOf(EntityTableName.LANGUAGE, { id: Number(id), title }),
-          proficiency,
-        ),
-      ),
-    ),
-    activities: joinCsvList(
-      (dto.activities ?? []).map(({ id }) =>
-        titleOf(EntityTableName.ACTIVITY, { id: Number(id) }),
-      ),
-    ),
-    skills: joinCsvList(
-      (opportunity.deal?.dealSkill ?? [])
-        .filter(Boolean)
-        .map(({ skill }) => titleOf(EntityTableName.SKILL, skill)),
-    ),
-    description: opportunity.info ?? "",
-    numberOfVolunteers:
-      dto.numberOfVolunteers === undefined || dto.numberOfVolunteers === null
-        ? ""
-        : String(dto.numberOfVolunteers),
-    volunteerNames: joinCsvList(matchedNames),
-    matchedVolunteerCount: String(matchedCount),
-    createdAt: new Date(opportunity.createdAt).toISOString(),
-  };
 }
 
 export async function buildOpportunityExportRows(
@@ -206,15 +149,16 @@ export async function buildOpportunityExportRows(
         .filter(({ volunteerId }) => !hidden.has(volunteerId))
         .map(({ volunteer }) => volunteer?.person?.name)
         .filter((name): name is string => Boolean(name));
-      const cells = opportunityExportCells(
+      return dtoOpportunityExportRow(
         opportunity,
         dto,
-        names,
-        matched.length,
-        categoryTitles,
+        {
+          matchedNames: names,
+          matchedCount: matched.length,
+          categoryTitle: categoryTitles.get(Number(dto.category?.id)) ?? "",
+        },
         titleOf,
       );
-      return OPPORTUNITY_EXPORT_CSV_COLUMNS.map((column) => cells[column]);
     }),
-  ];
+  ].filter((row): row is string[] => Boolean(row));
 }

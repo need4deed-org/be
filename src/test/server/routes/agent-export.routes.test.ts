@@ -33,6 +33,7 @@ import { hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
 import { randomNumericSuffix } from "../../random";
 import { firstSeeded } from "../../seeded";
+import { captureSql, maxToManyJoins } from "../../sql-capture";
 
 const PASSWORD = "test_password";
 const { PENDING, MATCHED, ACTIVE, PAST } = OpportunityVolunteerStatusType;
@@ -46,7 +47,8 @@ type VolunteerKey =
   | "pending"
   | "unmatched"
   | "siblingOwned"
-  | "outsiderOwned";
+  | "outsiderOwned"
+  | "noDeal";
 
 const MEMBERSHIPS: Record<Exclude<Caller, "coordinator">, AgentKey[]> = {
   home: ["home"],
@@ -224,6 +226,7 @@ describe("NGO CSV export (be#1458)", () => {
       unmatched: null,
       siblingOwned: "sibling",
       outsiderOwned: "outsider",
+      noDeal: "home",
     };
     for (const [key, owner] of Object.entries(owners) as [
       VolunteerKey,
@@ -238,13 +241,18 @@ describe("NGO CSV export (be#1458)", () => {
         }),
       );
       persons.push(person);
-      const deal = await fastify.db.dealRepository.save(
-        new Deal({ type: DealType.VOLUNTEER, postcodeId: postcode.id }),
-      );
-      deals.push(deal);
+      const deal =
+        key === "noDeal"
+          ? null
+          : await fastify.db.dealRepository.save(
+              new Deal({ type: DealType.VOLUNTEER, postcodeId: postcode.id }),
+            );
+      if (deal) {
+        deals.push(deal);
+      }
       volunteers[key] = await fastify.db.volunteerRepository.save(
         new Volunteer({
-          dealId: deal.id,
+          dealId: deal?.id ?? (null as unknown as number),
           personId: person.id,
           ownerAgentId: owner ? agents[owner].id : null,
           infoAbout: key === "owned" ? "=HYPERLINK(1)" : "Happy to help",
@@ -273,12 +281,17 @@ describe("NGO CSV export (be#1458)", () => {
           new ActivityLog({
             opportunityVolunteerId: match.id,
             date: new Date("2026-11-01"),
-            hours: 2,
+            hours: 0.1,
           }),
           new ActivityLog({
             opportunityVolunteerId: match.id,
             date: new Date("2026-11-08"),
-            hours: 0.5,
+            hours: 0.2,
+          }),
+          new ActivityLog({
+            opportunityVolunteerId: match.id,
+            date: new Date("2026-11-15"),
+            hours: 2.2,
           }),
         ]);
       }
@@ -339,7 +352,12 @@ describe("NGO CSV export (be#1458)", () => {
     it("exports the NGO's own and matched volunteers, nobody else", async () => {
       const rows = await exportedVolunteers("home");
       expect(lastNames(rows)).toEqual(
-        [lastNameOf("matched"), lastNameOf("owned"), lastNameOf("past")].sort(),
+        [
+          lastNameOf("matched"),
+          lastNameOf("noDeal"),
+          lastNameOf("owned"),
+          lastNameOf("past"),
+        ].sort(),
       );
     });
 
@@ -372,6 +390,7 @@ describe("NGO CSV export (be#1458)", () => {
       expect(lastNames(rows)).toEqual(
         [
           lastNameOf("matched"),
+          lastNameOf("noDeal"),
           lastNameOf("owned"),
           lastNameOf("past"),
           lastNameOf("siblingOwned"),
@@ -384,7 +403,21 @@ describe("NGO CSV export (be#1458)", () => {
         "home",
         `&filter[ownerAgent]=${agents.home.id}`,
       );
-      expect(lastNames(rows)).toEqual([lastNameOf("owned")]);
+      expect(lastNames(rows)).toEqual(
+        [lastNameOf("noDeal"), lastNameOf("owned")].sort(),
+      );
+    });
+
+    it("exports a volunteer without a deal instead of failing the file", async () => {
+      const rows = await exportedVolunteers("home");
+      expect(
+        rows.find((row) => row[header.lastName] === lastNameOf("noDeal")),
+      ).toMatchObject({ [header.languages]: "", [header.availability]: "" });
+    });
+
+    it("loads without Cartesian joins", async () => {
+      const queries = await captureSql(() => exportedVolunteers("home"));
+      expect(maxToManyJoins(queries)).toBeLessThanOrEqual(1);
     });
 
     it("hides NGO-owned volunteers from a coordinator", async () => {
@@ -434,6 +467,19 @@ describe("NGO CSV export (be#1458)", () => {
           await exported("traeger", `&filter[agentId]=${agents.sibling.id}`),
         ),
       ).toEqual([opportunities.sibling.title]);
+    });
+
+    it("honours the list's project picker key", async () => {
+      expect(
+        titles(
+          await exported("traeger", `&filter[agent]=${agents.sibling.id}`),
+        ),
+      ).toEqual([opportunities.sibling.title]);
+    });
+
+    it("loads without Cartesian joins", async () => {
+      const queries = await captureSql(() => exported("traeger"));
+      expect(maxToManyJoins(queries)).toBeLessThanOrEqual(1);
     });
 
     it("exports nothing for another NGO picked in the project picker", async () => {
