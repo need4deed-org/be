@@ -14,6 +14,7 @@ export function resetRegistrationTemplateCache(): void {
 export interface RegistrationEmailRecipient {
   email: string;
   name: string;
+  isNgoOwned?: boolean;
 }
 
 export async function sendEmailRegistration(
@@ -27,7 +28,7 @@ export async function sendEmailRegistration(
 
   await email.send({
     to: volunteer.email,
-    cc: emailFromVolunteer,
+    cc: volunteer.isNgoOwned ? undefined : emailFromVolunteer,
     from: emailFromNotify,
     subject,
     ...(text !== undefined ? { text } : {}),

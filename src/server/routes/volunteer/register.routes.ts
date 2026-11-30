@@ -27,7 +27,9 @@ import {
   verifyTokenOfType,
   writeVolunteerLegacy,
 } from "../../utils";
+import { getNgoLinkVolunteerNotificationText } from "../../utils/common";
 import { isIssuedBeforeCutoff } from "../../utils/credentials-cutoff";
+import { isNgoOwnedVolunteer } from "../../utils/data/need4deed-agent";
 import { findLinkableAgent } from "../../utils/data/ngo-registration-token";
 
 function isDuplicateVolunteerProfile(err: unknown): boolean {
@@ -161,16 +163,30 @@ export default async function volunteerRegisterRoutes(
         });
       }
 
-      notifyNewVolunteer(fastify, {
-        id,
-        email: person.email,
-        phone: person.phone,
-        name: person.name,
-      });
+      const isNgoOwned = await isNgoOwnedVolunteer(
+        fastify.db.agentRepository.manager,
+        owner?.id,
+      );
+      if (isNgoOwned && owner) {
+        fastify.notify.arrival(
+          getNgoLinkVolunteerNotificationText(owner.title, owner.id),
+        );
+      } else {
+        notifyNewVolunteer(fastify, {
+          id,
+          email: person.email,
+          phone: person.phone,
+          name: person.name,
+        });
+      }
 
       if (person.email) {
         fastify.notify
-          .emailRegistration({ email: person.email, name: person.name })
+          .emailRegistration({
+            email: person.email,
+            name: person.name,
+            isNgoOwned,
+          })
           .catch((error) => {
             logger.warn(`Registration confirmation email failed: ${error}`);
           });
