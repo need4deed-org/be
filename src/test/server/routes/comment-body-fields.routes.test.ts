@@ -2,9 +2,12 @@ import { FastifyInstance } from "fastify";
 import { EntityTableName, UserRole } from "need4deed-sdk";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accessCookieName } from "../../../config/constants";
+import Deal from "../../../data/entity/deal.entity";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
-import { hashPassword } from "../../../data/utils";
+import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
+import { DealType } from "../../../data/types";
+import { getPostcode, hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
 import { randomNumericSuffix } from "../../random";
 
@@ -61,10 +64,9 @@ describe("comment POST/PATCH accept only their own fields", () => {
       relations: ["user"],
     });
 
-  const base = {
-    entityType: EntityTableName.VOLUNTEER,
-    entityId: 4242,
-  };
+  let base: { entityType: EntityTableName; entityId: number };
+  let volunteerId: number;
+  let dealId: number;
 
   beforeAll(async () => {
     fastify = await createServer();
@@ -73,6 +75,20 @@ describe("comment POST/PATCH accept only their own fields", () => {
     vi.spyOn(fastify.notify, "tagged").mockResolvedValue(undefined);
     await makeCoordinator("Cora");
     await makeCoordinator("Mal");
+    const person = await fastify.db.personRepository.save(
+      new Person({ firstName: "Commented", lastName: `Body${suffix}` }),
+    );
+    personIds.push(person.id);
+    const postcode = await getPostcode("10115");
+    const deal = await fastify.db.dealRepository.save(
+      new Deal({ type: DealType.VOLUNTEER, postcodeId: postcode.id }),
+    );
+    dealId = deal.id;
+    const volunteer = await fastify.db.volunteerRepository.save(
+      new Volunteer({ personId: person.id, dealId: deal.id }),
+    );
+    volunteerId = volunteer.id;
+    base = { entityType: EntityTableName.VOLUNTEER, entityId: volunteer.id };
   });
 
   afterAll(async () => {
@@ -80,6 +96,8 @@ describe("comment POST/PATCH accept only their own fields", () => {
     if (commentIds.length) {
       await fastify.db.commentRepository.delete(commentIds);
     }
+    await fastify.db.volunteerRepository.delete({ id: volunteerId });
+    await fastify.db.dealRepository.delete({ id: dealId });
     for (const id of personIds) {
       await fastify.db.userRepository.delete({ personId: id });
       await fastify.db.personRepository.delete({ id });
@@ -127,16 +145,20 @@ describe("comment POST/PATCH accept only their own fields", () => {
 
     expect(res.statusCode).toBe(200);
     const edited = await commentOf(ownId);
-    expect(edited).toMatchObject({ text: "edited", entityId: 4242 });
+    expect(edited).toMatchObject({ text: "edited", entityId: volunteerId });
     expect(edited.user.id).toBe(userIds.Mal);
     const untouched = await commentOf(otherId);
     expect(untouched.text).toBe("theirs");
     expect(untouched.user.id).toBe(userIds.Cora);
   });
 
-  it("still requires text, entityType and entityId on POST", async () => {
-    const res = await postComment("Cora", { text: "no target" });
-
-    expect(res.statusCode).toBe(400);
+  it("still requires text, entityType and an integer entityId on POST", async () => {
+    expect((await postComment("Cora", { text: "no target" })).statusCode).toBe(
+      400,
+    );
+    expect(
+      (await postComment("Cora", { ...base, entityId: 1.5, text: "x" }))
+        .statusCode,
+    ).toBe(400);
   });
 });

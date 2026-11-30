@@ -5,7 +5,7 @@ export const commentPostBodySchema = {
   properties: {
     text: { type: "string" },
     entityType: { type: "string", enum: ["volunteer", "opportunity", "agent"] },
-    entityId: { type: "number", minimum: 1 },
+    entityId: { type: "integer", minimum: 1, maximum: 2147483647 },
     taggedPersonIds,
   },
   required: ["text", "entityType", "entityId"],
@@ -20,15 +20,3 @@ export const commentPatchBodySchema = {
   },
   additionalProperties: false,
 };
-
-export interface CommentPostBody {
-  text: string;
-  entityType: "volunteer" | "opportunity" | "agent";
-  entityId: number;
-  taggedPersonIds?: number[];
-}
-
-export interface CommentPatchBody {
-  text?: string;
-  taggedPersonIds?: number[];
-}

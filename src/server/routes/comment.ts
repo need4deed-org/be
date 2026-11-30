@@ -1,6 +1,12 @@
 import { validate } from "class-validator";
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
-import { ApiComment, EntityTableName, UserRole } from "need4deed-sdk";
+import {
+  ApiComment,
+  ApiCommentPatch,
+  ApiCommentPost,
+  EntityTableName,
+  UserRole,
+} from "need4deed-sdk";
 import { FindOptionsWhere, In } from "typeorm";
 import { BadRequestError, NotFoundError } from "../../config";
 import Comment from "../../data/entity/comment.entity";
@@ -10,9 +16,7 @@ import logger from "../../logger";
 import { commentSerializer } from "../../services";
 import { responseErrors } from "../schema";
 import {
-  CommentPatchBody,
   commentPatchBodySchema,
-  CommentPostBody,
   commentPostBodySchema,
 } from "../schema/comment.schema";
 import { notifyTaggedByEmail, STAFF_ROLES, syncCommentTags } from "../utils";
@@ -238,23 +242,22 @@ export default async function commentRoutes(
     async (request, reply) => {
       const commentRepository = fastify.db.commentRepository;
       const { text, entityType, entityId, taggedPersonIds } =
-        request.body as CommentPostBody;
-      const body = { entityType, entityId };
+        request.body as ApiCommentPost;
 
       const newComment = commentRepository.create({
         text,
-        entityType: entityType as EntityTableName,
+        entityType,
         entityId,
         user: { id: request.authUser!.id },
       });
 
       if (
         !(await isCommentTargetVisible(request, {
-          entityType: body.entityType as EntityTableName,
-          entityId: body.entityId as number,
+          entityType,
+          entityId,
         }))
       ) {
-        throw new NotFoundError(`Volunteer (id:${body.entityId}) not found.`);
+        throw new NotFoundError(`Volunteer (id:${entityId}) not found.`);
       }
 
       const errors = await validate(newComment);
@@ -368,17 +371,12 @@ export default async function commentRoutes(
             .send({ message: "Insufficient permissions." });
         }
 
-        const { text, taggedPersonIds } = request.body as CommentPatchBody;
+        const { text, taggedPersonIds } = request.body as ApiCommentPatch;
 
         if (text !== undefined) {
           comment.text = text;
         }
         comment.updatedAt = new Date();
-        if (!(await isCommentTargetVisible(request, comment))) {
-          return reply
-            .status(404)
-            .send({ message: `Comment id:${id} not found.` });
-        }
 
         const errors = await validate(comment);
         if (errors.length > 0) {
