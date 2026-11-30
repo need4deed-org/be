@@ -35,6 +35,8 @@ export type OpportunityExportExtras = {
   categoryTitle: string;
 };
 
+const joinCsvTitles = (titles: string[]) => joinCsvList(titles.filter(Boolean));
+
 const joinCsvAvailability = (availability: ApiAvailability[]) =>
   joinCsvList(
     availability.map(({ day, daytime }) =>
@@ -51,7 +53,7 @@ function optionTitles<K extends string>(
   items: Record<K, { id: number; title?: string }>[] | undefined,
   key: K,
 ): string {
-  return joinCsvList(
+  return joinCsvTitles(
     (items ?? [])
       .filter((item) => item?.[key])
       .map((item) => titleOf(list, item[key])),
@@ -104,10 +106,10 @@ function volunteerExportCells(
       volunteerTypesFromStatusType(volunteer.statusType),
     ),
     statusEngagement: volunteer.statusEngagement ?? "",
-    goodConductCertificate: volunteer.statusCGC ?? "",
-    measlesVaccination: volunteer.statusVaccination ?? "",
-    infoAbout: volunteer.infoAbout ?? "",
-    infoExperience: volunteer.infoExperience ?? "",
+    goodConductCertificate: (showPerson && volunteer.statusCGC) || "",
+    measlesVaccination: (showPerson && volunteer.statusVaccination) || "",
+    infoAbout: (showPerson && volunteer.infoAbout) || "",
+    infoExperience: (showPerson && volunteer.infoExperience) || "",
     opportunities: joinCsvList(extra.opportunities),
     totalHours: formatHours(extra.totalHours),
     appreciations: joinCsvList(extra.appreciations),
@@ -144,7 +146,7 @@ function opportunityExportCells(
         ),
       ),
     ),
-    activities: joinCsvList(
+    activities: joinCsvTitles(
       (dto.activities ?? []).map(({ id }) =>
         titleOf(EntityTableName.ACTIVITY, { id: Number(id) }),
       ),

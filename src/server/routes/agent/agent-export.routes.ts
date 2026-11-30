@@ -12,7 +12,10 @@ import {
   volunteerExportQuerySchema,
 } from "../../schema";
 import { ParamsId, RoutePrefix } from "../../types";
-import { parseAgentIdsFilter } from "../../utils/data/agent-ids-filter";
+import {
+  intersectAgentIds,
+  parseAgentIdsFilter,
+} from "../../utils/data/agent-ids-filter";
 import { toCsv } from "../../utils/data/csv";
 import { resolveExportAgentIds } from "../../utils/data/export-agent-scope";
 import {
@@ -79,14 +82,14 @@ export default async function agentExportRoutes(
     async (request, reply) => {
       const { id } = request.params;
       const { filter } = request.query;
-      const picked = [
-        ...[filter?.agentId ?? []].flat(),
-        ...(parseAgentIdsFilter(filter?.[QueryParamsKeys.AGENT]) ?? []),
-      ];
+      const picked = intersectAgentIds(
+        filter?.agentId === undefined ? null : [filter.agentId].flat(),
+        parseAgentIdsFilter(filter?.[QueryParamsKeys.AGENT]),
+      );
       const agentIds = await resolveExportAgentIds(
         request,
         id,
-        picked.length ? picked : undefined,
+        picked ?? undefined,
       );
       const lang = requestLanguage(request.query);
       const rows = await buildOpportunityExportRows(

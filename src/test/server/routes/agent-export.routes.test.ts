@@ -265,6 +265,7 @@ describe("NGO CSV export (be#1458)", () => {
       ["matched", "home", MATCHED],
       ["past", "home", PAST],
       ["pending", "home", PENDING],
+      ["owned", "sibling", PENDING],
       ["siblingOwned", "sibling", MATCHED],
       ["outsiderOwned", "outsider", MATCHED],
     ];
@@ -387,6 +388,11 @@ describe("NGO CSV export (be#1458)", () => {
 
     it("covers every project of the Träger the user belongs to", async () => {
       const rows = await exportedVolunteers("traeger");
+      expect(
+        rows.find((row) => row[header.lastName] === lastNameOf("owned"))?.[
+          header.opportunities
+        ],
+      ).toBe(`${opportunities.home.title}:${ACTIVE}`);
       expect(lastNames(rows)).toEqual(
         [
           lastNameOf("matched"),

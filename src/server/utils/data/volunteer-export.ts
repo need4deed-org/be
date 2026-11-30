@@ -119,6 +119,7 @@ async function findExportExtras(
     db.opportunityVolunteerRepository.find({
       where: {
         volunteerId: In(volunteerIds),
+        status: In(EXPORT_MATCH_STATUSES),
         opportunity: { agentId: In(agentIds) },
       },
       relations: ["opportunity", "activityLogs"],
