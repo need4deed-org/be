@@ -9,6 +9,12 @@ import User from "../../data/entity/user.entity";
 import logger from "../../logger";
 import { commentSerializer } from "../../services";
 import { responseErrors } from "../schema";
+import {
+  CommentPatchBody,
+  commentPatchBodySchema,
+  CommentPostBody,
+  commentPostBodySchema,
+} from "../schema/comment.schema";
 import { notifyTaggedByEmail, STAFF_ROLES, syncCommentTags } from "../utils";
 import {
   commentReadWhere,
@@ -214,7 +220,7 @@ export default async function commentRoutes(
     "/",
     {
       schema: {
-        body: { $ref: "Comment#" },
+        body: commentPostBodySchema,
         response: {
           201: {
             type: "object",
@@ -231,12 +237,14 @@ export default async function commentRoutes(
     },
     async (request, reply) => {
       const commentRepository = fastify.db.commentRepository;
-      const { taggedPersonIds, ...body } = request.body as Partial<Comment> & {
-        taggedPersonIds?: number[];
-      };
+      const { text, entityType, entityId, taggedPersonIds } =
+        request.body as CommentPostBody;
+      const body = { entityType, entityId };
 
       const newComment = commentRepository.create({
-        ...body,
+        text,
+        entityType: entityType as EntityTableName,
+        entityId,
         user: { id: request.authUser!.id },
       });
 
@@ -316,7 +324,7 @@ export default async function commentRoutes(
     "/:id",
     {
       schema: {
-        body: { $ref: "Comment#" },
+        body: commentPatchBodySchema,
         response: {
           200: {
             type: "object",
@@ -360,12 +368,12 @@ export default async function commentRoutes(
             .send({ message: "Insufficient permissions." });
         }
 
-        const { taggedPersonIds, ...patch } =
-          request.body as Partial<Comment> & {
-            taggedPersonIds?: number[];
-          };
+        const { text, taggedPersonIds } = request.body as CommentPatchBody;
 
-        Object.assign(comment, patch, { updatedAt: new Date() });
+        if (text !== undefined) {
+          comment.text = text;
+        }
+        comment.updatedAt = new Date();
         if (!(await isCommentTargetVisible(request, comment))) {
           return reply
             .status(404)
