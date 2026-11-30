@@ -66,7 +66,6 @@ async function swapInUnclaimedPerson(
   return true;
 }
 
-// memberships the anonymous form made must pass the self-registration rule once a login claims them
 async function reviewMemberships(
   tx: EntityManager,
   user: User,

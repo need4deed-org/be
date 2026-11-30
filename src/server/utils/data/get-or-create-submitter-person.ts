@@ -3,7 +3,7 @@ import {
   AgentRoleType,
   OpportunityLegacyFormData,
 } from "need4deed-sdk";
-import { DataSource, EntityManager } from "typeorm";
+import { DataSource, EntityManager, IsNull } from "typeorm";
 import { dataSource } from "../../../data/data-source";
 import Address from "../../../data/entity/location/address.entity";
 import Postcode from "../../../data/entity/location/postcode.entity";
@@ -174,6 +174,7 @@ export async function getOrCreateSubmitterPerson(
       agentId,
       personId: account.id,
       status: AgentMembershipStatus.ACTIVE,
+      source: IsNull(),
     });
     return member
       ? { outcome: "contact", person: account }
