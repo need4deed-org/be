@@ -46,16 +46,20 @@ export async function findNeed4deedAgentId(
   return found[0] ? Number(found[0].id) : null;
 }
 
-export async function getNeed4deedAgentId(
-  request: FastifyRequest,
+export async function resolveNeed4deedAgentId(
+  manager: EntityManager,
 ): Promise<number | null> {
   const maxAge = cached?.id === null ? MISSING_RECHECK_MS : FOUND_RECHECK_MS;
   if (cached && Date.now() - cached.checkedAt < maxAge) {
     return cached.id;
   }
-  const id = await findNeed4deedAgentId(
-    request.server.db.agentRepository.manager,
-  );
+  const id = await findNeed4deedAgentId(manager);
   cached = { id, checkedAt: Date.now() };
   return id;
+}
+
+export function getNeed4deedAgentId(
+  request: Pick<FastifyRequest, "server">,
+): Promise<number | null> {
+  return resolveNeed4deedAgentId(request.server.db.agentRepository.manager);
 }

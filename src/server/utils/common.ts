@@ -106,6 +106,13 @@ export function getOpportunityNotificationText(title: string): string {
   return `New opportunity arrived: "${title}" at ${formatBerlinTimestamp()}`;
 }
 
+export function getNgoLinkVolunteerNotificationText(
+  agentTitle: string,
+  agentId: number,
+): string {
+  return `New volunteer registered through the registration link of ${agentTitle} (id:${agentId}) at ${formatBerlinTimestamp()}`;
+}
+
 export function getVolunteerSelfEditNotificationText(
   name: string,
   id: number,
