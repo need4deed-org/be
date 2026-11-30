@@ -45,7 +45,11 @@ describe("verify-email reviews a pre-existing Person's NGO memberships", () => {
   async function makeContact(
     email: string,
     agent: Agent,
-    { fromForm = true, withLogin = false } = {},
+    {
+      fromForm = true,
+      withLogin = false,
+      role = UserRole.AGENT,
+    }: { fromForm?: boolean; withLogin?: boolean; role?: UserRole } = {},
   ) {
     const person = await fastify.db.personRepository.save(
       new Person({
@@ -69,7 +73,7 @@ describe("verify-email reviews a pre-existing Person's NGO memberships", () => {
         new User({
           email,
           password: await hashPassword(PASSWORD),
-          role: UserRole.AGENT,
+          role,
           isActive: true,
           language: "en",
           timezone: "CET",
@@ -177,6 +181,14 @@ describe("verify-email reviews a pre-existing Person's NGO memberships", () => {
     expect(await statusOf(agent.id, contact.id)).toBe(
       AgentMembershipStatus.ACTIVE,
     );
+    expect(
+      (
+        await fastify.db.agentPersonRepository.findOneByOrFail({
+          agentId: agent.id,
+          personId: contact.id,
+        })
+      ).source,
+    ).toBeNull();
   });
 
   it("doesn't let the Person vouch for itself", async () => {
@@ -237,6 +249,22 @@ describe("verify-email reviews a pre-existing Person's NGO memberships", () => {
 
     expect(await statusOf(agent.id, contact.id)).toBe(
       AgentMembershipStatus.ACTIVE,
+    );
+  });
+
+  it("doesn't let a form-made contact with a volunteer login vouch", async () => {
+    const agent = await makeAgent("volunteer-voucher");
+    await makeContact(`vol@vouch-${suffix}.example`, agent, {
+      withLogin: true,
+      role: UserRole.VOLUNTEER,
+    });
+    const email = `agent@vouch-${suffix}.example`;
+    const contact = await makeContact(email, agent);
+
+    await registerAndVerify(email);
+
+    expect(await statusOf(agent.id, contact.id)).toBe(
+      AgentMembershipStatus.PENDING,
     );
   });
 });

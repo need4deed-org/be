@@ -312,21 +312,19 @@ export async function resolveJoinStatus(
   return allowed ? AgentMembershipStatus.ACTIVE : AgentMembershipStatus.PENDING;
 }
 
-// only ACTIVE members vouch, and a form-made one only once it has a login: both are otherwise unreviewed
+// only reviewed ACTIVE members vouch: PENDING rows and memberships made by the anonymous form are not
 function isMemberOnDomain(member: AgentPerson, domain: string): boolean {
-  const suffix = `@${domain}`;
-  const users = member.person?.users ?? [];
-  if (
-    member.source === AgentPersonSource.PUBLIC_FORM &&
-    !users.some((user) => user.isActive)
-  ) {
+  if (member.source === AgentPersonSource.PUBLIC_FORM) {
     return false;
   }
+  const suffix = `@${domain}`;
   const personEmail = member.person?.email;
   if (personEmail) {
     return personEmail.toLowerCase().endsWith(suffix);
   }
-  return users.some((user) => user.email?.toLowerCase().endsWith(suffix));
+  return (member.person?.users ?? []).some((user) =>
+    user.email?.toLowerCase().endsWith(suffix),
+  );
 }
 
 // Batch form of resolveJoinStatus's domain check, for callers that already

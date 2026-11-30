@@ -18,10 +18,16 @@ export async function notifyMembershipRequests(
       select: { id: true, title: true },
       where: { id: In(agentIds) },
     });
-    for (const agent of agents) {
+    const titles = new Map(agents.map((agent) => [agent.id, agent.title]));
+    for (const agentId of agentIds) {
       fastify.notify
-        .arrival(getMembershipRequestNotificationText(agent.title, agent.id))
-        .catch((err) => warn([agent.id], err));
+        .arrival(
+          getMembershipRequestNotificationText(
+            titles.get(agentId) ?? "unknown",
+            agentId,
+          ),
+        )
+        .catch((err) => warn([agentId], err));
     }
   } catch (err) {
     warn(agentIds, err);

@@ -37,7 +37,7 @@ export default class AgentPerson {
   })
   status: AgentMembershipStatus;
 
-  @Column({ type: "varchar", nullable: true })
+  @Column({ type: "enum", enum: AgentPersonSource, nullable: true })
   source: AgentPersonSource | null;
 
   @ManyToOne(() => Agent, (agent) => agent.agentPerson, {

@@ -84,12 +84,14 @@ async function reviewMemberships(
       tx,
       user.personId,
     );
+    await tx.update(
+      AgentPerson,
+      { id: membership.id },
+      status === AgentMembershipStatus.PENDING
+        ? { status: AgentMembershipStatus.PENDING }
+        : { source: null },
+    );
     if (status === AgentMembershipStatus.PENDING) {
-      await tx.update(
-        AgentPerson,
-        { id: membership.id },
-        { status: AgentMembershipStatus.PENDING },
-      );
       demoted.push(membership.agentId);
     }
   }
