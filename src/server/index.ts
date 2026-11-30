@@ -51,6 +51,7 @@ import volunteerApiOpportunitySchema from "./schema/volunteer-api-opportunity.js
 import volunteerApiSchema from "./schema/volunteer-api.json";
 import { RoutePrefix } from "./types";
 import { getErrorReply } from "./utils/error-reply";
+import { withRequestLogSerializers } from "./utils/request-log-serializers";
 import { buildValidator } from "./validator-compiler";
 
 const decodeTrustProxyEnv = (
@@ -144,6 +145,8 @@ export async function createServer({
     const { statusCode, body } = getErrorReply(error);
     return reply.status(statusCode).send(body);
   });
+
+  fastifyInstance.addHook("onRoute", withRequestLogSerializers);
 
   await fastifyInstance.register(typeormPlugin);
   await fastifyInstance.register(cookie);
