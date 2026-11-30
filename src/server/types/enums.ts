@@ -47,6 +47,7 @@ export const RoutePrefix = {
   USER: "/user",
   VERIFY_EMAIL: "/verify-email",
   VOLUNTEER: "/volunteer",
+  EXPORT: "/export",
   VOLUNTEER_IMPORT: "/volunteer-import",
   VOLUNTEER_LINKED: "/volunteer-linked",
   WORKER: "/worker",
