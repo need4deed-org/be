@@ -4,8 +4,18 @@ import {
   ApiAppreciationPost,
   UserRole,
 } from "need4deed-sdk";
+import { FindOptionsWhere } from "typeorm";
+import { UnauthorizedError } from "../../../config";
+import Appreciation from "../../../data/entity/volunteer/appreciation.entity";
 import { dtoAppreciation } from "../../../services/dto/dto-appreciation";
 import { idParamSchema, responseErrors } from "../../schema";
+import {
+  agentAppreciationWhere,
+  assertAgentCanAppreciate,
+  hasAppreciationAccess,
+  resolveAgentAppreciationAccess,
+} from "../../utils/data/agent-appreciation-access";
+import { isStaffRole } from "../../utils/data/is-staff-role";
 import { maskForCaller } from "../../utils/pii/pre-serialization";
 
 export default function volunteerAppreciationRoutes(
@@ -39,12 +49,22 @@ export default function volunteerAppreciationRoutes(
     async (request, reply) => {
       const volunteerId = Number(request.params.id);
 
-      const appreciationRepository = fastify.db.appreciationRepository;
-      const appreciations = await appreciationRepository.find({
-        where: {
+      let where: FindOptionsWhere<Appreciation>[] = [{ volunteerId }];
+      if (request.authUser?.role === UserRole.AGENT) {
+        const access = await resolveAgentAppreciationAccess(
+          request,
           volunteerId,
-        },
-      });
+        );
+        where = hasAppreciationAccess(access)
+          ? [agentAppreciationWhere(volunteerId, access)]
+          : [];
+      }
+      const appreciations = where.length
+        ? await fastify.db.appreciationRepository.find({
+            where,
+            order: { id: "ASC" },
+          })
+        : [];
 
       await maskForCaller(request, appreciations);
       const data = appreciations.map(dtoAppreciation);
@@ -59,7 +79,12 @@ export default function volunteerAppreciationRoutes(
   fastify.post<{ Params: { id: number }; Body: ApiAppreciationPost }>(
     "/",
     {
-      onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }),
+      preValidation: async (request) => {
+        const { role } = request.authUser ?? {};
+        if (role !== UserRole.AGENT && !isStaffRole(role)) {
+          throw new UnauthorizedError("Permission denied");
+        }
+      },
       schema: {
         params: idParamSchema,
         body: { $ref: "ApiAppreciationPost#" },
@@ -78,11 +103,19 @@ export default function volunteerAppreciationRoutes(
     async (request, reply) => {
       const volunteerId = Number(request.params.id);
       const userId = request.authUser!.id;
-      const appreciationData = request.body;
+      const { title, status, dateDue, dateDelivery, opportunityId } =
+        request.body;
+      if (request.authUser?.role === UserRole.AGENT) {
+        await assertAgentCanAppreciate(request, volunteerId, opportunityId);
+      }
 
       const appreciationRepository = fastify.db.appreciationRepository;
       const newAppreciation = appreciationRepository.create({
-        ...appreciationData,
+        title,
+        status,
+        dateDue,
+        dateDelivery,
+        opportunityId,
         volunteerId,
         userId,
       });
