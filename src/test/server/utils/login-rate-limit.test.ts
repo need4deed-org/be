@@ -83,9 +83,9 @@ describe("login rate limit", () => {
     expect(await attempt(cap, "10.0.0.1")).toBe(429);
   });
 
-  it("caps an account at 50 per window across IPs, ignoring case", async () => {
+  it("caps an account at 20 per window across IPs, ignoring case", async () => {
     const cap = createLoginAccountCap();
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 20; i++) {
       expect(
         await attempt(cap, `10.0.0.${i}`, {
           email: i % 2 ? "A@X.org" : "a@x.org",

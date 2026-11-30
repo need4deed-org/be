@@ -10,7 +10,11 @@ import {
   refreshCookieName,
 } from "../../config/constants";
 import User from "../../data/entity/user.entity";
-import { hashPassword } from "../../data/utils";
+import {
+  getDummyPasswordHash,
+  hashPassword,
+  verifyPassword,
+} from "../../data/utils";
 import logger from "../../logger";
 import { passwordFingerprint } from "../../services/notify";
 import { responseSchema } from "../schema";
@@ -110,18 +114,20 @@ async function authRoutes(
           where: { email },
         });
         if (!user) {
+          // same work and answer as a wrong password, so the reply doesn't reveal which emails exist
+          await verifyPassword(password, await getDummyPasswordHash());
           logger.warn("Login failed: unknown-email");
-          return reply.status(404).send({ message: "User not found." });
-        }
-
-        if (!user.isActive && !user.deactivatedAt) {
-          logger.warn(`Login failed for user ${user.id}: inactive`);
-          return reply.status(403).send({ message: "User is not active." });
+          return reply.status(401).send({ message: "Bad credentials." });
         }
 
         if (!(await user.checkPassword(password))) {
           logger.warn(`Login failed for user ${user.id}: wrong-password`);
           return reply.status(401).send({ message: "Bad credentials." });
+        }
+
+        if (!user.isActive && !user.deactivatedAt) {
+          logger.warn(`Login failed for user ${user.id}: inactive`);
+          return reply.status(403).send({ message: "User is not active." });
         }
 
         if (user.deactivatedAt) {

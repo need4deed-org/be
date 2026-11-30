@@ -674,7 +674,7 @@ describe("Login per-account cap", () => {
     await fastify.close();
   });
 
-  it("POST /auth/login limits one account to 50 requests per minute across IPs", async () => {
+  it("POST /auth/login limits one account to 20 requests per 15 minutes across IPs", async () => {
     const login = (email: string, i: number) =>
       fastify.inject({
         method: "POST",
@@ -683,15 +683,15 @@ describe("Login per-account cap", () => {
         remoteAddress: `198.51.100.${i}`,
       });
 
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 20; i++) {
       expect((await login("distributed@example.com", i)).statusCode).not.toBe(
         429,
       );
     }
-    const response = await login("distributed@example.com", 50);
+    const response = await login("distributed@example.com", 20);
     expect(response.statusCode).toBe(429);
     expect(response.json().message).toBe("Rate limit exceeded");
-    expect((await login("other@example.com", 50)).statusCode).not.toBe(429);
+    expect((await login("other@example.com", 20)).statusCode).not.toBe(429);
   });
 
   it("POST /auth/login doesn't count logins rejected per email and IP toward the account", async () => {
@@ -703,12 +703,10 @@ describe("Login per-account cap", () => {
         remoteAddress,
       });
 
-    for (const ip of ["192.0.2.1", "192.0.2.2"]) {
-      for (let i = 0; i < 30; i++) {
-        await attempt(ip);
-      }
-      expect((await attempt(ip)).statusCode).toBe(429);
+    for (let i = 0; i < 30; i++) {
+      await attempt("192.0.2.1");
     }
+    expect((await attempt("192.0.2.1")).statusCode).toBe(429);
     expect((await attempt("192.0.2.3")).statusCode).not.toBe(429);
   });
 });

@@ -94,7 +94,7 @@ describe("auth audit logs", () => {
     const unknown = `auth-audit-unknown-${suffix}@example.com`;
     const lines = captureLogs();
     const response = await login({ email: unknown, password });
-    expect(response.statusCode).toBe(404);
+    expect(response.statusCode).toBe(401);
     expect(lines()).toContain("Login failed: unknown-email");
     expectNoSecrets(lines(), unknown, password);
   });

@@ -3,8 +3,9 @@ import { FastifyReply, FastifyRequest } from "fastify";
 import logger from "../../logger";
 
 const LOGIN_IP_MAX = 30;
-const LOGIN_ACCOUNT_MAX = 50;
 const LOGIN_WINDOW_MS = 60 * 1000;
+const LOGIN_ACCOUNT_MAX = 20;
+const LOGIN_ACCOUNT_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_TRACKED = 5000;
 
 const clientIp = (request: FastifyRequest) => normalizeIP(request.ip, 56);
@@ -25,6 +26,7 @@ export function loginRateLimitKey(request: FastifyRequest): string {
 // @fastify/rate-limit runs only one limiter per request, so these caps count separately.
 function createLoginCap(
   max: number,
+  windowMs: number,
   keyOf: (request: FastifyRequest) => string | undefined,
   reason: string,
 ) {
@@ -37,7 +39,7 @@ function createLoginCap(
     }
     const now = Date.now();
     const window = windows.get(key);
-    if (!window || now - window.startedAt >= LOGIN_WINDOW_MS) {
+    if (!window || now - window.startedAt >= windowMs) {
       windows.delete(key);
       if (windows.size >= LOGIN_MAX_TRACKED) {
         windows.delete(windows.keys().next().value!);
@@ -50,7 +52,7 @@ function createLoginCap(
     window.count += 1;
     if (window.count > max) {
       logger.warn(`Login failed: ${reason}`);
-      const retryAfterMs = window.startedAt + LOGIN_WINDOW_MS - now;
+      const retryAfterMs = window.startedAt + windowMs - now;
       return reply
         .header("retry-after", Math.ceil(retryAfterMs / 1000))
         .status(429)
@@ -64,10 +66,15 @@ function createLoginCap(
 }
 
 export const createLoginIpCap = () =>
-  createLoginCap(LOGIN_IP_MAX, clientIp, "rate-limited-ip");
+  createLoginCap(LOGIN_IP_MAX, LOGIN_WINDOW_MS, clientIp, "rate-limited-ip");
 
 export const createLoginAccountCap = () =>
-  createLoginCap(LOGIN_ACCOUNT_MAX, loginEmail, "rate-limited-account");
+  createLoginCap(
+    LOGIN_ACCOUNT_MAX,
+    LOGIN_ACCOUNT_WINDOW_MS,
+    loginEmail,
+    "rate-limited-account",
+  );
 
 export const REGISTER_IP_RATE_LIMIT = {
   max: 20,
