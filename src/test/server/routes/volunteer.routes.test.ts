@@ -255,7 +255,7 @@ describe("GET /volunteer", () => {
   let postcode: Postcode;
   let unrelatedPerson: Person;
   let coordinatorCookie: string;
-  let unrelatedUserCookie: string;
+  let unrelatedAgentCookie: string;
   let volunteerUserCookie: string;
 
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
@@ -311,9 +311,7 @@ describe("GET /volunteer", () => {
         personId: coordinatorPerson.id,
       }),
     );
-    // USER has no visibility into anyone (resolveCallerVisibility) — used to
-    // verify masked callers get lat/lon nulled alongside the rest of a
-    // volunteer's PII (be#661 review).
+    // an NGO user without memberships sees the pool only masked
     await fastify.db.userRepository.save(
       new User({
         email: `unrelated-user-vol-list-${suffix}@test.need4deed.org`,
@@ -345,7 +343,7 @@ describe("GET /volunteer", () => {
     coordinatorCookie = await login(
       `coordinator-vol-list-${suffix}@test.need4deed.org`,
     );
-    unrelatedUserCookie = await login(
+    unrelatedAgentCookie = await login(
       `unrelated-user-vol-list-${suffix}@test.need4deed.org`,
     );
     volunteerUserCookie = await login(
@@ -421,7 +419,7 @@ describe("GET /volunteer", () => {
     const res = await fastify.inject({
       method: "GET",
       url: `/volunteer?limit=120&sortOrder=${SortOrder.NewToOld}`,
-      cookies: { [accessCookieName]: unrelatedUserCookie },
+      cookies: { [accessCookieName]: unrelatedAgentCookie },
     });
     expect(res.statusCode).toBe(200);
 
@@ -462,7 +460,7 @@ describe("GET /volunteer", () => {
     const res = await fastify.inject({
       method: "GET",
       url: `/volunteer?filter[search]=${encodeURIComponent(phone.replace(/\s/g, ""))}`,
-      cookies: { [accessCookieName]: unrelatedUserCookie },
+      cookies: { [accessCookieName]: unrelatedAgentCookie },
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().count).toBe(0);
@@ -472,7 +470,7 @@ describe("GET /volunteer", () => {
     const res = await fastify.inject({
       method: "GET",
       url: `/volunteer?filter[search]=${encodeURIComponent(lastName)}`,
-      cookies: { [accessCookieName]: unrelatedUserCookie },
+      cookies: { [accessCookieName]: unrelatedAgentCookie },
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().data).toHaveLength(0);

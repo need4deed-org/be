@@ -163,6 +163,16 @@ export async function isVolunteerVisibleToCaller(
   request: FastifyRequest,
   volunteerId: number,
 ): Promise<boolean> {
+  const user = request.authUser;
+  if (!user || isSelfOnlyRole(user.role)) {
+    if (!user?.personId) {
+      return false;
+    }
+    return request.server.db.volunteerRepository.existsBy({
+      id: volunteerId,
+      personId: user.personId,
+    });
+  }
   const [visibility, staffScope] = await Promise.all([
     resolveVolunteerVisibility(request),
     resolveStaffVolunteerScope(request),
@@ -176,12 +186,6 @@ export async function isVolunteerVisibleToCaller(
   });
   if (!volunteer) {
     return false;
-  }
-  if (isSelfOnlyRole(request.authUser?.role)) {
-    return (
-      volunteer.personId !== null &&
-      volunteer.personId === request.authUser?.personId
-    );
   }
   return staffScope
     ? !isHiddenFromStaff(volunteer, staffScope)
