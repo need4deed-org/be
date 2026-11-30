@@ -373,10 +373,10 @@ export default async function commentRoutes(
 
         const { text, taggedPersonIds } = request.body as ApiCommentPatch;
 
-        if (text !== undefined) {
+        if (text !== undefined && text !== comment.text) {
           comment.text = text;
+          comment.updatedAt = new Date();
         }
-        comment.updatedAt = new Date();
 
         const errors = await validate(comment);
         if (errors.length > 0) {

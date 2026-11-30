@@ -152,13 +152,20 @@ describe("comment POST/PATCH accept only their own fields", () => {
     expect(untouched.user.id).toBe(userIds.Cora);
   });
 
-  it("still requires text, entityType and an integer entityId on POST", async () => {
-    expect((await postComment("Cora", { text: "no target" })).statusCode).toBe(
-      400,
-    );
-    expect(
-      (await postComment("Cora", { ...base, entityId: 1.5, text: "x" }))
-        .statusCode,
-    ).toBe(400);
+  it.each([
+    ["no text", () => ({ ...base })],
+    ["no entityType", () => ({ text: "x", entityId: base.entityId })],
+    ["no entityId", () => ({ text: "x", entityType: base.entityType })],
+    [
+      "an unknown entityType",
+      () => ({ ...base, text: "x", entityType: "post" }),
+    ],
+    ["a fractional entityId", () => ({ ...base, text: "x", entityId: 1.5 })],
+    [
+      "an out-of-range tagged id",
+      () => ({ ...base, text: "x", taggedPersonIds: [9999999999] }),
+    ],
+  ])("rejects a POST with %s", async (_case, payload) => {
+    expect((await postComment("Cora", payload())).statusCode).toBe(400);
   });
 });
