@@ -1,15 +1,19 @@
 import { FastifyRequest } from "fastify";
-import { UserRole } from "need4deed-sdk";
-import { FindOptionsWhere, In, Raw } from "typeorm";
+import { AgentMembershipStatus, UserRole } from "need4deed-sdk";
+import { And, EntityManager, Equal, FindOptionsWhere, In, Raw } from "typeorm";
 import { NotFoundError } from "../../../config";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
+import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { isStaffRole } from "../data/is-staff-role";
 import { getSharingPeerAgentIds } from "../data/live-sharing-agents";
 import { maskVolunteerIdentities } from "../data/mask-inactive-agent";
 import { andIntoWhere } from "../data/merge-into-where";
-import { getNeed4deedAgentId } from "../data/need4deed-agent";
+import {
+  getNeed4deedAgentId,
+  resolveNeed4deedAgentId,
+} from "../data/need4deed-agent";
 import { resolveCallerMask } from "./pre-serialization";
 import { CallerVisibility } from "./visible-persons";
 
@@ -187,33 +191,79 @@ export async function assertVolunteerVisible(
   }
 }
 
+const hiddenPersonSql = (personColumn: string) =>
+  `(EXISTS (SELECT 1 FROM volunteer hv WHERE hv.person_id = ${personColumn}) AND NOT EXISTS (SELECT 1 FROM volunteer sv WHERE sv.person_id = ${personColumn} AND (sv.owner_agent_id IS NULL OR sv.owner_agent_id = :staffVisibleOwner)) AND NOT EXISTS (SELECT 1 FROM "public"."user" su WHERE su.person_id = ${personColumn} AND su.role <> :hiddenVolunteerRole) AND NOT EXISTS (SELECT 1 FROM agent_person ap WHERE ap.person_id = ${personColumn} AND ap.status = :activeMembership))`;
+
+const hiddenPersonParams = ({ need4deedAgentId }: StaffVolunteerScope) => ({
+  staffVisibleOwner: need4deedAgentId,
+  hiddenVolunteerRole: UserRole.VOLUNTEER,
+  activeMembership: AgentMembershipStatus.ACTIVE,
+});
+
+export async function excludeHiddenPersons(
+  request: FastifyRequest,
+  where: FindOptionsWhere<Person> | FindOptionsWhere<Person>[],
+): Promise<void> {
+  const scope = await resolveStaffVolunteerScope(request);
+  if (scope) {
+    andIntoWhere(
+      where,
+      "id",
+      Raw(
+        (column) => `NOT ${hiddenPersonSql(column)}`,
+        hiddenPersonParams(scope),
+      ),
+    );
+  }
+}
+
 export async function excludeHiddenVolunteerUsers(
   request: FastifyRequest,
   where: FindOptionsWhere<User> | FindOptionsWhere<User>[],
 ): Promise<void> {
   const scope = await resolveStaffVolunteerScope(request);
-  if (!scope) {
-    return;
+  if (scope) {
+    andIntoWhere(
+      where,
+      "id",
+      Raw(
+        (column) =>
+          `${column} NOT IN (SELECT u.id FROM "public"."user" u WHERE u.role = :hiddenVolunteerRole AND ${hiddenPersonSql("u.person_id")})`,
+        hiddenPersonParams(scope),
+      ),
+    );
   }
-  andIntoWhere(
-    where,
-    "id",
-    Raw(
-      (column) =>
-        `${column} NOT IN (SELECT u.id FROM "public"."user" u WHERE u.role = :hiddenVolunteerRole AND EXISTS (SELECT 1 FROM volunteer hv WHERE hv.person_id = u.person_id) AND NOT EXISTS (SELECT 1 FROM volunteer sv WHERE sv.person_id = u.person_id AND (sv.owner_agent_id IS NULL OR sv.owner_agent_id = :staffVisibleOwner)))`,
-      {
-        hiddenVolunteerRole: UserRole.VOLUNTEER,
-        staffVisibleOwner: scope.need4deedAgentId,
-      },
-    ),
-  );
 }
 
 export async function isPersonHiddenFromStaff(
   request: FastifyRequest,
   personId: number,
 ): Promise<boolean> {
-  return (await findPersonsHiddenFromStaff(request, [personId])).has(personId);
+  const scope = await resolveStaffVolunteerScope(request);
+  if (!scope) {
+    return false;
+  }
+  return request.server.db.personRepository.exists({
+    where: {
+      id: And(
+        Equal(personId),
+        Raw((column) => hiddenPersonSql(column), hiddenPersonParams(scope)),
+      ),
+    },
+  });
+}
+
+export async function isNgoOwnedVolunteer(
+  manager: EntityManager,
+  ownerAgentId: number | null | undefined,
+): Promise<boolean> {
+  if (ownerAgentId === null || ownerAgentId === undefined) {
+    return false;
+  }
+  return isHiddenFromStaff(
+    { ownerAgentId },
+    { need4deedAgentId: await resolveNeed4deedAgentId(manager) },
+  );
 }
 
 const VOLUNTEER_LABEL = /Volunteer #(\d+)/g;

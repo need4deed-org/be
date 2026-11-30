@@ -29,8 +29,8 @@ import {
 } from "../../utils";
 import { getNgoLinkVolunteerNotificationText } from "../../utils/common";
 import { isIssuedBeforeCutoff } from "../../utils/credentials-cutoff";
-import { isNgoOwnedVolunteer } from "../../utils/data/need4deed-agent";
 import { findLinkableAgent } from "../../utils/data/ngo-registration-token";
+import { isNgoOwnedVolunteer } from "../../utils/pii/volunteer-visibility";
 
 function isDuplicateVolunteerProfile(err: unknown): boolean {
   const e = err as { code?: string; detail?: string };
@@ -163,10 +163,15 @@ export default async function volunteerRegisterRoutes(
         });
       }
 
-      const isNgoOwned = await isNgoOwnedVolunteer(
-        fastify.db.agentRepository.manager,
-        owner?.id,
-      );
+      const isNgoOwned =
+        !!owner &&
+        (await isNgoOwnedVolunteer(
+          fastify.db.agentRepository.manager,
+          owner.id,
+        ).catch((error) => {
+          logger.warn(`need4deed agent lookup failed: ${error}`);
+          return true;
+        }));
       if (isNgoOwned && owner) {
         fastify.notify.arrival(
           getNgoLinkVolunteerNotificationText(owner.title, owner.id),

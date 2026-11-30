@@ -71,7 +71,6 @@ import {
   volunteerCommuteIdWhere,
 } from "../../utils";
 import { engagementChangeDetail } from "../../utils/data/engagement-change-detail";
-import { isNgoOwnedVolunteer } from "../../utils/data/need4deed-agent";
 import { findVolunteerIdsActiveFromOnetimer } from "../../utils/data/onetimer-active-period";
 import { volunteerListRelations } from "../../utils/data/volunteer-list";
 import { maskPii } from "../../utils/pii/mask";
@@ -83,6 +82,7 @@ import {
   applyStaffVolunteerScope,
   assertVolunteerVisible,
   isHiddenFromStaff,
+  isNgoOwnedVolunteer,
   resolveStaffVolunteerScope,
   resolveVolunteerVisibility,
 } from "../../utils/pii/volunteer-visibility";

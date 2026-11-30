@@ -957,9 +957,6 @@ function slackNotice(
     const { result, email, person } = plan;
     const isHidden =
       !!person && isHiddenFromStaff(person, { need4deedAgentId });
-    if (plan.link && isHidden) {
-      return ["• connected an existing volunteer of an NGO"];
-    }
     if (result.skipReason === "email-in-use" && isHidden) {
       return [`• not imported, email in use (${plan.inUse})`];
     }

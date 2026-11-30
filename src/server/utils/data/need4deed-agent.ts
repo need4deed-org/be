@@ -63,13 +63,3 @@ export function getNeed4deedAgentId(
 ): Promise<number | null> {
   return resolveNeed4deedAgentId(request.server.db.agentRepository.manager);
 }
-
-export async function isNgoOwnedVolunteer(
-  manager: EntityManager,
-  ownerAgentId: number | null | undefined,
-): Promise<boolean> {
-  if (ownerAgentId === null || ownerAgentId === undefined) {
-    return false;
-  }
-  return ownerAgentId !== (await resolveNeed4deedAgentId(manager));
-}

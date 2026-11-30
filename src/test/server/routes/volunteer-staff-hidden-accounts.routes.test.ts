@@ -44,6 +44,7 @@ describe("NGO-owned volunteers hidden from staff in accounts and notifications (
   const volunteerUsers = {} as Record<VolunteerKey, User>;
   const cookies = {} as Record<Caller, string>;
   const persons: Person[] = [];
+  let memberVolunteer: Volunteer;
   const deals: Deal[] = [];
 
   const as = (
@@ -150,6 +151,17 @@ describe("NGO-owned volunteers hidden from staff in accounts and notifications (
         }),
       );
       if (caller === "member") {
+        const memberDeal = await fastify.db.dealRepository.save(
+          new Deal({ type: DealType.VOLUNTEER, postcodeId: postcode.id }),
+        );
+        deals.push(memberDeal);
+        memberVolunteer = await fastify.db.volunteerRepository.save(
+          new Volunteer({
+            dealId: memberDeal.id,
+            personId: person.id,
+            ownerAgentId: ngo.id,
+          }),
+        );
         await fastify.db.agentPersonRepository.save(
           new AgentPerson({
             agentId: ngo.id,
@@ -172,7 +184,10 @@ describe("NGO-owned volunteers hidden from staff in accounts and notifications (
   });
 
   afterAll(async () => {
-    const volunteerIds = Object.values(volunteers).map(({ id }) => id);
+    const volunteerIds = [
+      ...Object.values(volunteers).map(({ id }) => id),
+      memberVolunteer.id,
+    ];
     await fastify.db.opportunityVolunteerRepository.delete({
       volunteerId: In(volunteerIds),
     });
@@ -205,6 +220,16 @@ describe("NGO-owned volunteers hidden from staff in accounts and notifications (
       expect((await as("hidden", "GET", url)).statusCode).toBe(200);
       expect(
         (await as("admin", "GET", `/person/${volunteers.platform.personId}`))
+          .statusCode,
+      ).toBe(200);
+    });
+
+    it("keeps showing an NGO member whose volunteer profile their NGO owns", async () => {
+      const res = await as("admin", "GET", "/person");
+      const ids = (res.json().data as { id: number }[]).map(({ id }) => id);
+      expect(ids).toContain(memberVolunteer.personId);
+      expect(
+        (await as("admin", "GET", `/person/${memberVolunteer.personId}`))
           .statusCode,
       ).toBe(200);
     });

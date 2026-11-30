@@ -1,6 +1,7 @@
 import { validate } from "class-validator";
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import { ApiPersonGet, ApiRepresentativePatch, UserRole } from "need4deed-sdk";
+import { FindOptionsWhere } from "typeorm";
 import {
   BadRequestError,
   NotFoundError,
@@ -19,7 +20,7 @@ import { ParamsId, ReplyData } from "../types";
 import { getAgentPersonRepresentative } from "../utils/data/get-agent-person-representative";
 import { updatePersonAddress } from "../utils/data/update-person-address";
 import {
-  findPersonsHiddenFromStaff,
+  excludeHiddenPersons,
   isPersonHiddenFromStaff,
 } from "../utils/pii/volunteer-visibility";
 
@@ -55,15 +56,10 @@ export default async function personRoutes(
     async (request, reply) => {
       try {
         const personRepository = fastify.db.personRepository;
-        const persons = await personRepository.find();
-        const hidden = await findPersonsHiddenFromStaff(
-          request,
-          persons.map(({ id }) => id),
-        );
-        return {
-          message: "List of persons",
-          data: persons.filter(({ id }) => !hidden.has(id)),
-        };
+        const where: FindOptionsWhere<Person> = {};
+        await excludeHiddenPersons(request, where);
+        const persons = await personRepository.find({ where });
+        return { message: "List of persons", data: persons };
       } catch (error) {
         logger.error(`Error fetching persons: ${error}`);
         return reply.status(500).send({
