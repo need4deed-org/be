@@ -90,6 +90,10 @@ import { escapeLikePattern } from "../utils/data/person-name-ilike";
 import { revokeUserRefreshSessions } from "../utils/data/refresh-session";
 import { signLink } from "../utils/data/sign-link";
 import { REGISTER_IP_RATE_LIMIT } from "../utils/login-rate-limit";
+import {
+  excludeHiddenVolunteerUsers,
+  isPersonHiddenFromStaff,
+} from "../utils/pii/volunteer-visibility";
 
 export default async function userRoutes(
   fastify: FastifyInstance,
@@ -125,6 +129,7 @@ export default async function userRoutes(
         where.role = role ?? In(STAFF_ROLES);
         where.isActive = true;
       }
+      await excludeHiddenVolunteerUsers(request, where);
 
       const userRepository = fastify.db.userRepository;
       const [users, count] = await userRepository.findAndCount({
@@ -176,7 +181,13 @@ export default async function userRoutes(
           where: { id: parseInt(userId) },
         });
 
-        if (!user) {
+        if (
+          !user ||
+          (user.id !== request.authUser?.id &&
+            user.role === UserRole.VOLUNTEER &&
+            user.personId &&
+            (await isPersonHiddenFromStaff(request, user.personId)))
+        ) {
           return reply
             .status(404)
             .send({ message: `User id:${userId} not found.` });

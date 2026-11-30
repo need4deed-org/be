@@ -4,6 +4,8 @@ import {
   VolunteerStateEngagementType,
 } from "need4deed-sdk";
 import { And, LessThan, MoreThanOrEqual } from "typeorm";
+import { resolveNeed4deedAgentId } from "../../server/utils/data/need4deed-agent";
+import { isHiddenFromStaff } from "../../server/utils/pii/volunteer-visibility";
 import { crossedMonthsAgo } from "./berlin-dates";
 import { reportCronFailure } from "./report-cron-failure";
 
@@ -22,7 +24,14 @@ export async function scanStalePending(
     relations: ["volunteer.person", "volunteer.person.users"],
   });
 
-  for (const ov of ovs) {
+  const need4deedAgentId = await resolveNeed4deedAgentId(
+    fastify.db.opportunityVolunteerRepository.manager,
+  ).catch(() => null);
+  const need4deedsOwn = ovs.filter(
+    ({ volunteer }) => !isHiddenFromStaff(volunteer, { need4deedAgentId }),
+  );
+
+  for (const ov of need4deedsOwn) {
     try {
       await fastify.cronNotify.emailStale(ov);
     } catch (err) {

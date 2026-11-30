@@ -226,6 +226,9 @@ describe("NGO registration link (be#1318)", () => {
         id: volunteerId,
       });
       expect(volunteer.ownerAgentId).toBe(active.id);
+      const arrival = vi.mocked(fastify.notify.arrival).mock.calls.at(-1)?.[0];
+      expect(arrival).toContain(active.title);
+      expect(arrival).not.toContain(mail("volunteer"));
       const audit =
         await fastify.db.volunteerAuditLogRepository.findOneByOrFail({
           volunteerId,

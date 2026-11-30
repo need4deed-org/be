@@ -44,8 +44,10 @@ import {
   WEEKDAYS,
 } from "../../../services/dto/build-deal-timeslots";
 import { VISIBLE_MATCH_STATUSES } from "../pii/visible-persons";
+import { isHiddenFromStaff } from "../pii/volunteer-visibility";
 import { FALLBACK_PLZ } from "./get-or-create-submitter-person";
 import { isStaffRole } from "./is-staff-role";
+import { getNeed4deedAgentId } from "./need4deed-agent";
 
 type ExistingPerson = {
   id: number;
@@ -947,11 +949,17 @@ function slackNotice(
   agent: Agent,
   report: ApiVolunteerImportResult,
   plans: Plan[],
+  need4deedAgentId: number | null,
 ) {
   const name = ({ row }: Plan) =>
     escapeSlack(`${row.firstName ?? ""} ${row.lastName ?? ""}`.trim());
   const existing = plans.flatMap((plan) => {
     const { result, email, person } = plan;
+    const isHidden =
+      !!person && isHiddenFromStaff(person, { need4deedAgentId });
+    if (result.skipReason === "email-in-use" && isHidden) {
+      return [`• not imported, email in use (${plan.inUse})`];
+    }
     if (plan.link) {
       return [
         `• connected existing volunteer ${name(plan)} <${escapeSlack(email)}> (id:${person?.volunteerId})`,
@@ -1033,7 +1041,12 @@ export async function importOwnedVolunteers(
     },
   );
 
-  const notice = slackNotice(agent, report, plans);
+  const notice = slackNotice(
+    agent,
+    report,
+    plans,
+    await getNeed4deedAgentId(request),
+  );
   if (notice) {
     notify
       .activity(notice)

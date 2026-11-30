@@ -525,6 +525,8 @@ describe("POST /agent/:id/volunteer-import (be#1332, be#1454)", () => {
     expect(notice).toContain(mail("matched"));
     expect(notice).toContain("volunteer not matched with this NGO");
     expect(notice).toContain("volunteer owned by another NGO");
+    expect(notice).not.toContain(mail("foreign"));
+    expect(notice).toContain(mail("unmatched"));
     expect(notice).toContain("registered account");
     expect(notice).toContain("person with another name");
 

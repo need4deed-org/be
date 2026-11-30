@@ -82,6 +82,7 @@ import {
   applyStaffVolunteerScope,
   assertVolunteerVisible,
   isHiddenFromStaff,
+  isNgoOwnedVolunteer,
   resolveStaffVolunteerScope,
   resolveVolunteerVisibility,
 } from "../../utils/pii/volunteer-visibility";
@@ -671,6 +672,14 @@ export default async function volunteerRoutes(
           await alertOnChange(
             async () => snapshotBefore !== (await takeSnapshot()),
             async () => {
+              if (
+                await isNgoOwnedVolunteer(
+                  volunteerRepository.manager,
+                  volunteer.ownerAgentId,
+                )
+              ) {
+                return;
+              }
               const editedName = Object.assign(
                 new Person(),
                 ownPerson,
