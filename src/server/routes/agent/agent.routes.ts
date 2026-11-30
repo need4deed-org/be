@@ -71,6 +71,7 @@ import {
 } from "../../utils/pii/pre-serialization";
 import { agentDistrictRoutes } from "../district-map.routes";
 import agentCommunicationRoutes from "./agent-communication.routes";
+import agentExportRoutes from "./agent-export.routes";
 import agentOpportunityRoutes from "./agent-opportunity.routes";
 import agentVolunteerRoutes from "./agent-volunteer.routes";
 import agentContactRoutes from "./contact.routes";
@@ -116,6 +117,8 @@ export default async function agentRoutes(
   fastify.register(agentRegistrationLinkRoutes, {
     prefix: `/:id${RoutePrefix.REGISTRATION_LINK}`,
   });
+
+  fastify.register(agentExportRoutes);
 
   fastify.register(agentVolunteerRoutes, {
     prefix: `/:id${RoutePrefix.VOLUNTEER_LINKED}`,
