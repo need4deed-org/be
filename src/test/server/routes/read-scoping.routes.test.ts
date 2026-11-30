@@ -250,6 +250,44 @@ describe("read endpoints are scoped to the caller", () => {
       expect((await post("outsider")).statusCode).toBe(404);
     });
 
+    it("creates a new entry when the body carries another entry's id", async () => {
+      const first = await post("member");
+      expect(first.statusCode).toBe(201);
+      const existing = first.json().data;
+
+      const res = await fastify.inject({
+        method: "POST",
+        url: url(),
+        payload: { date: "2026-10-02", hours: 9, id: existing.id },
+        cookies: { [accessCookieName]: cookies.member as string },
+      });
+
+      expect(res.statusCode).toBe(201);
+      expect(res.json().data.id).not.toBe(existing.id);
+      const kept = await fastify.db.activityLogRepository.findOneByOrFail({
+        id: existing.id,
+      });
+      expect(Number(kept.hours)).toBe(2);
+    });
+
+    it("lets a PATCH change only date and hours", async () => {
+      const created = (await post("member")).json().data;
+
+      const res = await fastify.inject({
+        method: "PATCH",
+        url: `/activity-log/${created.id}`,
+        payload: { hours: 3, opportunityVolunteerId: 2147483000, id: 1 },
+        cookies: { [accessCookieName]: cookies.coordinator as string },
+      });
+
+      expect(res.statusCode).toBe(200);
+      const reloaded = await fastify.db.activityLogRepository.findOneByOrFail({
+        id: created.id,
+      });
+      expect(Number(reloaded.hours)).toBe(3);
+      expect(reloaded.opportunityVolunteerId).toBe(match.id);
+    });
+
     it("403s when the volunteer tries to write it", async () => {
       const res = await fastify.inject({
         method: "POST",

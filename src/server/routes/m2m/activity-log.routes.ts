@@ -111,7 +111,11 @@ export default async function activityLogCollectionRoutes(
       await assertCanAccessMatchLog(fastify, request, id, "write");
 
       const log = await fastify.db.activityLogRepository.save(
-        new ActivityLog({ ...request.body, opportunityVolunteerId: id }),
+        new ActivityLog({
+          date: request.body.date,
+          hours: request.body.hours,
+          opportunityVolunteerId: id,
+        }),
       );
 
       return reply.status(201).send({
