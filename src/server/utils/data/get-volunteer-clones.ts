@@ -42,7 +42,7 @@ export async function getVolunteerClones({
       where,
       select: { id: true, ownerAgentId: true },
     }),
-    resolveNeed4deedAgentId(dataSource.manager),
+    resolveNeed4deedAgentId(dataSource.manager).catch(() => null),
   ]);
 
   return clones

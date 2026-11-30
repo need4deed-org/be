@@ -6,10 +6,9 @@ export async function need4deedCc<T extends string | string[]>(
   volunteer: Pick<Volunteer, "ownerAgentId"> | undefined,
   mailbox: T,
 ): Promise<T | undefined> {
-  return (await isNgoOwnedVolunteer(
+  const isNgoOwned = await isNgoOwnedVolunteer(
     dataSource.manager,
     volunteer?.ownerAgentId,
-  ))
-    ? undefined
-    : mailbox;
+  ).catch(() => true);
+  return isNgoOwned ? undefined : mailbox;
 }

@@ -266,7 +266,7 @@ export async function isNgoOwnedVolunteer(
   );
 }
 
-const VOLUNTEER_LABEL = /Volunteer #(\d+)/g;
+const VOLUNTEER_LABEL = /^Volunteer #(\d+)/g;
 
 export async function anonymizeHiddenVolunteerLabels(
   request: FastifyRequest,
