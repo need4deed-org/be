@@ -35,11 +35,12 @@ export const opportunityListRelations = [
 export async function loadOpportunityList(
   fastify: FastifyInstance,
   ids: number[],
+  extraRelations: string[] = [],
 ): Promise<Opportunity[]> {
   const loaded = ids.length
     ? await fastify.db.opportunityRepository.find({
         where: { id: In(ids) },
-        relations: opportunityListRelations,
+        relations: [...opportunityListRelations, ...extraRelations],
         relationLoadStrategy: "query",
       })
     : [];
