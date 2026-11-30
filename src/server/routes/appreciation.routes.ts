@@ -1,24 +1,41 @@
-import { FastifyInstance, FastifyPluginOptions } from "fastify";
+import { FastifyInstance, FastifyPluginOptions, FastifyRequest } from "fastify";
 import {
   ApiAppreciationPatch,
   AppreciationStatusType,
   UserRole,
 } from "need4deed-sdk";
-import { NotFoundError } from "../../config/error/fastify";
+import {
+  BadRequestError,
+  NotFoundError,
+  UnauthorizedError,
+} from "../../config/error/fastify";
+import Appreciation from "../../data/entity/volunteer/appreciation.entity";
 import { idParamSchema } from "../schema";
+import { assertAgentCanAppreciate } from "../utils/data/agent-appreciation-access";
+import { isStaffRole } from "../utils/data/is-staff-role";
 import {
   assertNotHiddenFromStaff,
   assertVolunteerVisible,
 } from "../utils/pii/volunteer-visibility";
 
+const isAgentsOwnOrStaff = (
+  request: FastifyRequest,
+  appreciation: Appreciation,
+) =>
+  request.authUser?.role !== UserRole.AGENT ||
+  appreciation.userId === request.authUser.id;
+
 export default async function appreciationRoutes(
   fastify: FastifyInstance,
   _options: FastifyPluginOptions,
 ) {
-  await fastify.addHook(
-    "onRequest",
-    fastify.authenticate({ role: UserRole.COORDINATOR }),
-  );
+  await fastify.addHook("onRequest", fastify.authenticate());
+  await fastify.addHook("onRequest", async (request) => {
+    const { role } = request.authUser ?? {};
+    if (role !== UserRole.AGENT && !isStaffRole(role)) {
+      throw new UnauthorizedError("Permission denied");
+    }
+  });
 
   fastify.patch<{
     Params: { id: string };
@@ -49,7 +66,7 @@ export default async function appreciationRoutes(
         where: { id },
       });
 
-      if (!appreciation) {
+      if (!appreciation || !isAgentsOwnOrStaff(request, appreciation)) {
         throw new NotFoundError(`Appreciation with id:${id} not found.`);
       }
       await assertVolunteerVisible(request, appreciation.volunteerId);
@@ -58,7 +75,20 @@ export default async function appreciationRoutes(
       const { volunteerId: movedTo } = request.body as {
         volunteerId?: number;
       };
-      if (movedTo !== undefined && movedTo !== appreciation.volunteerId) {
+      const isMoved =
+        movedTo !== undefined && movedTo !== appreciation.volunteerId;
+      if (request.authUser?.role === UserRole.AGENT) {
+        if (isMoved) {
+          throw new BadRequestError(
+            "Appreciation can't be moved to another volunteer.",
+          );
+        }
+        await assertAgentCanAppreciate(
+          request,
+          appreciation.volunteerId,
+          patch.opportunityId ?? appreciation.opportunityId,
+        );
+      } else if (isMoved) {
         await assertNotHiddenFromStaff(request, movedTo);
       }
       if (
@@ -110,10 +140,17 @@ export default async function appreciationRoutes(
         where: { id },
       });
 
-      if (!appreciation) {
+      if (!appreciation || !isAgentsOwnOrStaff(request, appreciation)) {
         throw new NotFoundError(`Appreciation with id:${id} not found.`);
       }
       await assertVolunteerVisible(request, appreciation.volunteerId);
+      if (request.authUser?.role === UserRole.AGENT) {
+        await assertAgentCanAppreciate(
+          request,
+          appreciation.volunteerId,
+          appreciation.opportunityId,
+        );
+      }
 
       await appreciationRepository.remove(appreciation);
 
