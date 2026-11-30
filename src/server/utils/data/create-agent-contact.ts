@@ -61,8 +61,12 @@ export async function createAgentContact(
             status: AgentMembershipStatus.ACTIVE,
           }),
         );
-      } else if (agentPerson.status === AgentMembershipStatus.PENDING) {
+      } else if (
+        agentPerson.status === AgentMembershipStatus.PENDING ||
+        agentPerson.source
+      ) {
         agentPerson.status = AgentMembershipStatus.ACTIVE;
+        agentPerson.source = null;
         agentPerson = await agentPersonRepository.save(agentPerson);
       }
       if (agentPerson.status === AgentMembershipStatus.ACTIVE) {

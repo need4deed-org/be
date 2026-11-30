@@ -3,13 +3,14 @@ import {
   AgentRoleType,
   OpportunityLegacyFormData,
 } from "need4deed-sdk";
-import { DataSource, EntityManager } from "typeorm";
+import { DataSource, EntityManager, IsNull } from "typeorm";
 import { dataSource } from "../../../data/data-source";
 import Address from "../../../data/entity/location/address.entity";
 import Postcode from "../../../data/entity/location/postcode.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Person from "../../../data/entity/person.entity";
+import { AgentPersonSource } from "../../../data/types";
 import { getRepository, normalizePostcode } from "../../../data/utils";
 import { getNameFields } from "../../../services/dto/utils";
 import { createAddress, isAddressShared } from "./for-routes";
@@ -148,6 +149,7 @@ async function linkToAgent(
       agentId,
       personId,
       role: AgentRoleType.VOLUNTEER_COORDINATOR,
+      source: AgentPersonSource.PUBLIC_FORM,
       ...(agent?.unclaimed ? { status: AgentMembershipStatus.PENDING } : {}),
     }),
   );
@@ -172,6 +174,7 @@ export async function getOrCreateSubmitterPerson(
       agentId,
       personId: account.id,
       status: AgentMembershipStatus.ACTIVE,
+      source: IsNull(),
     });
     return member
       ? { outcome: "contact", person: account }

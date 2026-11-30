@@ -15,6 +15,10 @@ export enum GermanCity {
   POTSDAM = "Potsdam",
 }
 
+export enum AgentPersonSource {
+  PUBLIC_FORM = "public-form",
+}
+
 export enum DealType {
   VOLUNTEER = "volunteer",
   OPPORTUNITY = "opportunity",
