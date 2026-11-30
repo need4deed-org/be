@@ -70,6 +70,7 @@ import {
   updateOptionList,
   volunteerCommuteIdWhere,
 } from "../../utils";
+import { resolveCommentReadScope } from "../../utils/data/comment-read-scope";
 import { engagementChangeDetail } from "../../utils/data/engagement-change-detail";
 import { findVolunteerIdsActiveFromOnetimer } from "../../utils/data/onetimer-active-period";
 import { volunteerListRelations } from "../../utils/data/volunteer-list";
@@ -226,6 +227,7 @@ export default async function volunteerRoutes(
         isoCode,
         relations,
         await resolveCallerMask(request),
+        await resolveCommentReadScope(request),
       );
       if (!data) {
         throw new NotFoundError(`Volunteer (id:${id}) not found.`);
@@ -733,6 +735,7 @@ export default async function volunteerRoutes(
           isoCode,
           relations,
           await resolveCallerMask(request),
+          await resolveCommentReadScope(request),
         );
         if (!data) {
           logger.error(`Failed fetching volunteer (id=${id}) after patch.`);
