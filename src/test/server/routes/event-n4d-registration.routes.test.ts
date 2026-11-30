@@ -361,4 +361,60 @@ describe("sign-ups for need4deed events", () => {
     });
     expect(res.statusCode).toBe(403);
   });
+
+  it("lets a coordinator delete a sign-up, and 404s the second time", async () => {
+    await signUp({ eventId: upcoming.id, fullName: `Delete Me ${suffix}` });
+    const before = await listSignUps(upcoming.id);
+    const target = before
+      .json()
+      .data.registrations.find(
+        ({ fullName }: { fullName: string }) =>
+          fullName === `Delete Me ${suffix}`,
+      );
+    expect(target).toBeDefined();
+
+    const remove = () =>
+      fastify.inject({
+        method: "DELETE",
+        url: `/event-registration/${target.id}`,
+        cookies: { [accessCookieName]: coordinatorCookie },
+      });
+    const deleted = await remove();
+    expect(deleted.statusCode, deleted.body).toBe(200);
+
+    const after = (await listSignUps(upcoming.id)).json().data;
+    expect(
+      after.registrations.map(({ id }: { id: number }) => id),
+    ).not.toContain(target.id);
+    expect(after.totalPeople).toBe(before.json().data.totalPeople - 1);
+
+    expect((await remove()).statusCode).toBe(404);
+  });
+
+  it("keeps deleting sign-ups from non-staff and anonymous callers", async () => {
+    await signUp({ eventId: upcoming.id, fullName: `Keep Me ${suffix}` });
+    const target = (await listSignUps(upcoming.id))
+      .json()
+      .data.registrations.find(
+        ({ fullName }: { fullName: string }) =>
+          fullName === `Keep Me ${suffix}`,
+      );
+
+    const asVolunteer = await fastify.inject({
+      method: "DELETE",
+      url: `/event-registration/${target.id}`,
+      cookies: { [accessCookieName]: volunteerCookie },
+    });
+    expect(asVolunteer.statusCode).toBe(403);
+    const anonymous = await fastify.inject({
+      method: "DELETE",
+      url: `/event-registration/${target.id}`,
+    });
+    expect(anonymous.statusCode).toBe(401);
+
+    const ids = (await listSignUps(upcoming.id))
+      .json()
+      .data.registrations.map(({ id }: { id: number }) => id);
+    expect(ids).toContain(target.id);
+  });
 });
