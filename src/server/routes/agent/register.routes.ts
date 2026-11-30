@@ -35,7 +35,6 @@ import {
   createAgentForPerson,
   findRegistrationMembership,
   getAgentIdsJoinableAsActive,
-  getMembershipRequestNotificationText,
   isExactStreetMatch,
   joinAgent,
   searchAgentCandidates,
@@ -43,6 +42,7 @@ import {
 } from "../../utils";
 import { isIssuedBeforeCutoff } from "../../utils/credentials-cutoff";
 import { listOrganizations } from "../../utils/data/list-organizations";
+import { notifyMembershipRequests } from "../../utils/data/notify-membership-requests";
 
 async function authByVerifyToken(
   fastify: FastifyInstance,
@@ -215,23 +215,7 @@ export default async function agentRegisterRoutes(
 
       const pending = result.membershipStatus === AgentMembershipStatus.PENDING;
       if (pending) {
-        // The join is already committed: a failed alert must not turn it into a 500.
-        try {
-          const agent = await fastify.db.agentRepository.findOne({
-            select: { id: true, title: true },
-            where: { id: result.agentId },
-          });
-          fastify.notify.arrival(
-            getMembershipRequestNotificationText(
-              agent?.title ?? "unknown",
-              result.agentId,
-            ),
-          );
-        } catch (err) {
-          logger.warn(
-            `register-agent: join request alert failed for agent ${result.agentId}: ${err instanceof Error ? err.message : err}`,
-          );
-        }
+        await notifyMembershipRequests(fastify, [result.agentId]);
       }
 
       const message = pending

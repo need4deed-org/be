@@ -11,6 +11,9 @@ import AgentPerson from "../../../data/entity/m2m/agent-person";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Person from "../../../data/entity/person.entity";
 import TrustedDomain from "../../../data/entity/trusted-domain.entity";
+import User from "../../../data/entity/user.entity";
+import { AgentPersonSource } from "../../../data/types";
+import { hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
 import { getActiveAgentMemberships } from "../../../server/utils/data/get-agent-memberships";
 import { randomNumericSuffix, uniqueRemoteAddress } from "../../random";
@@ -39,7 +42,11 @@ describe("verify-email reviews a pre-existing Person's NGO memberships", () => {
     return agent;
   }
 
-  async function makeContact(email: string, agent: Agent) {
+  async function makeContact(
+    email: string,
+    agent: Agent,
+    { fromForm = true, withLogin = false } = {},
+  ) {
     const person = await fastify.db.personRepository.save(
       new Person({
         firstName: "Contact",
@@ -53,8 +60,23 @@ describe("verify-email reviews a pre-existing Person's NGO memberships", () => {
         agentId: agent.id,
         personId: person.id,
         role: AgentRoleType.VOLUNTEER_COORDINATOR,
+        source: fromForm ? AgentPersonSource.PUBLIC_FORM : null,
       }),
     );
+    if (withLogin) {
+      emails.push(email);
+      await fastify.db.userRepository.save(
+        new User({
+          email,
+          password: await hashPassword(PASSWORD),
+          role: UserRole.AGENT,
+          isActive: true,
+          language: "en",
+          timezone: "CET",
+          personId: person.id,
+        }),
+      );
+    }
     return person;
   }
 
@@ -119,7 +141,10 @@ describe("verify-email reviews a pre-existing Person's NGO memberships", () => {
 
   it("demotes a membership the self-registration rule wouldn't grant and asks coordinators", async () => {
     const agent = await makeAgent("target");
-    await makeContact(`colleague@${ngoDomain}`, agent);
+    await makeContact(`colleague@${ngoDomain}`, agent, {
+      fromForm: false,
+      withLogin: true,
+    });
     const email = `mallory@${evilDomain}`;
     const contact = await makeContact(email, agent);
 
@@ -140,7 +165,10 @@ describe("verify-email reviews a pre-existing Person's NGO memberships", () => {
 
   it("keeps a membership vouched for by an active colleague on the same domain", async () => {
     const agent = await makeAgent("colleague");
-    await makeContact(`boss@${ngoDomain}`, agent);
+    await makeContact(`boss@${ngoDomain}`, agent, {
+      fromForm: false,
+      withLogin: true,
+    });
     const email = `ana@${ngoDomain}`;
     const contact = await makeContact(email, agent);
 
@@ -181,6 +209,31 @@ describe("verify-email reviews a pre-existing Person's NGO memberships", () => {
     const contact = await makeContact(email, agent);
 
     await registerAndVerify(email, UserRole.VOLUNTEER);
+
+    expect(await statusOf(agent.id, contact.id)).toBe(
+      AgentMembershipStatus.ACTIVE,
+    );
+  });
+
+  it("doesn't let a form-made colleague without a login vouch", async () => {
+    const agent = await makeAgent("form-colleague");
+    await makeContact(`second@twin-${suffix}.example`, agent);
+    const email = `first@twin-${suffix}.example`;
+    const contact = await makeContact(email, agent);
+
+    await registerAndVerify(email);
+
+    expect(await statusOf(agent.id, contact.id)).toBe(
+      AgentMembershipStatus.PENDING,
+    );
+  });
+
+  it("keeps a membership a coordinator added", async () => {
+    const agent = await makeAgent("coordinator-added");
+    const email = `lead@small-${suffix}.example`;
+    const contact = await makeContact(email, agent, { fromForm: false });
+
+    await registerAndVerify(email);
 
     expect(await statusOf(agent.id, contact.id)).toBe(
       AgentMembershipStatus.ACTIVE,

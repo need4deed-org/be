@@ -10,6 +10,7 @@ import Postcode from "../../../data/entity/location/postcode.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Person from "../../../data/entity/person.entity";
+import { AgentPersonSource } from "../../../data/types";
 import { getRepository, normalizePostcode } from "../../../data/utils";
 import { getNameFields } from "../../../services/dto/utils";
 import { createAddress, isAddressShared } from "./for-routes";
@@ -148,6 +149,7 @@ async function linkToAgent(
       agentId,
       personId,
       role: AgentRoleType.VOLUNTEER_COORDINATOR,
+      source: AgentPersonSource.PUBLIC_FORM,
       ...(agent?.unclaimed ? { status: AgentMembershipStatus.PENDING } : {}),
     }),
   );

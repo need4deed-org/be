@@ -395,7 +395,7 @@ export default async function userRoutes(
         await activateVerifiedUser(userRepository.manager, found.id);
 
       if (demotedAgentIds.length) {
-        void notifyMembershipRequests(fastify, demotedAgentIds);
+        await notifyMembershipRequests(fastify, demotedAgentIds);
       }
 
       if (linkedExistingPerson) {

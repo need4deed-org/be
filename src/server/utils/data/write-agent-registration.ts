@@ -15,6 +15,7 @@ import AgentPerson from "../../../data/entity/m2m/agent-person";
 import AgentService from "../../../data/entity/m2m/agent-service";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Person from "../../../data/entity/person.entity";
+import { AgentPersonSource } from "../../../data/types";
 import { normalizePostcode } from "../../../data/utils/get-postcode";
 import logger from "../../../logger";
 import { syncAgentDistrictFromPostcode } from "./add-district-to-agent";
@@ -311,17 +312,21 @@ export async function resolveJoinStatus(
   return allowed ? AgentMembershipStatus.ACTIVE : AgentMembershipStatus.PENDING;
 }
 
-// Only ACTIVE members count: a PENDING row is an unreviewed join request, and
-// counting it would let a registrant vouch for their own domain (be#1041).
+// only ACTIVE members vouch, and a form-made one only once it has a login: both are otherwise unreviewed
 function isMemberOnDomain(member: AgentPerson, domain: string): boolean {
   const suffix = `@${domain}`;
+  const users = member.person?.users ?? [];
+  if (
+    member.source === AgentPersonSource.PUBLIC_FORM &&
+    !users.some((user) => user.isActive)
+  ) {
+    return false;
+  }
   const personEmail = member.person?.email;
   if (personEmail) {
     return personEmail.toLowerCase().endsWith(suffix);
   }
-  return (member.person?.users ?? []).some((user) =>
-    user.email?.toLowerCase().endsWith(suffix),
-  );
+  return users.some((user) => user.email?.toLowerCase().endsWith(suffix));
 }
 
 // Batch form of resolveJoinStatus's domain check, for callers that already

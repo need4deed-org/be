@@ -9,6 +9,7 @@ import {
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
+import { AgentPersonSource } from "../../../data/types";
 import { hashPassword } from "../../../data/utils";
 import logger from "../../../logger";
 import { deletePersonIfCreatedWith } from "./assert-email-available";
@@ -65,7 +66,7 @@ async function swapInUnclaimedPerson(
   return true;
 }
 
-// memberships made without a login (e.g. by the public form) must pass the self-registration rule
+// memberships the anonymous form made must pass the self-registration rule once a login claims them
 async function reviewMemberships(
   tx: EntityManager,
   user: User,
@@ -73,6 +74,7 @@ async function reviewMemberships(
   const memberships = await tx.findBy(AgentPerson, {
     personId: user.personId,
     status: AgentMembershipStatus.ACTIVE,
+    source: AgentPersonSource.PUBLIC_FORM,
   });
   const demoted: number[] = [];
   for (const membership of memberships) {
