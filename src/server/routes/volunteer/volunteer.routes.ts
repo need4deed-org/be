@@ -62,6 +62,7 @@ import {
   getVolunteerPatchData,
   getVolunteerSelfEditNotificationText,
   getVolunteerWhere,
+  isAgentAdminInGroupScope,
   isCoordinatorOrGroupCoordinator,
   normalizeVolunteerStatusFilter,
   patchEntity,
@@ -778,13 +779,19 @@ export default async function volunteerRoutes(
       },
     },
     async (request, reply) => {
-      await assertCoordinatorOrGroupCoordinator(request);
+      const groupScope = await assertCoordinatorOrGroupCoordinator(request);
       const { id } = request.params;
       const volunteerRepository = fastify.db.volunteerRepository;
       const volunteer = await volunteerRepository.findOneBy({ id });
 
       if (!volunteer) {
         throw new NotFoundError(`Volunteer (id:${id}) not found.`);
+      }
+      if (
+        groupScope !== null &&
+        !isAgentAdminInGroupScope(groupScope, volunteer.ownerAgentId)
+      ) {
+        throw new UnauthorizedError("Permission denied");
       }
 
       const { dealId, personId } = volunteer;

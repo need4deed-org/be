@@ -107,18 +107,6 @@ export async function resolveCallerVisibility(
     : await getCallerAgentIds(request, personId);
   callerAgentIds.forEach((id) => agentIds.add(id));
 
-  if (groupScope && groupScope.groupIds.length > 0) {
-    const orgMembers: { person_id: number }[] =
-      await agentPersonRepository.manager.query(
-        `SELECT DISTINCT op.person_id
-           FROM organization_person op
-           JOIN volunteer_group vg ON vg.organization_id = op.organization_id
-          WHERE vg.id = ANY($1) AND op.status = $2`,
-        [groupScope.groupIds, AgentMembershipStatus.ACTIVE],
-      );
-    orgMembers.forEach((m) => personIds.add(Number(m.person_id)));
-  }
-
   if (agentIds.size === 0) {
     return visibility;
   }

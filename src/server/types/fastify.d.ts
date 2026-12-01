@@ -17,7 +17,6 @@ import Postcode from "../../data/entity/location/postcode.entity";
 import ActivityLog from "../../data/entity/m2m/activity-log.entity";
 import AgentPerson from "../../data/entity/m2m/agent-person";
 import OpportunityVolunteer from "../../data/entity/m2m/opportunity-volunteer";
-import OrganizationPerson from "../../data/entity/m2m/organization-person";
 import PostBookmark from "../../data/entity/m2m/post-bookmark";
 import PostReaction from "../../data/entity/m2m/post-reaction";
 import Accompanying from "../../data/entity/opportunity/accompanying.entity";
@@ -69,7 +68,6 @@ declare module "fastify" {
       accompanyingRepository: Repository<Accompanying>;
       onetimerRepository: Repository<Onetimer>;
       organizationRepository: Repository<Organization>;
-      organizationPersonRepository: Repository<OrganizationPerson>;
       volunteerGroupRepository: Repository<VolunteerGroup>;
       postcodeRepository: Repository<Postcode>;
       postRepository: Repository<Post>;

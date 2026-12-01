@@ -44,10 +44,7 @@ async function assertCanAccessMatchLog(
     throw notFound;
   }
   if (groupScope !== null) {
-    if (
-      !isAgentInGroupScope(groupScope, ov.opportunity?.agentId) ||
-      !isAgentInGroupScope(groupScope, ov.volunteer?.ownerAgentId)
-    ) {
+    if (!isAgentInGroupScope(groupScope, ov.opportunity?.agentId)) {
       throw notFound;
     }
     return;

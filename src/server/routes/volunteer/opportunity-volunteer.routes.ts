@@ -3,7 +3,11 @@ import {
   ApiOpportunityVolunteerGet,
   OpportunityVolunteerStatusType,
 } from "need4deed-sdk";
-import { BadRequestError, NotFoundError } from "../../../config/error/fastify";
+import {
+  BadRequestError,
+  NotFoundError,
+  UnauthorizedError,
+} from "../../../config/error/fastify";
 import {
   updateOpportunityMatching,
   updateVolunteerMatching,
@@ -20,6 +24,7 @@ import {
   assertCoordinatorOrGroupCoordinator,
   commuteFor,
   isAgentInGroupScope,
+  isInactive,
   loadCommuteRangesForCaller,
 } from "../../utils";
 import { requestLanguage } from "../../utils/data/request-language";
@@ -123,7 +128,10 @@ export default function volunteerOpportunityVolunteerRoutes(
 
       const opportunity = await opportunityVolunteerRepository.findOne({
         where: { id: m2mId },
-        relations: ["opportunity"],
+        relations:
+          groupScope !== null
+            ? ["opportunity", "opportunity.agent"]
+            : ["opportunity"],
       });
 
       if (
@@ -133,6 +141,9 @@ export default function volunteerOpportunityVolunteerRoutes(
             !isAgentInGroupScope(groupScope, opportunity.opportunity?.agentId)))
       ) {
         throw new NotFoundError(msg404(m2mId, volunteerId));
+      }
+      if (groupScope !== null && isInactive(opportunity.opportunity?.agent)) {
+        throw new UnauthorizedError("This NGO is inactive.");
       }
 
       opportunityVolunteerRepository.merge(opportunity, request.body);
@@ -187,7 +198,8 @@ export default function volunteerOpportunityVolunteerRoutes(
 
       const opportunity = await opportunityVolunteerRepository.findOne({
         where: { id: m2mId },
-        relations: groupScope !== null ? ["opportunity"] : [],
+        relations:
+          groupScope !== null ? ["opportunity", "opportunity.agent"] : [],
       });
 
       if (
@@ -197,6 +209,9 @@ export default function volunteerOpportunityVolunteerRoutes(
             !isAgentInGroupScope(groupScope, opportunity.opportunity?.agentId)))
       ) {
         throw new NotFoundError(msg404(m2mId, volunteerId));
+      }
+      if (groupScope !== null && isInactive(opportunity.opportunity?.agent)) {
+        throw new UnauthorizedError("This NGO is inactive.");
       }
 
       await deleteMatch(

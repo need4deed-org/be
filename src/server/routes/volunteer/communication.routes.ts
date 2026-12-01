@@ -3,10 +3,7 @@ import { ApiVolunteerCommunicationPost, UserRole } from "need4deed-sdk";
 import { UnauthorizedError } from "../../../config";
 import { dtoCommunication } from "../../../services/dto/dto-communication";
 import { idParamSchema } from "../../schema";
-import {
-  assertCoordinatorOrGroupCoordinator,
-  isCoordinatorOrGroupCoordinator,
-} from "../../utils";
+import { isStaffRole } from "../../utils";
 
 export default function volunteerCommunicationRoutes(
   fastify: FastifyInstance,
@@ -43,7 +40,7 @@ export default function volunteerCommunicationRoutes(
         request.authUser?.personId !== undefined &&
         request.authUser?.personId !== null &&
         request.authUser.personId === volunteer.personId;
-      if (!(await isCoordinatorOrGroupCoordinator(request)) && !isSelf) {
+      if (!isStaffRole(role) && !isSelf) {
         throw new UnauthorizedError();
       }
 
@@ -61,6 +58,7 @@ export default function volunteerCommunicationRoutes(
   fastify.post<{ Params: { id: number }; Body: ApiVolunteerCommunicationPost }>(
     "/",
     {
+      onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }),
       schema: {
         params: idParamSchema,
         body: { $ref: "ApiCommunicationPost#" },
@@ -77,7 +75,6 @@ export default function volunteerCommunicationRoutes(
       },
     },
     async (request, reply) => {
-      await assertCoordinatorOrGroupCoordinator(request);
       const volunteerId = Number(request.params.id);
 
       const communication = await fastify.db.communicationRepository.save({

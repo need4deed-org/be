@@ -108,6 +108,7 @@ import {
   impliesAgentSearching,
   intersectAgentIds,
   isActiveAgentMember,
+  isAgentAdminInGroupScope,
   isAgentInGroupScope,
   isStaffRole,
   parseAgentIdsFilter,
@@ -1384,11 +1385,13 @@ export default async function opportunityRoutes(
       if (!opportunity) {
         throw new NotFoundError(`Opportunity (id:${id}) not found.`);
       }
-      if (
-        groupScope !== null &&
-        !isAgentInGroupScope(groupScope, opportunity.agentId)
-      ) {
-        throw new NotFoundError(`Opportunity (id:${id}) not found.`);
+      if (groupScope !== null) {
+        if (!isAgentInGroupScope(groupScope, opportunity.agentId)) {
+          throw new NotFoundError(`Opportunity (id:${id}) not found.`);
+        }
+        if (!isAgentAdminInGroupScope(groupScope, opportunity.agentId)) {
+          throw new UnauthorizedError("Permission denied");
+        }
       }
 
       const { dealId, accompanyingId, onetimerId, addressId } = opportunity;

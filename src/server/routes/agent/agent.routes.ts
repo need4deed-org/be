@@ -10,6 +10,7 @@ import {
 } from "need4deed-sdk";
 import {
   BadRequestError,
+  ConflictError,
   NotFoundError,
   UnauthorizedError,
 } from "../../../config";
@@ -431,7 +432,22 @@ export default async function agentRoutes(
         throw new NotFoundError(`Agent (id:${id}) not found.`);
       }
 
-      await agentRepository.delete({ id });
+      if (await fastify.db.volunteerGroupRepository.existsBy({ agentId: id })) {
+        throw new ConflictError(
+          `Agent (id:${id}) belongs to a group. Remove the group first.`,
+        );
+      }
+
+      try {
+        await agentRepository.delete({ id });
+      } catch (err) {
+        if ((err as { code?: string }).code === "23503") {
+          throw new ConflictError(
+            `Agent (id:${id}) belongs to a group. Remove the group first.`,
+          );
+        }
+        throw err;
+      }
 
       return reply.status(200).send({
         message: `Agent (id:${id}) deleted successfully`,

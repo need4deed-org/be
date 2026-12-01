@@ -1,7 +1,9 @@
 import { FastifyInstance } from "fastify";
 import {
+  AgentEngagementStatusType,
   AgentMembershipStatus,
   AgentRoleType,
+  EntityTableName,
   OpportunityStatusType,
   OpportunityType,
   OpportunityVolunteerStatusType,
@@ -18,7 +20,7 @@ import Comment from "../../../data/entity/comment.entity";
 import Deal from "../../../data/entity/deal.entity";
 import Address from "../../../data/entity/location/address.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
-import OrganizationPerson from "../../../data/entity/m2m/organization-person";
+import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import Organization from "../../../data/entity/organization.entity";
@@ -278,9 +280,6 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
       await fastify.db.agentRepository.delete({ id: In(createdAgentIds) });
     }
     if (createdOrgIds.length) {
-      await fastify.db.organizationPersonRepository.delete({
-        organizationId: In(createdOrgIds),
-      });
       await fastify.db.organizationRepository.delete({ id: In(createdOrgIds) });
     }
     if (createdUserIds.length) {
@@ -353,22 +352,21 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
         UserRole.AGENT,
         "OrgMgr",
       );
-      await fastify.db.organizationPersonRepository.save(
-        new OrganizationPerson({
-          organizationId: org.id,
+      await fastify.db.agentPersonRepository.save(
+        new AgentPerson({
+          agentId: orgAgentA.id,
           personId: orgManager.id,
           role: AgentRoleType.MANAGER,
           status: AgentMembershipStatus.ACTIVE,
         }),
       );
-      // An agent_person row on a child Einrichtung must NOT count as a Träger group account.
       const { person: childAgentUser } = await createAccount(
         UserRole.AGENT,
-        "ChildOnly",
+        "ChildCoord",
       );
       await fastify.db.agentPersonRepository.save(
         new AgentPerson({
-          agentId: orgAgentA.id,
+          agentId: orgAgentB.id,
           personId: childAgentUser.id,
           role: AgentRoleType.VOLUNTEER_COORDINATOR,
           status: AgentMembershipStatus.ACTIVE,
@@ -420,7 +418,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
         organizationTitle: org.title,
         agentId: null,
         agentTitle: null,
-        counts: { volunteers: 2, opportunities: 1, accounts: 1 },
+        counts: { volunteers: 2, opportunities: 1, accounts: 2 },
       });
 
       // Duplicate & overlapping scope conflicts
@@ -470,8 +468,14 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
       expect(getRes.json().data.counts).toEqual({
         volunteers: 2,
         opportunities: 1,
-        accounts: 1,
+        accounts: 2,
       });
+
+      // DELETE /agent/:id returns 409 Conflict for an agent belonging to a group
+      expect(
+        (await inject("DELETE", `/agent/${soloAgent.id}`, adminCookie))
+          .statusCode,
+      ).toBe(409);
 
       // Rename only on PATCH
       expect(
@@ -511,7 +515,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
   });
 
   describe("group-scoped coordinator access", () => {
-    it("limits a Träger group coordinator (organization_person) to the Träger's volunteers and opportunities", async () => {
+    it("limits a Träger group coordinator (agent_person) to the Träger's volunteers and opportunities while leaving need4deed coordinators unrestricted", async () => {
       const org = await createOrg("ScopedTräger");
       const orgAgent1 = await createAgent("ScopedAgent1", org.id);
       const orgAgent2 = await createAgent("ScopedAgent2", org.id);
@@ -543,12 +547,12 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
       const groupOpp2 = await createOpportunity("GroupOpp2", orgAgent2.id);
       const outsideOpp = await createOpportunity("OutsideOpp", outsideAgent.id);
 
-      // Group coordinator via organization_person (AGENT login)
+      // Group coordinator via agent_person on one of the Träger's agents (non-manager)
       const { user: orgCoordAgent, person: orgCoordAgentPerson } =
         await createAccount(UserRole.AGENT, "OrgCoordAgent");
-      await fastify.db.organizationPersonRepository.save(
-        new OrganizationPerson({
-          organizationId: org.id,
+      await fastify.db.agentPersonRepository.save(
+        new AgentPerson({
+          agentId: orgAgent1.id,
           personId: orgCoordAgentPerson.id,
           role: AgentRoleType.VOLUNTEER_COORDINATOR,
           status: AgentMembershipStatus.ACTIVE,
@@ -556,20 +560,53 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
       );
       const orgCoordAgentCookie = await login(orgCoordAgent);
 
-      // Group coordinator via organization_person (COORDINATOR login)
-      const { user: orgCoordStaff, person: orgCoordStaffPerson } =
-        await createAccount(UserRole.COORDINATOR, "OrgCoordStaff");
-      await fastify.db.organizationPersonRepository.save(
-        new OrganizationPerson({
-          organizationId: org.id,
-          personId: orgCoordStaffPerson.id,
+      // Group admin (MANAGER) via agent_person
+      const { user: orgManager, person: orgManagerPerson } =
+        await createAccount(UserRole.AGENT, "OrgGroupMgr");
+      await fastify.db.agentPersonRepository.save(
+        new AgentPerson({
+          agentId: orgAgent1.id,
+          personId: orgManagerPerson.id,
           role: AgentRoleType.MANAGER,
           status: AgentMembershipStatus.ACTIVE,
         }),
       );
-      const orgCoordStaffCookie = await login(orgCoordStaff);
+      const orgManagerCookie = await login(orgManager);
 
-      for (const cookie of [orgCoordAgentCookie, orgCoordStaffCookie]) {
+      // Need4deed COORDINATOR with an agent_person row in the group must NOT be limited to the group
+      const { user: n4dCoordInGroup, person: n4dCoordInGroupPerson } =
+        await createAccount(UserRole.COORDINATOR, "N4DCoordInGroup");
+      await fastify.db.agentPersonRepository.save(
+        new AgentPerson({
+          agentId: orgAgent1.id,
+          personId: n4dCoordInGroupPerson.id,
+          role: AgentRoleType.MANAGER,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+      );
+      const n4dCoordInGroupCookie = await login(n4dCoordInGroup);
+
+      // Need4deed coordinator still sees platform volunteers and outside opportunities
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${platformVol.id}`,
+            n4dCoordInGroupCookie,
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/opportunity/${outsideOpp.id}`,
+            n4dCoordInGroupCookie,
+          )
+        ).statusCode,
+      ).toBe(200);
+
+      for (const cookie of [orgCoordAgentCookie, orgManagerCookie]) {
         // GET /volunteer lists ONLY the group's volunteers (no platform or outside volunteers)
         const volList = await inject("GET", "/volunteer?limit=100", cookie);
         expect(volList.statusCode).toBe(200);
@@ -655,7 +692,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
           ).statusCode,
         ).toBe(404);
 
-        // Matching: cannot match an out-of-group volunteer or opportunity
+        // Matching: cannot match an out-of-group volunteer or opportunity, or pass emailNote
         expect(
           (
             await inject("POST", "/opportunity-volunteer", cookie, {
@@ -674,9 +711,84 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
             })
           ).statusCode,
         ).toBe(404);
+        expect(
+          (
+            await inject("POST", "/opportunity-volunteer", cookie, {
+              opportunityId: groupOpp1.id,
+              volunteerId: groupVol1.id,
+              status: OpportunityVolunteerStatusType.MATCHED,
+              emailNote: "Not allowed for AGENT role",
+            })
+          ).statusCode,
+        ).toBe(400);
       }
 
-      // Matching inside the group succeeds with coordinator statuses
+      // Non-manager cannot DELETE volunteers or opportunities; manager can
+      const { volunteer: deletableVol } = await createVolunteer(
+        "DeletableGroupVol",
+        orgAgent2.id,
+      );
+      const deletableOpp = await createOpportunity(
+        "DeletableGroupOpp",
+        orgAgent2.id,
+      );
+      expect(
+        (
+          await inject(
+            "DELETE",
+            `/volunteer/${deletableVol.id}`,
+            orgCoordAgentCookie,
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "DELETE",
+            `/opportunity/${deletableOpp.id}`,
+            orgCoordAgentCookie,
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "DELETE",
+            `/volunteer/${deletableVol.id}`,
+            orgManagerCookie,
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await inject(
+            "DELETE",
+            `/opportunity/${deletableOpp.id}`,
+            orgManagerCookie,
+          )
+        ).statusCode,
+      ).toBe(200);
+
+      // Internal need4deed staff comments on agents stay hidden from AGENT group members
+      const staffNoteRes = await inject("POST", "/comment", adminCookie, {
+        text: "Internal staff note on agent",
+        entityType: EntityTableName.AGENT,
+        entityId: orgAgent1.id,
+      });
+      expect(staffNoteRes.statusCode).toBe(201);
+      const staffNoteId = staffNoteRes.json().data.id;
+      const agentCommentsRes = await inject(
+        "GET",
+        `/comment?entityType=${EntityTableName.AGENT}&entityId=${orgAgent1.id}`,
+        orgCoordAgentCookie,
+      );
+      expect(agentCommentsRes.statusCode).toBe(200);
+      expect(
+        agentCommentsRes.json().data.map((c: { id: number }) => c.id),
+      ).not.toContain(staffNoteId);
+      await fastify.db.commentRepository.delete({ id: staffNoteId });
+
+      // Matching inside the group succeeds with MATCHED, and rejects closed opportunities & inactive NGOs
       const matchRes = await inject(
         "POST",
         "/opportunity-volunteer",
@@ -689,7 +801,93 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
       );
       expect(matchRes.statusCode).toBe(201);
 
-      // need4deed coordinator (not in any group) still sees and edits everything
+      const closedOpp = await createOpportunity("ClosedGroupOpp", orgAgent1.id);
+      await fastify.db.opportunityRepository.update(
+        { id: closedOpp.id },
+        { status: OpportunityStatusType.PAST },
+      );
+      expect(
+        (
+          await inject("POST", "/opportunity-volunteer", orgCoordAgentCookie, {
+            opportunityId: closedOpp.id,
+            volunteerId: groupVol2.id,
+            status: OpportunityVolunteerStatusType.MATCHED,
+          })
+        ).statusCode,
+      ).toBe(400);
+
+      await fastify.db.agentRepository.update(
+        { id: orgAgent2.id },
+        { engagementStatus: AgentEngagementStatusType.INACTIVE },
+      );
+      expect(
+        (
+          await inject("POST", "/opportunity-volunteer", orgCoordAgentCookie, {
+            opportunityId: groupOpp2.id,
+            volunteerId: groupVol2.id,
+            status: OpportunityVolunteerStatusType.MATCHED,
+          })
+        ).statusCode,
+      ).toBe(403);
+      await fastify.db.agentRepository.update(
+        { id: orgAgent2.id },
+        { engagementStatus: AgentEngagementStatusType.ACTIVE },
+      );
+
+      // Existing platform-volunteer match on a group opportunity can still be updated & its log read
+      const platformMatch =
+        await fastify.db.opportunityVolunteerRepository.save(
+          new OpportunityVolunteer({
+            opportunityId: groupOpp1.id,
+            volunteerId: platformVol.id,
+            status: OpportunityVolunteerStatusType.MATCHED,
+          }),
+        );
+      expect(
+        (
+          await inject(
+            "GET",
+            `/opportunity-volunteer/${platformMatch.id}/activity-log`,
+            orgCoordAgentCookie,
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await inject(
+            "PATCH",
+            `/opportunity-volunteer/${platformMatch.id}`,
+            orgCoordAgentCookie,
+            { status: OpportunityVolunteerStatusType.ACTIVE },
+          )
+        ).statusCode,
+      ).toBe(204);
+
+      // Member active at BOTH a grouped agent and a non-grouped agent keeps access to the non-grouped agent
+      const { user: dualAgentUser, person: dualAgentPerson } =
+        await createAccount(UserRole.AGENT, "DualAgentMember");
+      await fastify.db.agentPersonRepository.save([
+        new AgentPerson({
+          agentId: orgAgent1.id,
+          personId: dualAgentPerson.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+        new AgentPerson({
+          agentId: outsideAgent.id,
+          personId: dualAgentPerson.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+      ]);
+      const dualCookie = await login(dualAgentUser);
+      expect(
+        (await inject("GET", `/opportunity/${outsideOpp.id}`, dualCookie))
+          .statusCode,
+      ).toBe(200);
+
+      // need4deed coordinator (not in any group) sees platform volunteers & opportunities,
+      // while NGO-owned volunteers remain hidden per be#1457
       expect(
         (
           await inject(
@@ -707,7 +905,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
             n4dCoordinatorCookie,
           )
         ).statusCode,
-      ).toBe(200);
+      ).toBe(404);
       expect(
         (
           await inject(
@@ -865,14 +1063,62 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
 
       const { user: groupCoordUser, person: groupCoordPerson } =
         await createAccount(UserRole.AGENT, "GroupCoordToErase");
-      await fastify.db.organizationPersonRepository.save(
-        new OrganizationPerson({
-          organizationId: org.id,
+      await fastify.db.agentPersonRepository.save(
+        new AgentPerson({
+          agentId: orgAgent.id,
           personId: groupCoordPerson.id,
           role: AgentRoleType.MANAGER,
           status: AgentMembershipStatus.ACTIVE,
         }),
       );
+
+      // Protected people: a need4deed coordinator, a member of another NGO, and
+      // a volunteer who also has a need4deed platform volunteer profile must NOT be erased.
+      const { user: n4dCoordMember, person: n4dCoordMemberPerson } =
+        await createAccount(UserRole.COORDINATOR, "ProtectedCoord");
+      await fastify.db.agentPersonRepository.save(
+        new AgentPerson({
+          agentId: orgAgent.id,
+          personId: n4dCoordMemberPerson.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+      );
+
+      const { user: multiNgoMember, person: multiNgoMemberPerson } =
+        await createAccount(UserRole.AGENT, "ProtectedMultiNgo");
+      await fastify.db.agentPersonRepository.save([
+        new AgentPerson({
+          agentId: orgAgent.id,
+          personId: multiNgoMemberPerson.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+        new AgentPerson({
+          agentId: bystanderAgent.id,
+          personId: multiNgoMemberPerson.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+      ]);
+
+      const { person: dualVolPerson } = await createVolunteer(
+        "ProtectedDualVol",
+        null,
+      );
+      const dualGroupDeal = await fastify.db.dealRepository.save(
+        new Deal({ type: DealType.VOLUNTEER, postcodeId: defaultPostcodeId }),
+      );
+      createdDealIds.push(dualGroupDeal.id);
+      const dualGroupVol = await fastify.db.volunteerRepository.save(
+        new Volunteer({
+          personId: dualVolPerson.id,
+          dealId: dualGroupDeal.id,
+          ownerAgentId: orgAgent.id,
+          statusEngagement: VolunteerStateEngagementType.AVAILABLE,
+        }),
+      );
+      createdVolunteerIds.push(dualGroupVol.id);
 
       const createRes = await inject("POST", "/group", adminCookie, {
         title: "Group To Delete",
@@ -891,7 +1137,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
       expect(deleteRes.statusCode).toBe(200);
       expect(deleteRes.json().data).toEqual({
         id: groupId,
-        counts: { volunteers: 1, opportunities: 1, accounts: 1 },
+        counts: { volunteers: 2, opportunities: 1, accounts: 3 },
         erasedPersons: 2,
       });
       expect(
@@ -924,14 +1170,14 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
       expect(reloadedOpp.agentId).toBe(orphanageAgent.id);
       expect(reloadedOpp.contactPersonId).toBeNull();
 
-      // Organization memberships detached
+      // Org group's agents' agent_person memberships detached
       expect(
-        await fastify.db.organizationPersonRepository.countBy({
-          organizationId: org.id,
+        await fastify.db.agentPersonRepository.countBy({
+          agentId: orgAgent.id,
         }),
       ).toBe(0);
 
-      // Both group volunteer person and group coordinator person had PII erased
+      // Both group-only volunteer person and group-only coordinator person had PII erased
       for (const personId of [groupVolPerson.id, groupCoordPerson.id]) {
         const erasedPerson = await fastify.db.personRepository.findOneByOrFail({
           id: personId,
@@ -951,6 +1197,25 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
         expect(erasedUser.isActive).toBe(false);
         expect(erasedUser.deactivatedAt).not.toBeNull();
         expect(erasedUser.email).toBe(erasedEmailFor(userId));
+      }
+
+      // Protected people (need4deed coordinator, multi-NGO member, existing need4deed volunteer) were NOT erased
+      for (const [personId, expectedFirst] of [
+        [n4dCoordMemberPerson.id, "ProtectedCoord"],
+        [multiNgoMemberPerson.id, "ProtectedMultiNgo"],
+        [dualVolPerson.id, "ProtectedDualVol"],
+      ] as const) {
+        const keptPerson = await fastify.db.personRepository.findOneByOrFail({
+          id: personId,
+        });
+        expect(keptPerson.firstName).toBe(expectedFirst);
+        expect(keptPerson.email).not.toBeNull();
+      }
+      for (const userId of [n4dCoordMember.id, multiNgoMember.id]) {
+        const keptUser = await fastify.db.userRepository.findOneByOrFail({
+          id: userId,
+        });
+        expect(keptUser.isActive).toBe(true);
       }
 
       // Bystanders untouched

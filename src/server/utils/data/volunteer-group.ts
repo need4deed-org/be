@@ -13,16 +13,17 @@ import {
   titleOrphanageAgent,
 } from "../../../config";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
-import OrganizationPerson from "../../../data/entity/m2m/organization-person";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import Organization from "../../../data/entity/organization.entity";
 import User from "../../../data/entity/user.entity";
 import VolunteerGroup from "../../../data/entity/volunteer-group.entity";
+import VolunteerAgentLink from "../../../data/entity/volunteer/volunteer-agent-link.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { dtoGroupGet } from "../../../services/dto/dto-group";
 import { lockActiveAdminIds, revokeApiKeys } from "./admin-account";
 import { erasedEmailFor, erasePersonPii } from "./erase-person-pii";
+import { isStaffRole } from "./is-staff-role";
 import { revokeUserRefreshSessions } from "./refresh-session";
 
 const isErasedUser = (user: Pick<User, "id" | "email">) =>
@@ -55,23 +56,16 @@ async function resolveGroupScopeAgentIds(
 
 async function resolveGroupMemberPersonIds(
   manager: EntityManager,
-  group: Pick<VolunteerGroup, "organizationId" | "agentId">,
+  scopeAgentIds: number[],
 ): Promise<number[]> {
-  if (group.organizationId !== null) {
-    const rows = await manager.find(OrganizationPerson, {
-      select: { personId: true },
-      where: { organizationId: group.organizationId },
-    });
-    return [...new Set(rows.map((row) => row.personId))];
+  if (scopeAgentIds.length === 0) {
+    return [];
   }
-  if (group.agentId !== null) {
-    const rows = await manager.find(AgentPerson, {
-      select: { personId: true },
-      where: { agentId: group.agentId },
-    });
-    return [...new Set(rows.map((row) => row.personId))];
-  }
-  return [];
+  const rows = await manager.find(AgentPerson, {
+    select: { personId: true },
+    where: { agentId: In(scopeAgentIds) },
+  });
+  return [...new Set(rows.map((row) => row.personId))];
 }
 
 async function countNonErasedGroupAccounts(
@@ -95,10 +89,8 @@ export async function computeGroupCounts(
   manager: EntityManager,
   group: Pick<VolunteerGroup, "organizationId" | "agentId">,
 ): Promise<ApiGroupCounts> {
-  const [agentIds, memberPersonIds] = await Promise.all([
-    resolveGroupScopeAgentIds(manager, group),
-    resolveGroupMemberPersonIds(manager, group),
-  ]);
+  const agentIds = await resolveGroupScopeAgentIds(manager, group);
+  const memberPersonIds = await resolveGroupMemberPersonIds(manager, agentIds);
 
   const [volunteers, opportunities, accounts] = await Promise.all([
     agentIds.length > 0
@@ -154,6 +146,11 @@ export async function createVolunteerGroup(
       "Exactly one of organizationId or agentId must be provided.",
     );
   }
+
+  // Serialize concurrent group creation so org-vs-agent overlap checks cannot race.
+  await manager.query(
+    "SELECT pg_advisory_xact_lock(hashtext('volunteer_group_create'))",
+  );
 
   let organizationId: number | null = null;
   let agentId: number | null = null;
@@ -266,10 +263,11 @@ export async function deleteVolunteerGroup(
     throw new NotFoundError(`Group (id:${id}) not found.`);
   }
 
-  const [scopeAgentIds, memberPersonIds] = await Promise.all([
-    resolveGroupScopeAgentIds(manager, group),
-    resolveGroupMemberPersonIds(manager, group),
-  ]);
+  const scopeAgentIds = await resolveGroupScopeAgentIds(manager, group);
+  const memberPersonIds = await resolveGroupMemberPersonIds(
+    manager,
+    scopeAgentIds,
+  );
 
   const [groupVolunteers, groupOpportunities] = await Promise.all([
     scopeAgentIds.length > 0
@@ -285,6 +283,11 @@ export async function deleteVolunteerGroup(
         })
       : [],
   ]);
+
+  const groupVolunteerIds = groupVolunteers.map((volunteer) => volunteer.id);
+  const groupOpportunityIds = groupOpportunities.map(
+    (opportunity) => opportunity.id,
+  );
 
   const memberUsers =
     memberPersonIds.length > 0
@@ -305,15 +308,59 @@ export async function deleteVolunteerGroup(
     accounts: memberUsers.length,
   };
 
-  if (groupVolunteers.length > 0) {
+  // Detect external ties before handing back volunteers/opportunities so
+  // people who also belong to need4deed or another NGO are never erased.
+  const externalTiePersonIds = new Set<number>();
+  if (groupVolunteerIds.length > 0) {
+    const [externalMatches, externalLinks]: [
+      { person_id: number | null }[],
+      VolunteerAgentLink[],
+    ] = await Promise.all([
+      manager.query(
+        `SELECT DISTINCT v.person_id
+           FROM opportunity_volunteer ov
+           JOIN volunteer v ON v.id = ov.volunteer_id
+          WHERE ov.volunteer_id = ANY($1)
+            AND ($2::int[] IS NULL OR NOT (ov.opportunity_id = ANY($2)))`,
+        [
+          groupVolunteerIds,
+          groupOpportunityIds.length > 0 ? groupOpportunityIds : null,
+        ],
+      ),
+      manager.find(VolunteerAgentLink, {
+        select: { volunteerId: true, agentId: true },
+        where: { volunteerId: In(groupVolunteerIds) },
+      }),
+    ]);
+
+    for (const row of externalMatches) {
+      if (row.person_id !== null) {
+        externalTiePersonIds.add(Number(row.person_id));
+      }
+    }
+    const scopeAgentSet = new Set(scopeAgentIds);
+    const volunteerPersonMap = new Map<number, number | null>(
+      groupVolunteers.map((v): [number, number | null] => [v.id, v.personId]),
+    );
+    for (const link of externalLinks) {
+      if (!scopeAgentSet.has(link.agentId)) {
+        const personId = volunteerPersonMap.get(link.volunteerId);
+        if (personId !== null && personId !== undefined) {
+          externalTiePersonIds.add(personId);
+        }
+      }
+    }
+  }
+
+  if (groupVolunteerIds.length > 0) {
     await manager.update(
       Volunteer,
-      { id: In(groupVolunteers.map((volunteer) => volunteer.id)) },
+      { id: In(groupVolunteerIds) },
       { ownerAgentId: null },
     );
   }
 
-  if (groupOpportunities.length > 0) {
+  if (groupOpportunityIds.length > 0) {
     const orphanageAgent = await manager.findOne(Agent, {
       select: { id: true },
       where: { title: titleOrphanageAgent },
@@ -321,7 +368,7 @@ export async function deleteVolunteerGroup(
     });
     await manager.update(
       Opportunity,
-      { id: In(groupOpportunities.map((opportunity) => opportunity.id)) },
+      { id: In(groupOpportunityIds) },
       {
         agentId: orphanageAgent?.id ?? null,
         contactPersonId: null,
@@ -329,12 +376,8 @@ export async function deleteVolunteerGroup(
     );
   }
 
-  if (group.organizationId !== null) {
-    await manager.delete(OrganizationPerson, {
-      organizationId: group.organizationId,
-    });
-  } else if (group.agentId !== null) {
-    await manager.delete(AgentPerson, { agentId: group.agentId });
+  if (scopeAgentIds.length > 0) {
+    await manager.delete(AgentPerson, { agentId: In(scopeAgentIds) });
   }
 
   const candidatePersonIds = [
@@ -348,18 +391,47 @@ export async function deleteVolunteerGroup(
 
   let erasedPersons = 0;
   if (candidatePersonIds.length > 0) {
-    const allUsers = await manager.find(User, {
-      select: { id: true, email: true, role: true, personId: true },
-      where: { personId: In(candidatePersonIds) },
-    });
+    const [allUsers, otherMemberships, otherVolunteers] = await Promise.all([
+      manager.find(User, {
+        select: { id: true, email: true, role: true, personId: true },
+        where: { personId: In(candidatePersonIds) },
+      }),
+      manager.find(AgentPerson, {
+        select: { personId: true },
+        where: { personId: In(candidatePersonIds) },
+      }),
+      manager.find(Volunteer, {
+        select: { id: true, personId: true },
+        where: {
+          personId: In(candidatePersonIds),
+          ...(groupVolunteerIds.length > 0
+            ? { id: Not(In(groupVolunteerIds)) }
+            : {}),
+        },
+      }),
+    ]);
 
-    // Never erase platform admin accounts or the acting admin.
-    const protectedPersonIds = new Set(
-      allUsers
-        .filter((user) => user.role === UserRole.ADMIN || user.id === adminId)
-        .map((user) => user.personId)
-        .filter((personId): personId is number => personId !== null),
-    );
+    // Never erase need4deed staff, plain users, people belonging to another
+    // NGO, or people who also have a volunteer record/match/link outside this group.
+    const protectedPersonIds = new Set<number>(externalTiePersonIds);
+    for (const user of allUsers) {
+      if (
+        user.personId !== null &&
+        (isStaffRole(user.role) ||
+          user.role === UserRole.USER ||
+          user.id === adminId)
+      ) {
+        protectedPersonIds.add(user.personId);
+      }
+    }
+    for (const membership of otherMemberships) {
+      protectedPersonIds.add(membership.personId);
+    }
+    for (const volunteer of otherVolunteers) {
+      if (volunteer.personId !== null) {
+        protectedPersonIds.add(volunteer.personId);
+      }
+    }
 
     const personIdsToErase = candidatePersonIds.filter(
       (personId) => !protectedPersonIds.has(personId),
@@ -383,6 +455,7 @@ export async function deleteVolunteerGroup(
             isActive: false,
             deactivatedAt: now,
             credentialsValidAfter: now,
+            sessionsValidAfter: now,
             email: erasedEmailFor(login.id),
           },
         );

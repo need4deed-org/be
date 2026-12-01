@@ -4,7 +4,7 @@ import {
   EntityTableName,
   UserRole,
 } from "need4deed-sdk";
-import { Equal, FindOptionsWhere, In, Raw } from "typeorm";
+import { Equal, FindOptionsWhere, Raw } from "typeorm";
 import Comment from "../../../data/entity/comment.entity";
 import {
   findHiddenFromStaff,
@@ -23,39 +23,30 @@ type AgentReadScope = {
   personId: number | null;
   ownerAgentIds: number[];
 };
-type GroupReadScope = {
-  kind: "group";
-  userId: number;
-  agentIds: number[];
-};
-export type CommentReadScope = "all" | "none" | AgentReadScope | GroupReadScope;
+export type CommentReadScope = "all" | "none" | AgentReadScope;
 
 export async function resolveCommentReadScope(
   request: FastifyRequest,
 ): Promise<CommentReadScope> {
   const { authUser } = request;
-  const groupScope = await resolveGroupCoordinatorScope(request);
-  if (groupScope !== null && authUser) {
-    return {
-      kind: "group",
-      userId: authUser.id,
-      agentIds: groupScope.agentIds,
-    };
-  }
   if (isStaffRole(authUser?.role)) {
     return "all";
   }
   if (!authUser || authUser.role !== UserRole.AGENT) {
     return "none";
   }
+  const [groupScope, need4deedAgentId] = await Promise.all([
+    resolveGroupCoordinatorScope(request),
+    getNeed4deedAgentId(request),
+  ]);
+  const callerAgentIds = groupScope
+    ? groupScope.agentIds
+    : await getCallerAgentIds(request, authUser.personId);
   return {
     kind: "agent",
     userId: authUser.id,
     personId: authUser.personId ?? null,
-    ownerAgentIds: withoutPlatformAgent(
-      await getCallerAgentIds(request, authUser.personId),
-      await getNeed4deedAgentId(request),
-    ),
+    ownerAgentIds: withoutPlatformAgent(callerAgentIds, need4deedAgentId),
   };
 }
 
@@ -93,56 +84,14 @@ export async function isCommentTargetVisible(
   return !(await findHiddenFromStaff(request, [entityId])).has(entityId);
 }
 
-// NGO members read their team's comments and comments tagging them on their own volunteers, plus their own: Need4Deed's notes stay staff-only.
+// NGO members (including group members) read their team's comments and comments
+// tagging them on their own volunteers, plus their own: Need4Deed's notes stay staff-only.
 export function commentReadWhere(
   base: FindOptionsWhere<Comment>,
-  scope: AgentReadScope | GroupReadScope,
+  scope: AgentReadScope,
 ): FindOptionsWhere<Comment>[] {
   const authored = { ...base };
   andIntoWhere(authored, "userId", Equal(scope.userId));
-
-  if (scope.kind === "group") {
-    if (scope.agentIds.length === 0) {
-      return [authored];
-    }
-    const onGroupVolunteers = { ...base };
-    andIntoWhere(
-      onGroupVolunteers,
-      "entityType",
-      Equal(EntityTableName.VOLUNTEER),
-    );
-    andIntoWhere(
-      onGroupVolunteers,
-      "entityId",
-      Raw(
-        (column) =>
-          `${column} IN (SELECT id FROM volunteer WHERE owner_agent_id = ANY(:groupCommentAgentIds))`,
-        { groupCommentAgentIds: scope.agentIds },
-      ),
-    );
-
-    const onGroupOpportunities = { ...base };
-    andIntoWhere(
-      onGroupOpportunities,
-      "entityType",
-      Equal(EntityTableName.OPPORTUNITY),
-    );
-    andIntoWhere(
-      onGroupOpportunities,
-      "entityId",
-      Raw(
-        (column) =>
-          `${column} IN (SELECT id FROM opportunity WHERE agent_id = ANY(:groupCommentOppAgentIds))`,
-        { groupCommentOppAgentIds: scope.agentIds },
-      ),
-    );
-
-    const onGroupAgents = { ...base };
-    andIntoWhere(onGroupAgents, "entityType", Equal(EntityTableName.AGENT));
-    andIntoWhere(onGroupAgents, "entityId", In(scope.agentIds));
-
-    return [onGroupVolunteers, onGroupOpportunities, onGroupAgents, authored];
-  }
 
   const { personId, ownerAgentIds } = scope;
   if (!personId || ownerAgentIds.length === 0) {

@@ -37,9 +37,6 @@ export async function resolveStaffVolunteerScope(
   if (!isStaffRole(request.authUser?.role)) {
     return null;
   }
-  if ((await resolveGroupCoordinatorScope(request)) !== null) {
-    return null;
-  }
   return { need4deedAgentId: await getNeed4deedAgentId(request) };
 }
 

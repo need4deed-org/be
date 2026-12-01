@@ -1,6 +1,5 @@
 import { FastifyInstance, FastifyPluginOptions, FastifyRequest } from "fastify";
 import {
-  AgentEngagementStatusType,
   ApiOpportunityVolunteerPatch,
   ApiOpportunityVolunteerPost,
   CommunicationType,
@@ -31,6 +30,7 @@ import { ParamsId, ReplyMessage } from "../../types";
 import {
   AGENT_MATCH_STATUSES,
   assertAgentCanCreateMatch,
+  isInactive,
   isOwnersPendingSuggestion,
 } from "../../utils/data/assert-agent-can-create-match";
 import { agentOwnsOpportunity } from "../../utils/data/assert-agent-owns-opportunity";
@@ -45,6 +45,7 @@ import {
   claimEmailCommunication,
   removeUnsentEmailLog,
 } from "../../utils/data/log-email-communication";
+import { OPEN_OPPORTUNITY_STATUSES } from "../../utils/data/open-opportunity-statuses";
 import { deleteMatch } from "../../utils/data/sync-volunteer-engagement";
 import {
   assertNotHiddenFromStaff,
@@ -284,19 +285,34 @@ function assertCoordinator(request: FastifyRequest): void {
   }
 }
 
-async function assertMatchInGroupScope(
+async function assertGroupCanCreateMatch(
   fastify: FastifyInstance,
   groupScope: GroupCoordinatorScope,
-  opportunityId: number,
-  volunteerId: number,
+  {
+    opportunityId,
+    volunteerId,
+    status,
+    emailNote,
+  }: ApiOpportunityVolunteerPost,
 ): Promise<void> {
   const [opportunity, volunteer] = await Promise.all([
     fastify.db.opportunityRepository.findOne({
-      select: { id: true, agentId: true },
+      relations: { agent: true },
+      select: {
+        id: true,
+        agentId: true,
+        status: true,
+        agent: { id: true, engagementStatus: true },
+      },
       where: { id: opportunityId },
     }),
     fastify.db.volunteerRepository.findOne({
-      select: { id: true, ownerAgentId: true },
+      relations: { ownerAgent: true },
+      select: {
+        id: true,
+        ownerAgentId: true,
+        ownerAgent: { id: true, engagementStatus: true },
+      },
       where: { id: volunteerId },
     }),
   ]);
@@ -306,6 +322,21 @@ async function assertMatchInGroupScope(
   if (!volunteer || !isAgentInGroupScope(groupScope, volunteer.ownerAgentId)) {
     throw new NotFoundError(`Volunteer (id:${volunteerId}) not found.`);
   }
+  if (isInactive(opportunity.agent) || isInactive(volunteer.ownerAgent)) {
+    throw new UnauthorizedError("This NGO is inactive.");
+  }
+  if (
+    status !== OpportunityVolunteerStatusType.PENDING &&
+    !AGENT_MATCH_STATUSES.has(status)
+  ) {
+    throw new UnauthorizedError("Permission denied");
+  }
+  if (emailNote?.trim()) {
+    throw new BadRequestError("emailNote is only available to coordinators.");
+  }
+  if (!OPEN_OPPORTUNITY_STATUSES.includes(opportunity.status)) {
+    throw new BadRequestError("Opportunity is no longer open.");
+  }
 }
 
 async function assertCanChangeMatch(
@@ -313,41 +344,45 @@ async function assertCanChangeMatch(
   request: FastifyRequest,
   ov: OpportunityVolunteer,
   change: OpportunityVolunteerStatusType | "remove" | undefined,
+  emailNote?: string,
 ): Promise<void> {
-  const groupScope = await resolveGroupCoordinatorScope(request);
-  if (groupScope !== null) {
-    await assertMatchInGroupScope(
-      fastify,
-      groupScope,
-      ov.opportunityId,
-      ov.volunteerId,
-    );
-    return;
-  }
   if (request.authUser?.role !== UserRole.AGENT) {
     assertCoordinator(request);
     await assertVolunteerVisible(request, ov.volunteerId);
     return;
   }
-  const opportunity = await fastify.db.opportunityRepository.findOne({
-    relations: { agent: true },
-    select: {
-      id: true,
-      agentId: true,
-      agent: { id: true, engagementStatus: true },
-    },
-    where: { id: ov.opportunityId },
-  });
+  const [groupScope, opportunity] = await Promise.all([
+    resolveGroupCoordinatorScope(request),
+    fastify.db.opportunityRepository.findOne({
+      relations: { agent: true },
+      select: {
+        id: true,
+        agentId: true,
+        agent: { id: true, engagementStatus: true },
+      },
+      where: { id: ov.opportunityId },
+    }),
+  ]);
   if (!(await agentOwnsOpportunity(request, opportunity?.agentId))) {
     if (change === "remove" && (await isOwnersPendingSuggestion(request, ov))) {
       return;
     }
     throw new NotFoundError(`Opportunity (id:${ov.opportunityId}) not found.`);
   }
-  if (
-    opportunity?.agent?.engagementStatus === AgentEngagementStatusType.INACTIVE
-  ) {
+  if (isInactive(opportunity?.agent)) {
     throw new UnauthorizedError("This NGO is inactive.");
+  }
+  if (emailNote?.trim()) {
+    throw new BadRequestError("emailNote is only available to coordinators.");
+  }
+  if (groupScope !== null) {
+    const volunteer = await fastify.db.volunteerRepository.findOne({
+      select: { id: true, ownerAgentId: true },
+      where: { id: ov.volunteerId },
+    });
+    if (volunteer && isAgentInGroupScope(groupScope, volunteer.ownerAgentId)) {
+      return;
+    }
   }
   const isAllowed =
     change === "remove"
@@ -391,12 +426,7 @@ export default async function m2mOpportunityVolunteerRoutes(
 
       const groupScope = await resolveGroupCoordinatorScope(request);
       if (groupScope !== null) {
-        await assertMatchInGroupScope(
-          fastify,
-          groupScope,
-          opportunityId,
-          volunteerId,
-        );
+        await assertGroupCanCreateMatch(fastify, groupScope, request.body);
       } else if (request.authUser?.role === UserRole.AGENT) {
         await assertAgentCanCreateMatch(request, request.body);
       } else {
@@ -482,6 +512,7 @@ export default async function m2mOpportunityVolunteerRoutes(
         request,
         opportunityVolunteer,
         nextStatus,
+        emailNote,
       );
       await assertEmailNoteDeliverable(
         fastify,
