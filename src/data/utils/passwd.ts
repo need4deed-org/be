@@ -30,6 +30,9 @@ export async function verifyPassword(
 let dummyPasswordHash: Promise<string> | undefined;
 
 export function getDummyPasswordHash(): Promise<string> {
-  dummyPasswordHash ??= hashPassword(`unused-${Math.random()}`);
+  dummyPasswordHash ??= hashPassword(`unused-${Math.random()}`).catch((err) => {
+    dummyPasswordHash = undefined;
+    throw err;
+  });
   return dummyPasswordHash;
 }

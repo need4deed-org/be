@@ -3,6 +3,7 @@ import Fastify from "fastify";
 import pino from "pino";
 import { describe, expect, it } from "vitest";
 import {
+  notFoundHandler,
   redactUrlSecrets,
   withRequestLogSerializers,
 } from "../../../server/utils/request-log-serializers";
@@ -31,16 +32,21 @@ describe("request log serializers", () => {
         done();
       },
     });
-    const app = Fastify({ loggerInstance: pino(stream) });
-    app.addHook("onRoute", withRequestLogSerializers);
+    const app = Fastify({
+      loggerInstance: withRequestLogSerializers(pino(stream)),
+    });
+    app.setNotFoundHandler(notFoundHandler);
     app.get("/register", async () => ({ ok: true }));
     await app.ready();
 
     await app.inject({ url: "/register?token=secret-token-value" });
+    await app.inject({ url: "/no-such-route?token=other-secret-value" });
     await app.close();
 
     const output = lines.join("");
     expect(output).toContain("/register?token=[redacted]");
+    expect(output).toContain("/no-such-route?token=[redacted]");
     expect(output).not.toContain("secret-token-value");
+    expect(output).not.toContain("other-secret-value");
   });
 });

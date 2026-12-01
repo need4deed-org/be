@@ -20,6 +20,7 @@ import {
   writeVolunteerLegacy,
 } from "../../utils";
 import { updateLeads } from "../../utils/data/update-leads";
+import { publicFormRateLimit } from "../../utils/login-rate-limit";
 
 export default async function volunteerLegacyRoutes(
   fastify: FastifyInstance,
@@ -30,7 +31,7 @@ export default async function volunteerLegacyRoutes(
     {
       config: {
         public: true,
-        rateLimit: { max: 20, timeWindow: "15 minutes" },
+        rateLimit: publicFormRateLimit("volunteer-legacy"),
       } as FastifyContextConfig,
     },
     async (request, reply) => {

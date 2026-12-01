@@ -31,8 +31,9 @@ import {
 } from "../schema/user.schema";
 import { ReplyMessage, RoutePrefix } from "../types";
 import {
-  credentialsCutoffNow,
+  cutoffNow,
   isIssuedBeforeCutoff,
+  isSessionIssuedBeforeCutoff,
 } from "../utils/credentials-cutoff";
 import {
   createRefreshSession,
@@ -63,6 +64,7 @@ async function authRoutes(
   options: FastifyPluginOptions,
 ) {
   const prefixedPath = options.prefix || RoutePrefix.AUTH;
+  const loginAccountCap = createLoginAccountCap();
 
   async function issueSessionTokens(
     user: User,
@@ -113,7 +115,7 @@ async function authRoutes(
           onExceeded: () => logger.warn("Login failed: rate-limited-email-ip"),
         },
       },
-      preHandler: [createLoginIpCap(), createLoginAccountCap()],
+      preHandler: [createLoginIpCap(), loginAccountCap.check],
       schema: {
         body: userLoginSchema,
         response: {
@@ -146,11 +148,18 @@ async function authRoutes(
         if (!user) {
           // same work and answer as a wrong password, so the reply doesn't reveal which emails exist
           await verifyPassword(password, await getDummyPasswordHash());
+          loginAccountCap.recordFailure(request);
           logger.warn("Login failed: unknown-email");
           return reply.status(401).send({ message: "Bad credentials." });
         }
 
-        if (!(await user.checkPassword(password))) {
+        const passwordMatches = user.password
+          ? await user.checkPassword(password)
+          : await verifyPassword(password, await getDummyPasswordHash()).then(
+              () => false,
+            );
+        if (!passwordMatches) {
+          loginAccountCap.recordFailure(request);
           logger.warn(`Login failed for user ${user.id}: wrong-password`);
           return reply.status(401).send({ message: "Bad credentials." });
         }
@@ -235,7 +244,7 @@ async function authRoutes(
         clearAuthCookies(reply);
         return reply.status(403).send({ message: "User is not active." });
       }
-      if (isIssuedBeforeCutoff(user, decoded.iat)) {
+      if (isSessionIssuedBeforeCutoff(user, decoded.iat)) {
         clearAuthCookies(reply);
         throw new BadRequestError("Invalid refresh token.");
       }
@@ -411,7 +420,7 @@ async function authRoutes(
           const { affected } = await tx.update(
             User,
             { id: user.id, password: user.password },
-            { password: hashed },
+            { password: hashed, sessionsValidAfter: cutoffNow() },
           );
           if (!affected) {
             return false;
@@ -463,18 +472,28 @@ async function authRoutes(
       }
 
       const hashed = await hashPassword(newPassword);
-      const cutoff = credentialsCutoffNow();
+      const cutoff = cutoffNow();
       await fastify.db.userRepository.manager.transaction(async (tx) => {
         await tx.update(
           User,
           { id: authUser.id },
-          { password: hashed, credentialsValidAfter: cutoff },
+          { password: hashed, sessionsValidAfter: cutoff },
         );
         await revokeUserRefreshSessions(tx, authUser.id);
       });
-      authUser.credentialsValidAfter = cutoff;
-      await issueSessionTokens(authUser, reply);
+      authUser.sessionsValidAfter = cutoff;
       logger.info(`Password set for user ${authUser.id} via change-password`);
+      try {
+        await issueSessionTokens(authUser, reply);
+      } catch (err) {
+        logger.error(
+          `change-password: new session for user ${authUser.id} failed: ${err instanceof Error ? err.message : err}`,
+        );
+        clearAuthCookies(reply);
+        return reply.status(200).send({
+          message: "Password has been changed. Please log in again.",
+        });
+      }
 
       return reply.status(200).send({
         message: "Password has been changed.",

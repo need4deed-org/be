@@ -51,7 +51,10 @@ import volunteerApiOpportunitySchema from "./schema/volunteer-api-opportunity.js
 import volunteerApiSchema from "./schema/volunteer-api.json";
 import { RoutePrefix } from "./types";
 import { getErrorReply } from "./utils/error-reply";
-import { withRequestLogSerializers } from "./utils/request-log-serializers";
+import {
+  notFoundHandler,
+  withRequestLogSerializers,
+} from "./utils/request-log-serializers";
 import { buildValidator } from "./validator-compiler";
 
 const decodeTrustProxyEnv = (
@@ -90,7 +93,7 @@ export async function createServer({
   const fastifyInstance: FastifyInstance = Fastify({
     pluginTimeout,
     querystringParser: (str) => qs.parse(str, { arrayLimit: QS_ARRAY_LIMIT }),
-    loggerInstance: logger,
+    loggerInstance: withRequestLogSerializers(logger.child({})),
     trustProxy: decodeTrustProxyEnv(process.env.TRUST_PROXY),
     ajv: {
       customOptions: {
@@ -99,6 +102,8 @@ export async function createServer({
     },
     schemaController: { compilersFactory: { buildValidator } },
   });
+
+  fastifyInstance.setNotFoundHandler(notFoundHandler);
 
   await fastifyInstance.addSchema({
     $id: "entity-types",
@@ -145,8 +150,6 @@ export async function createServer({
     const { statusCode, body } = getErrorReply(error);
     return reply.status(statusCode).send(body);
   });
-
-  fastifyInstance.addHook("onRoute", withRequestLogSerializers);
 
   await fastifyInstance.register(typeormPlugin);
   await fastifyInstance.register(cookie);

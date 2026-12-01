@@ -1,4 +1,4 @@
-import { FastifyRequest, RouteOptions } from "fastify";
+import { FastifyReply, FastifyRequest } from "fastify";
 
 const SECRET_QUERY_PARAMS = /([?&](?:token|resetToken)=)[^&#]*/gi;
 
@@ -17,11 +17,17 @@ export const requestLogSerializers = {
   }),
 };
 
-type WithLogSerializers = RouteOptions & {
-  logSerializers?: Record<string, (value: never) => unknown>;
-};
+// Fastify merges a logger instance's `serializers` into every request logger, 404s included
+export function withRequestLogSerializers<T extends object>(
+  logger: T,
+): T & { serializers: typeof requestLogSerializers } {
+  return Object.assign(logger, { serializers: requestLogSerializers });
+}
 
-export function withRequestLogSerializers(routeOptions: RouteOptions): void {
-  const route = routeOptions as WithLogSerializers;
-  route.logSerializers = { ...requestLogSerializers, ...route.logSerializers };
+export function notFoundHandler(request: FastifyRequest, reply: FastifyReply) {
+  const message = `Route ${request.method}:${redactUrlSecrets(request.url)} not found`;
+  request.log.info(message);
+  return reply
+    .status(404)
+    .send({ message, error: "Not Found", statusCode: 404 });
 }
