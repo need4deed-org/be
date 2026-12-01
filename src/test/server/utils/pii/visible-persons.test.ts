@@ -219,6 +219,7 @@ describe("resolveCallerVisibility", () => {
       expect([...v.personIds]).toEqual([5]);
       expect([...v.agentIds]).toEqual([]);
       expect([...v.opportunityIds]).toEqual([]);
+      expect(v.need4deedAgentId).toBe(NEED4DEED_AGENT_ID);
       expect(find).not.toHaveBeenCalled(); // no member lookup
       expect(query).not.toHaveBeenCalled(); // no opportunity query
     });

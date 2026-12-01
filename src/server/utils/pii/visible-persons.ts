@@ -96,7 +96,11 @@ export async function resolveCallerVisibility(
   }
 
   const agentPersonRepository = request.server.db.agentPersonRepository;
-  const callerAgentIds = await getCallerAgentIds(request, personId);
+  const [callerAgentIds, need4deedAgentId] = await Promise.all([
+    getCallerAgentIds(request, personId),
+    getNeed4deedAgentId(request),
+  ]);
+  visibility.need4deedAgentId = need4deedAgentId;
   callerAgentIds.forEach((id) => agentIds.add(id));
 
   if (agentIds.size === 0) {
@@ -108,8 +112,6 @@ export async function resolveCallerVisibility(
   });
   members.forEach((m) => personIds.add(m.personId));
 
-  const need4deedAgentId = await getNeed4deedAgentId(request);
-  visibility.need4deedAgentId = need4deedAgentId;
   const ownedAgentIds = withoutPlatformAgent(agentIds, need4deedAgentId);
   ownedAgentIds.forEach((id) => ownerAgentIds.add(id));
 
