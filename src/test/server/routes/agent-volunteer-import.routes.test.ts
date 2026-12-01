@@ -525,6 +525,8 @@ describe("POST /agent/:id/volunteer-import (be#1332, be#1454)", () => {
     expect(notice).toContain(mail("matched"));
     expect(notice).toContain("volunteer not matched with this NGO");
     expect(notice).toContain("volunteer owned by another NGO");
+    expect(notice).not.toContain(mail("foreign"));
+    expect(notice).toContain(mail("unmatched"));
     expect(notice).toContain("registered account");
     expect(notice).toContain("person with another name");
 
@@ -606,6 +608,16 @@ describe("POST /agent/:id/volunteer-import (be#1332, be#1454)", () => {
     expect(vi.mocked(fastify.notify.activity).mock.calls[0][0]).toContain(
       "person without a volunteer profile",
     );
+  });
+
+  it("gives created volunteers' ids to the NGO but not to an admin", async () => {
+    const byAdmin = report(await importRows([row("ids-admin")]));
+    expect(byAdmin.rows[0].outcome).toBe("created");
+    expect(byAdmin.rows[0]).not.toHaveProperty("volunteerId");
+
+    const byNgo = report(await importRows([row("ids-ngo")], { as: "ngo" }));
+    expect(byNgo.rows[0].outcome).toBe("created");
+    expect(byNgo.rows[0].volunteerId).toEqual(expect.any(Number));
   });
 
   it("lets an NGO member import for its own NGO only", async () => {

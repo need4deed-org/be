@@ -10,7 +10,6 @@ import {
 } from "need4deed-sdk";
 import { In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { PLATFORM_AGENT_ID } from "../../../config";
 import { accessCookieName } from "../../../config/constants";
 import Deal from "../../../data/entity/deal.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
@@ -22,6 +21,7 @@ import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
 import { hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
+import { ensureNeed4deedAgent } from "../../data/need4deed-agent-fixture";
 import { randomNumericSuffix } from "../../random";
 import { firstSeeded } from "../../seeded";
 
@@ -36,6 +36,7 @@ describe("need4deed pool as agent 106 (be#1468)", () => {
   const suffix = randomNumericSuffix();
   let ngo: Agent;
   let otherNgo: Agent;
+  let need4deedAgentId: number;
   const volunteers = {} as Record<VolunteerKey, Volunteer>;
   const opportunities = {} as Record<OpportunityKey, Opportunity>;
   const persons: Person[] = [];
@@ -64,10 +65,7 @@ describe("need4deed pool as agent 106 (be#1468)", () => {
     );
     vi.spyOn(fastify.notify, "tagged").mockResolvedValue(undefined);
 
-    await fastify.db.agentRepository.query(
-      `INSERT INTO agent (id, title, engagement_status) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING`,
-      [PLATFORM_AGENT_ID, "Need4Deed", AgentEngagementStatusType.ACTIVE],
-    );
+    need4deedAgentId = await ensureNeed4deedAgent();
     const postcode = await firstSeeded(fastify.db.postcodeRepository);
     [ngo, otherNgo] = await fastify.db.agentRepository.save(
       ["ngo", "other"].map(
@@ -83,7 +81,7 @@ describe("need4deed pool as agent 106 (be#1468)", () => {
     const pwHash = await hashPassword(PASSWORD);
     const memberships: Record<Caller, number | null> = {
       ngo: ngo.id,
-      poolMember: PLATFORM_AGENT_ID,
+      poolMember: need4deedAgentId,
       coordinator: null,
     };
     for (const [caller, agentId] of Object.entries(memberships) as [
@@ -125,7 +123,7 @@ describe("need4deed pool as agent 106 (be#1468)", () => {
 
     const owners: Record<VolunteerKey, number | null> = {
       noOwner: null,
-      pool: PLATFORM_AGENT_ID,
+      pool: need4deedAgentId,
       otherNgo: otherNgo.id,
     };
     for (const [key, ownerAgentId] of Object.entries(owners) as [
@@ -147,7 +145,7 @@ describe("need4deed pool as agent 106 (be#1468)", () => {
 
     const opportunityAgents: Record<OpportunityKey, number> = {
       ngo: ngo.id,
-      pool: PLATFORM_AGENT_ID,
+      pool: need4deedAgentId,
     };
     for (const [key, agentId] of Object.entries(opportunityAgents) as [
       OpportunityKey,
@@ -202,7 +200,7 @@ describe("need4deed pool as agent 106 (be#1468)", () => {
   });
 
   it("lists no owner and agent 106 together under either pool filter", async () => {
-    for (const filter of ["none", String(PLATFORM_AGENT_ID)]) {
+    for (const filter of ["none", String(need4deedAgentId)]) {
       const res = await listOwners(filter);
       expect(res.statusCode).toBe(200);
       const ids = res.json().data.map(({ id }: { id: number }) => id);

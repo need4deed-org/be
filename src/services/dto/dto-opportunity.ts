@@ -75,7 +75,7 @@ function getOpportunityCoordinates(
   };
 }
 
-const getAvailabilityTryCatch = tryCatchFn(getAvailability, (error) => {
+export const getAvailabilityTryCatch = tryCatchFn(getAvailability, (error) => {
   logger.error(`Error getting availability for opportunity: ${error}`);
 });
 

@@ -209,7 +209,7 @@ describe("volunteer activity audit log (be#919)", () => {
         url: `/volunteer/${volunteer.id}/activity-log`,
         cookies: { [accessCookieName]: otherVolunteerCookie },
       });
-      expect(res.statusCode).toBe(403);
+      expect(res.statusCode).toBe(404);
     });
 
     it("lets a coordinator read any volunteer's activity log", async () => {

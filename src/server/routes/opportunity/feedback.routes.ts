@@ -24,6 +24,7 @@ import {
 } from "../../utils";
 import { getCallerMatchStatus } from "../../utils/data/get-caller-match-status";
 import { maskFields, PERSON_PII_FIELDS } from "../../utils/pii/mask";
+import { findPersonsHiddenFromStaff } from "../../utils/pii/volunteer-visibility";
 
 const FEEDBACK_ROLES: readonly UserRole[] = [
   UserRole.COORDINATOR,
@@ -158,6 +159,30 @@ export default function opportunityFeedbackRoutes(
         relations: { authorUser: { person: true } },
         order: { createdAt: "ASC", id: "ASC" },
       });
+
+      const hiddenAuthors = await findPersonsHiddenFromStaff(
+        request,
+        feedback.flatMap(({ authorUser }) =>
+          authorUser.role === UserRole.VOLUNTEER && authorUser.person
+            ? [authorUser.person.id]
+            : [],
+        ),
+      );
+      for (const entry of feedback) {
+        if (
+          entry.authorUser.person &&
+          hiddenAuthors.has(entry.authorUser.person.id)
+        ) {
+          maskFields(
+            entry as unknown as Record<string, unknown>,
+            FEEDBACK_PII_FIELDS,
+          );
+          maskFields(
+            entry.authorUser.person as unknown as Record<string, unknown>,
+            PERSON_PII_FIELDS,
+          );
+        }
+      }
 
       if (access.isInactiveNgo) {
         for (const entry of feedback) {

@@ -1,9 +1,9 @@
 import { LanguageMatch, QueryParamsKeys } from "need4deed-sdk";
 import { FindOptionsWhere, In, Raw } from "typeorm";
-import { PLATFORM_AGENT_ID } from "../../../config";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { QuerystringVolunteerFiltering } from "../../types";
 import { CallerVisibility } from "../pii/visible-persons";
+import { isSelfOnlyRole } from "../pii/volunteer-visibility";
 import { normalizeStringArrayInput } from "./for-routes";
 import { dealIdIn } from "./get-availability-deal-ids";
 import { andIntoWhere } from "./merge-into-where";
@@ -27,12 +27,15 @@ export function getVolunteerWhere(
   filter: QuerystringVolunteerFiltering["filter"],
   visibility: CallerVisibility | null = null,
   availabilityDealIds: number[] | null = null,
+  need4deedAgentId: number | null = visibility?.need4deedAgentId ?? null,
 ): FindOptionsWhere<Volunteer> {
   const requested = filter?.ownerAgent ? [filter.ownerAgent].flat() : null;
   const requestedIds = (requested ?? []).map(Number).filter(Number.isInteger);
   const requestsPool =
     requested?.some(
-      (owner) => owner === NO_OWNER || Number(owner) === PLATFORM_AGENT_ID,
+      (owner) =>
+        owner === NO_OWNER ||
+        (!!need4deedAgentId && Number(owner) === need4deedAgentId),
     ) ?? false;
 
   const where: FindOptionsWhere<Volunteer> = {
@@ -47,7 +50,7 @@ export function getVolunteerWhere(
       "id",
       Raw(
         (column) =>
-          `${column} IN (SELECT id FROM volunteer WHERE ${requestsPool ? `${platformPoolSql("owner_agent_id")} OR ` : ""}owner_agent_id = ANY(:requestedOwners) UNION SELECT volunteer_id FROM volunteer_agent_link WHERE agent_id = ANY(:requestedLinkAgents))`,
+          `${column} IN (SELECT id FROM volunteer WHERE ${requestsPool ? `${platformPoolSql("owner_agent_id", need4deedAgentId)} OR ` : ""}owner_agent_id = ANY(:requestedOwners) UNION SELECT volunteer_id FROM volunteer_agent_link WHERE agent_id = ANY(:requestedLinkAgents))`,
         {
           requestedOwners: requestedIds,
           requestedLinkAgents: visibility
@@ -68,13 +71,23 @@ export function getVolunteerWhere(
       Raw((column) => `${column} IN (${sql})`, params),
     );
   }
-  if (visibility) {
+  if (visibility && isSelfOnlyRole(visibility.role)) {
     andIntoWhere(
       where,
       "id",
       Raw(
         (column) =>
-          `${column} IN (SELECT id FROM volunteer WHERE ${platformPoolSql("owner_agent_id")} OR owner_agent_id = ANY(:visibleOwners) OR person_id = ANY(:visiblePersons))`,
+          `${column} IN (SELECT v.id FROM "public"."volunteer" v JOIN "public"."user" u ON u.person_id = v.person_id WHERE u.id = :selfUserId)`,
+        { selfUserId: visibility.userId },
+      ),
+    );
+  } else if (visibility) {
+    andIntoWhere(
+      where,
+      "id",
+      Raw(
+        (column) =>
+          `${column} IN (SELECT id FROM volunteer WHERE ${platformPoolSql("owner_agent_id", need4deedAgentId)} OR owner_agent_id = ANY(:visibleOwners) OR person_id = ANY(:visiblePersons))`,
         {
           visibleOwners: [...visibility.ownerAgentIds],
           visiblePersons: [...visibility.personIds],

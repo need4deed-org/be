@@ -74,13 +74,17 @@ import {
 } from "../utils/data/get-volunteer-where";
 import { isStaffRole } from "../utils/data/is-staff-role";
 import { mergeIntoWhere } from "../utils/data/merge-into-where";
+import { getNeed4deedAgentId } from "../utils/data/need4deed-agent";
 import { applyVolunteerOpportunityScope } from "../utils/data/owned-volunteer-scope";
 import { translateOpportunities } from "../utils/data/translate-opportunities";
 import {
   maskForCaller,
   resolveCallerMask,
 } from "../utils/pii/pre-serialization";
-import { resolveVolunteerVisibility } from "../utils/pii/volunteer-visibility";
+import {
+  applyStaffVolunteerScope,
+  resolveVolunteerVisibility,
+} from "../utils/pii/volunteer-visibility";
 
 type DistrictFilterValue = string | number | boolean | Array<string | number>;
 
@@ -822,7 +826,13 @@ export async function volunteerDistrictRoutes(fastify: FastifyInstance) {
         resolveVolunteerVisibility(request),
         findAvailabilityDealIds(filter.availability),
       ]);
-      const where = getVolunteerWhere(filter, visibility, availabilityDealIds);
+      const where = getVolunteerWhere(
+        filter,
+        visibility,
+        availabilityDealIds,
+        await getNeed4deedAgentId(request),
+      );
+      await applyStaffVolunteerScope(request, where);
       const [volunteers, districts] = await Promise.all([
         fastify.db.volunteerRepository.find({
           where,
@@ -890,7 +900,13 @@ export async function volunteerDistrictRoutes(fastify: FastifyInstance) {
         resolveVolunteerVisibility(request),
         findAvailabilityDealIds(filter.availability),
       ]);
-      const where = getVolunteerWhere(filter, visibility, availabilityDealIds);
+      const where = getVolunteerWhere(
+        filter,
+        visibility,
+        availabilityDealIds,
+        await getNeed4deedAgentId(request),
+      );
+      await applyStaffVolunteerScope(request, where);
       const [[volunteers, total], centroids] = await Promise.all([
         fastify.db.volunteerRepository.findAndCount({
           where: getVolunteerDistrictWhere(where, request.query.districtId),

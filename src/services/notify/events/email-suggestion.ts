@@ -6,6 +6,7 @@ import { formatScheduleLocalized } from "../../dto/utils";
 import { SUGGESTION_BUILTIN as BUILTIN } from "../builtin-content";
 import { renderEmailWithNote } from "../email-template";
 import { EMAIL_TEMPLATES, EmailTemplateVars } from "../email-templates";
+import { need4deedCc } from "../need4deed-cc";
 import { localizedOpportunityTitle } from "../opportunity-title";
 import {
   OPPORTUNITY_SCHEDULE_LABELS,
@@ -78,7 +79,7 @@ export async function sendEmailSuggestion(
 
   await email.send({
     to: volunteerEmail,
-    cc: emailFromVolunteer,
+    cc: await need4deedCc(ov.volunteer, emailFromVolunteer),
     from: emailFromNotify,
     subject,
     ...(text !== undefined ? { text } : {}),

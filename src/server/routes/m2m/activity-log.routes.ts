@@ -10,6 +10,7 @@ import { idParamSchema } from "../../schema";
 import { ParamsId } from "../../types";
 import { assertAgentOwnsOpportunity } from "../../utils/data/assert-agent-owns-opportunity";
 import { isStaffRole } from "../../utils/data/is-staff-role";
+import { assertVolunteerVisible } from "../../utils/pii/volunteer-visibility";
 
 async function assertCanAccessMatchLog(
   fastify: FastifyInstance,
@@ -38,6 +39,7 @@ async function assertCanAccessMatchLog(
     throw notFound;
   }
   if (isStaff) {
+    await assertVolunteerVisible(request, ov.volunteerId);
     return;
   }
   if (role === UserRole.AGENT) {

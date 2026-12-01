@@ -2,9 +2,14 @@ import { FastifyRequest } from "fastify";
 import { EntityTableName, UserRole } from "need4deed-sdk";
 import { Equal, FindOptionsWhere, Raw } from "typeorm";
 import Comment from "../../../data/entity/comment.entity";
+import {
+  findHiddenFromStaff,
+  resolveStaffVolunteerScope,
+} from "../pii/volunteer-visibility";
 import { getCallerAgentIds } from "./get-caller-agent-ids";
 import { isStaffRole } from "./is-staff-role";
 import { andIntoWhere } from "./merge-into-where";
+import { getNeed4deedAgentId } from "./need4deed-agent";
 import { withoutPlatformAgent } from "./platform-pool";
 
 type AgentReadScope = {
@@ -29,8 +34,43 @@ export async function resolveCommentReadScope(
     personId: authUser.personId ?? null,
     ownerAgentIds: withoutPlatformAgent(
       await getCallerAgentIds(request, authUser.personId),
+      await getNeed4deedAgentId(request),
     ),
   };
+}
+
+export async function staffCommentWhere(
+  request: FastifyRequest,
+  base: FindOptionsWhere<Comment>,
+): Promise<FindOptionsWhere<Comment>> {
+  const where = { ...base };
+  const scope = await resolveStaffVolunteerScope(request);
+  if (!scope) {
+    return where;
+  }
+  andIntoWhere(
+    where,
+    "id",
+    Raw(
+      (column) =>
+        `${column} NOT IN (SELECT c.id FROM comment c JOIN volunteer v ON v.id = c.entity_id WHERE c.entity_type = :hiddenCommentEntityType AND v.owner_agent_id IS DISTINCT FROM :hiddenCommentVisibleOwner AND v.owner_agent_id IS NOT NULL)`,
+      {
+        hiddenCommentEntityType: EntityTableName.VOLUNTEER,
+        hiddenCommentVisibleOwner: scope.need4deedAgentId,
+      },
+    ),
+  );
+  return where;
+}
+
+export async function isCommentTargetVisible(
+  request: FastifyRequest,
+  { entityType, entityId }: Pick<Comment, "entityType" | "entityId">,
+): Promise<boolean> {
+  if (entityType !== EntityTableName.VOLUNTEER || !entityId) {
+    return true;
+  }
+  return !(await findHiddenFromStaff(request, [entityId])).has(entityId);
 }
 
 // NGO members read only comments tagging them on their own volunteers, plus their own: other notes stay staff-only.

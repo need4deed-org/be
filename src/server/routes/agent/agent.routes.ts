@@ -58,6 +58,10 @@ import {
   updateBackfilledColumn,
 } from "../../utils";
 import { getAgentTagCandidates } from "../../utils/data/get-agent-tag-candidates";
+import {
+  assertNotNeed4deedWebsite,
+  isNeed4deedWebsite,
+} from "../../utils/data/need4deed-agent";
 import { canTagAgents } from "../../utils/data/tag-agents";
 import { createAgent } from "../../utils/data/write-agent-registration";
 import { maskPii } from "../../utils/pii/mask";
@@ -67,6 +71,7 @@ import {
 } from "../../utils/pii/pre-serialization";
 import { agentDistrictRoutes } from "../district-map.routes";
 import agentCommunicationRoutes from "./agent-communication.routes";
+import agentExportRoutes from "./agent-export.routes";
 import agentOpportunityRoutes from "./agent-opportunity.routes";
 import agentVolunteerRoutes from "./agent-volunteer.routes";
 import agentContactRoutes from "./contact.routes";
@@ -112,6 +117,8 @@ export default async function agentRoutes(
   fastify.register(agentRegistrationLinkRoutes, {
     prefix: `/:id${RoutePrefix.REGISTRATION_LINK}`,
   });
+
+  fastify.register(agentExportRoutes);
 
   fastify.register(agentVolunteerRoutes, {
     prefix: `/:id${RoutePrefix.VOLUNTEER_LINKED}`,
@@ -342,6 +349,10 @@ export default async function agentRoutes(
         id,
         "Only active members of this agent can edit its organization details.",
       );
+
+      if (!isNeed4deedWebsite(agent.website)) {
+        assertNotNeed4deedWebsite(request.body.website);
+      }
 
       const { addressStreet, addressPostcode, languages, serviceIds } =
         request.body;

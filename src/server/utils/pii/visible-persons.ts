@@ -7,6 +7,7 @@ import {
 import { In } from "typeorm";
 import User from "../../../data/entity/user.entity";
 import { getCallerAgentIds } from "../data/get-caller-agent-ids";
+import { getNeed4deedAgentId } from "../data/need4deed-agent";
 import { resolveOwnedVolunteerScope } from "../data/owned-volunteer-scope";
 import { platformPoolSql, withoutPlatformAgent } from "../data/platform-pool";
 
@@ -18,6 +19,7 @@ export interface CallerVisibility {
   agentIds: Set<number>;
   matchedAgentIds: Set<number>;
   ownerAgentIds: Set<number>;
+  need4deedAgentId?: number | null;
 }
 
 export const VISIBLE_MATCH_STATUSES = [
@@ -106,7 +108,9 @@ export async function resolveCallerVisibility(
   });
   members.forEach((m) => personIds.add(m.personId));
 
-  const ownedAgentIds = withoutPlatformAgent(agentIds);
+  const need4deedAgentId = await getNeed4deedAgentId(request);
+  visibility.need4deedAgentId = need4deedAgentId;
+  const ownedAgentIds = withoutPlatformAgent(agentIds, need4deedAgentId);
   ownedAgentIds.forEach((id) => ownerAgentIds.add(id));
 
   const rows: { id: number; person_id: number | null }[] =
@@ -115,7 +119,7 @@ export async function resolveCallerVisibility(
          FROM opportunity o
          LEFT JOIN opportunity_volunteer ov ON ov.opportunity_id = o.id
          LEFT JOIN volunteer v ON v.id = ov.volunteer_id
-          AND (${platformPoolSql("v.owner_agent_id")}
+          AND (${platformPoolSql("v.owner_agent_id", need4deedAgentId)}
                OR v.owner_agent_id = ANY($3)
                OR ov.status = ANY($2))
         WHERE o.agent_id = ANY($1)`,
