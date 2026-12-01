@@ -350,7 +350,7 @@ describe("refresh-token rotation", () => {
     }
   });
 
-  it("password change revokes all sessions but the caller's", async () => {
+  it("password change revokes every session and hands the caller a new one", async () => {
     const own = await login();
     const other = await login();
     const response = await fastify.inject({
@@ -369,8 +369,10 @@ describe("refresh-token rotation", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect((await session(claims(own).sid)).revokedAt).toBeNull();
+    expect((await session(claims(own).sid)).revokedAt).not.toBeNull();
     expect((await session(claims(other).sid)).revokedAt).not.toBeNull();
+    const fresh = response.cookies.find((c) => c.name === refreshCookieName);
+    expect((await session(claims(fresh!.value).sid)).revokedAt).toBeNull();
   });
 });
 

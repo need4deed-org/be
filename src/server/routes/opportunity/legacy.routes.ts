@@ -41,6 +41,7 @@ import {
 } from "../../utils";
 import { requestLanguage } from "../../utils/data/request-language";
 import { translateOpportunities } from "../../utils/data/translate-opportunities";
+import { publicFormRateLimit } from "../../utils/login-rate-limit";
 
 function parseContactPerson(formData: OpportunityLegacyFormData): Person {
   const parts = (formData.rac_full_name ?? "").trim().split(/\s+/);
@@ -121,7 +122,7 @@ export default async function opportunityLegacyRoutes(
     {
       config: {
         public: true,
-        rateLimit: { max: 20, timeWindow: "15 minutes" },
+        rateLimit: publicFormRateLimit("opportunity-legacy"),
       } as FastifyContextConfig,
       schema: { body: opportunityLegacyBodySchema },
     },

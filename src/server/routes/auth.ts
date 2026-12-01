@@ -10,7 +10,11 @@ import {
   refreshCookieName,
 } from "../../config/constants";
 import User from "../../data/entity/user.entity";
-import { hashPassword } from "../../data/utils";
+import {
+  getDummyPasswordHash,
+  hashPassword,
+  verifyPassword,
+} from "../../data/utils";
 import logger from "../../logger";
 import { passwordFingerprint } from "../../services/notify";
 import { responseSchema } from "../schema";
@@ -26,7 +30,10 @@ import {
   userLoginSchema,
 } from "../schema/user.schema";
 import { ReplyMessage, RoutePrefix } from "../types";
-import { isIssuedBeforeCutoff } from "../utils/credentials-cutoff";
+import {
+  isIssuedBeforeCutoff,
+  isSessionIssuedBeforeCutoff,
+} from "../utils/credentials-cutoff";
 import {
   createRefreshSession,
   revokeRefreshSession,
@@ -56,6 +63,35 @@ async function authRoutes(
   options: FastifyPluginOptions,
 ) {
   const prefixedPath = options.prefix || RoutePrefix.AUTH;
+  const loginAccountCap = createLoginAccountCap();
+  await getDummyPasswordHash();
+
+  async function issueSessionTokens(
+    user: User,
+    reply: FastifyReply,
+  ): Promise<{ access: string; refresh: string }> {
+    const access = signAccessToken(fastify, user);
+    if (!access) {
+      throw new Error("No token generated.");
+    }
+    const session = await createRefreshSession(
+      fastify.db.refreshSessionRepository.manager,
+      user.id,
+    );
+    const refresh = signRefreshToken(fastify, user, session);
+    if (!refresh) {
+      throw new Error("No token generated.");
+    }
+    reply.setCookie(accessCookieName, access, {
+      ...cookieOptions,
+      expires: new Date(Date.now() + ACCESS_LIFESPAN_MS),
+    });
+    reply.setCookie(refreshCookieName, refresh, {
+      ...cookieOptions,
+      expires: new Date(Date.now() + REFRESH_LIFESPAN_MS),
+    });
+    return { access, refresh };
+  }
 
   fastify.post<{
     Body: {
@@ -79,7 +115,7 @@ async function authRoutes(
           onExceeded: () => logger.warn("Login failed: rate-limited-email-ip"),
         },
       },
-      preHandler: [createLoginIpCap(), createLoginAccountCap()],
+      preHandler: [createLoginIpCap(), loginAccountCap.check],
       schema: {
         body: userLoginSchema,
         response: {
@@ -110,18 +146,27 @@ async function authRoutes(
           where: { email },
         });
         if (!user) {
+          // same work and answer as a wrong password, so the reply doesn't reveal which emails exist
+          await verifyPassword(password, await getDummyPasswordHash());
+          loginAccountCap.release(request);
           logger.warn("Login failed: unknown-email");
-          return reply.status(404).send({ message: "User not found." });
+          return reply.status(401).send({ message: "Bad credentials." });
         }
+
+        const passwordMatches = user.password
+          ? await user.checkPassword(password)
+          : await verifyPassword(password, await getDummyPasswordHash()).then(
+              () => false,
+            );
+        if (!passwordMatches) {
+          logger.warn(`Login failed for user ${user.id}: wrong-password`);
+          return reply.status(401).send({ message: "Bad credentials." });
+        }
+        loginAccountCap.release(request);
 
         if (!user.isActive && !user.deactivatedAt) {
           logger.warn(`Login failed for user ${user.id}: inactive`);
           return reply.status(403).send({ message: "User is not active." });
-        }
-
-        if (!(await user.checkPassword(password))) {
-          logger.warn(`Login failed for user ${user.id}: wrong-password`);
-          return reply.status(401).send({ message: "Bad credentials." });
         }
 
         if (user.deactivatedAt) {
@@ -133,12 +178,6 @@ async function authRoutes(
           });
         }
 
-        const access = signAccessToken(fastify, user);
-
-        if (!access) {
-          throw new Error("No token generated.");
-        }
-
         const previous = getRefreshPayload(request);
         if (previous) {
           await revokeRefreshSession(
@@ -147,25 +186,7 @@ async function authRoutes(
             previous.sid,
           );
         }
-        const session = await createRefreshSession(
-          fastify.db.refreshSessionRepository.manager,
-          user.id,
-        );
-        const refresh = signRefreshToken(fastify, user, session);
-
-        if (!refresh) {
-          throw new Error("No token generated.");
-        }
-
-        reply.setCookie(accessCookieName, access, {
-          ...cookieOptions,
-          expires: new Date(Date.now() + ACCESS_LIFESPAN_MS),
-        });
-
-        reply.setCookie(refreshCookieName, refresh, {
-          ...cookieOptions,
-          expires: new Date(Date.now() + REFRESH_LIFESPAN_MS),
-        });
+        const { access, refresh } = await issueSessionTokens(user, reply);
 
         return reply.status(200).send({
           message: "Login successful.",
@@ -223,7 +244,7 @@ async function authRoutes(
         clearAuthCookies(reply);
         return reply.status(403).send({ message: "User is not active." });
       }
-      if (isIssuedBeforeCutoff(user, decoded.iat)) {
+      if (isSessionIssuedBeforeCutoff(user, decoded.iat, decoded.ts)) {
         clearAuthCookies(reply);
         throw new BadRequestError("Invalid refresh token.");
       }
@@ -399,7 +420,7 @@ async function authRoutes(
           const { affected } = await tx.update(
             User,
             { id: user.id, password: user.password },
-            { password: hashed },
+            { password: hashed, sessionsValidAfter: new Date() },
           );
           if (!affected) {
             return false;
@@ -451,16 +472,28 @@ async function authRoutes(
       }
 
       const hashed = await hashPassword(newPassword);
-      const refresh = getRefreshPayload(request);
+      const cutoff = new Date();
       await fastify.db.userRepository.manager.transaction(async (tx) => {
-        await tx.update(User, { id: authUser.id }, { password: hashed });
-        await revokeUserRefreshSessions(
-          tx,
-          authUser.id,
-          refresh?.id === authUser.id ? refresh.sid : undefined,
+        await tx.update(
+          User,
+          { id: authUser.id },
+          { password: hashed, sessionsValidAfter: cutoff },
         );
+        await revokeUserRefreshSessions(tx, authUser.id);
       });
+      authUser.sessionsValidAfter = cutoff;
       logger.info(`Password set for user ${authUser.id} via change-password`);
+      try {
+        await issueSessionTokens(authUser, reply);
+      } catch (err) {
+        logger.error(
+          `change-password: new session for user ${authUser.id} failed: ${err instanceof Error ? err.message : err}`,
+        );
+        clearAuthCookies(reply);
+        return reply.status(200).send({
+          message: "Password has been changed. Please log in again.",
+        });
+      }
 
       return reply.status(200).send({
         message: "Password has been changed.",

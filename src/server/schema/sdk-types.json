@@ -56,7 +56,8 @@
           "type": "number"
         }
       },
-      "required": ["date", "hours"]
+      "required": ["date", "hours"],
+      "additionalProperties": false
     },
     "ApiActivityLogPatch": {
       "$id": "ApiActivityLogPatch",
@@ -69,7 +70,8 @@
         "hours": {
           "type": "number"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "Address": {
       "$id": "Address",

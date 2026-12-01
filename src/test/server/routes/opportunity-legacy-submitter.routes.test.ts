@@ -480,16 +480,16 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
     expect(login.statusCode).toBe(200);
   });
 
-  it("429s the 21st submission from one IP within the window", async () => {
+  it("429s the 61st submission from one IP within the window", async () => {
     spyArrival();
     const ip = uniqueRemoteAddress();
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 60; i++) {
       expect(
         (await submit("own", { email: mail(`limit-${i}`) }, ip)).statusCode,
       ).toBe(200);
     }
     expect(
-      (await submit("own", { email: mail("limit-20") }, ip)).statusCode,
+      (await submit("own", { email: mail("limit-60") }, ip)).statusCode,
     ).toBe(429);
   });
 });

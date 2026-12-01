@@ -20,6 +20,7 @@ import {
   writeVolunteerLegacy,
 } from "../../utils";
 import { updateLeads } from "../../utils/data/update-leads";
+import { publicFormRateLimit } from "../../utils/login-rate-limit";
 
 export default async function volunteerLegacyRoutes(
   fastify: FastifyInstance,
@@ -27,7 +28,12 @@ export default async function volunteerLegacyRoutes(
 ) {
   fastify.post<{ Querystring: { id: number }; Body: VolunteerLegacyFormData }>(
     "/",
-    { config: { public: true } as FastifyContextConfig },
+    {
+      config: {
+        public: true,
+        rateLimit: publicFormRateLimit("volunteer-legacy"),
+      } as FastifyContextConfig,
+    },
     async (request, reply) => {
       const volunteerFormData = await getVolunteerFormData(request.body);
 

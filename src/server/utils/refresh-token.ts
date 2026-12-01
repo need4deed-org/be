@@ -10,6 +10,7 @@ export type RefreshPayload = {
   sid: string;
   jti: string;
   iat?: number;
+  ts?: number;
 };
 
 // One source order for the rate limiter and the handler: a non-empty body
