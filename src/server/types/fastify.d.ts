@@ -121,6 +121,7 @@ declare module "@fastify/jwt" {
           email: string;
           type: "verify" | "reset";
           ownerAgentId?: number;
+          pwd?: string;
         }
       | {
           agentId: number;

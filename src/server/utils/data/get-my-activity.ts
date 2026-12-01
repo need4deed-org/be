@@ -16,6 +16,7 @@ type TitleRow = { entityType: MyActivityEntityType; id: number; title: string };
 async function getActivityRows(
   userId: number,
   limit: number,
+  need4deedAgentId: number | null,
 ): Promise<MyActivityRow[]> {
   return dataSource.query(
     `SELECT * FROM (
@@ -30,17 +31,23 @@ async function getActivityRows(
            OR (c.entity_type::text = '${EntityTableName.OPPORTUNITY}'
              AND EXISTS (SELECT 1 FROM opportunity o WHERE o.id = c.entity_id))
            OR (c.entity_type::text = '${EntityTableName.VOLUNTEER}'
-             AND EXISTS (SELECT 1 FROM volunteer v WHERE v.id = c.entity_id))
+             AND EXISTS (SELECT 1 FROM volunteer v WHERE v.id = c.entity_id)
+             AND NOT EXISTS (SELECT 1 FROM volunteer hv WHERE hv.id = c.entity_id
+               AND hv.owner_agent_id IS NOT NULL
+               AND hv.owner_agent_id IS DISTINCT FROM $3))
          )
        UNION ALL
        SELECT '${MyActivityKind.CHANGE}', l.id, l.occurred_at,
          '${EntityTableName.VOLUNTEER}', l.volunteer_id, l.detail, l.type
        FROM volunteer_audit_log l
        WHERE l.actor_user_id = $1
+         AND NOT EXISTS (SELECT 1 FROM volunteer hv WHERE hv.id = l.volunteer_id
+               AND hv.owner_agent_id IS NOT NULL
+               AND hv.owner_agent_id IS DISTINCT FROM $3)
      ) activity
      ORDER BY "occurredAt" DESC, kind, id DESC
      LIMIT $2`,
-    [userId, limit],
+    [userId, limit, need4deedAgentId],
   );
 }
 
@@ -79,8 +86,9 @@ async function getTitles(rows: MyActivityRow[]): Promise<Map<string, string>> {
 export async function getMyActivity(
   userId: number,
   limit: number,
+  need4deedAgentId: number | null,
 ): Promise<ApiMyActivityItem[]> {
-  const rows = await getActivityRows(userId, limit);
+  const rows = await getActivityRows(userId, limit, need4deedAgentId);
   const titles = await getTitles(rows);
   return rows.map((row) => dtoMyActivityItem(row, titles));
 }

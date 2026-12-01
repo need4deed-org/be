@@ -192,6 +192,31 @@ describe("#new-volunteers-opportunities notice on profile edits by volunteers an
     expect(text).toContain(`id:${volunteer.id}`);
   });
 
+  it("does not alert need4deed when an NGO-owned volunteer edits their own profile", async () => {
+    const { infoAbout } = await fastify.db.volunteerRepository.findOneByOrFail({
+      id: volunteer.id,
+    });
+    await fastify.db.volunteerRepository.update(
+      { id: volunteer.id },
+      { ownerAgentId: agent.id },
+    );
+    try {
+      const res = await fastify.inject({
+        method: "PATCH",
+        url: `/volunteer/${volunteer.id}?language=en`,
+        cookies: { [accessCookieName]: volunteerCookie },
+        payload: { infoAbout: "Updated by an NGO-owned volunteer" },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(editNotice).not.toHaveBeenCalled();
+    } finally {
+      await fastify.db.volunteerRepository.update(
+        { id: volunteer.id },
+        { ownerAgentId: null, infoAbout },
+      );
+    }
+  });
+
   it("does not alert when a volunteer re-saves unchanged values", async () => {
     const res = await fastify.inject({
       method: "PATCH",

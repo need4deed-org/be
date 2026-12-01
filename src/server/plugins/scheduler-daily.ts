@@ -7,6 +7,7 @@ import logger from "../../logger";
 import { activateDueOnetimers } from "../../services/jobs/activate-due-onetimers";
 import { eraseAccompaniedContact } from "../../services/jobs/erase-accompanied-contact";
 import { pruneRefreshSessions } from "../../services/jobs/prune-refresh-sessions";
+import { pruneUnverifiedRegistrations } from "../../services/jobs/prune-unverified-registrations";
 import {
   recordStatisticsSnapshots,
   recordStatisticsStatusEvents,
@@ -76,6 +77,12 @@ async function schedulerDailyPlugin(fastify: FastifyInstance): Promise<void> {
                 {
                   name: "eraseAccompaniedContact",
                   run: () => eraseAccompaniedContact(fastify),
+                },
+                {
+                  name: "pruneUnverifiedRegistrations",
+                  run: async () => {
+                    await pruneUnverifiedRegistrations(fastify);
+                  },
                 },
               ],
               { sequential: true },

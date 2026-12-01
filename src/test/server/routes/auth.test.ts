@@ -12,6 +12,7 @@ import {
 import { accessCookieName, refreshCookieName } from "../../../config/constants";
 import User from "../../../data/entity/user.entity";
 import { createServer } from "../../../server";
+import { signPasswordResetToken } from "../../../services/notify";
 
 vi.mock("../../../data", async () => {
   const actual = await vi.importActual("../../../data");
@@ -34,7 +35,7 @@ vi.mock("../../../data/utils", async () => {
 });
 
 function mockTransaction(fastify: FastifyInstance) {
-  const update = vi.fn().mockResolvedValue({});
+  const update = vi.fn().mockResolvedValue({ affected: 1 });
   vi.spyOn(fastify.db.userRepository.manager, "transaction").mockImplementation(
     (async (run: (tx: unknown) => Promise<unknown>) => run({ update })) as any,
   );
@@ -177,15 +178,16 @@ describe("POST /auth/reset-password", () => {
   });
 
   it("resets password with a valid reset token", async () => {
-    const resetToken = fastify.jwt.sign({
+    const resetToken = signPasswordResetToken(fastify.jwt, {
       id: 999,
       email: "test@example.com",
-      type: "reset",
+      password: "stored-hash",
     });
 
     vi.spyOn(fastify.db.userRepository, "findOne").mockResolvedValue({
       id: 999,
       email: "test@example.com",
+      password: "stored-hash",
     } as any);
     const updateSpy = mockTransaction(fastify);
 
@@ -197,7 +199,7 @@ describe("POST /auth/reset-password", () => {
 
     expect(updateSpy).toHaveBeenCalledWith(
       User,
-      { id: 999 },
+      { id: 999, password: "stored-hash" },
       { password: "hashed-password-newpass123456" },
     );
     expect(response.statusCode).toBe(200);

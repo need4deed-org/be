@@ -14,6 +14,7 @@ import User from "../../../data/entity/user.entity";
 import { hashPassword } from "../../../data/utils";
 import logger from "../../../logger";
 import { createServer } from "../../../server";
+import { signPasswordResetToken } from "../../../services/notify";
 import { randomNumericSuffix } from "../../random";
 
 function captureLogs() {
@@ -136,7 +137,7 @@ describe("auth audit logs", () => {
       method: "POST",
       url: "/auth/password-reset",
       payload: {
-        token: fastify.jwt.sign({ id: active.id, email, type: "reset" }),
+        token: signPasswordResetToken(fastify.jwt, active),
         newPassword: password,
       },
     });

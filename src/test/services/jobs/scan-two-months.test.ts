@@ -209,6 +209,24 @@ describe("2-month scans", () => {
     ).toBe(0);
   });
 
+  it("skips NGO-owned volunteers, whose posts would reach need4deed", async () => {
+    await fastify.db.volunteerRepository.update(
+      { id: volunteer.id },
+      { ownerAgentId: agent.id },
+    );
+    try {
+      await scanStalePending(fastify, NOW);
+      await scanPostMatchCheckup(fastify, NOW);
+      expect(posted("emailStale")).not.toContain(pending.id);
+      expect(posted("emailPostMatchCheckup")).not.toContain(matched.id);
+    } finally {
+      await fastify.db.volunteerRepository.update(
+        { id: volunteer.id },
+        { ownerAgentId: null },
+      );
+    }
+  });
+
   it("takes [from, to): the start included, the end left for the next day", async () => {
     await scanRegularUpdate(fastify, NOW);
     const today = posted("emailRegularUpdate");

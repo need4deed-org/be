@@ -10,16 +10,18 @@ import {
   ApiCoordinatorRegisterWithInvite,
   ApiUserGet,
   ApiUserPost,
+  ApiUserPostReply,
+  ApiUserVerifyEmail,
   Lang,
   SortOrder,
   UserRole,
 } from "need4deed-sdk";
 import { EntityManager, FindOptionsWhere, ILike, In } from "typeorm";
 import {
-  AlreadyUsedTokenError,
   BadRequestError,
   InvalidOrganizationEmailError,
   NotFoundError,
+  PersonAlreadyRegisteredError,
   UnauthenticatedError,
   UnauthorizedError,
 } from "../../config";
@@ -31,7 +33,11 @@ import Person from "../../data/entity/person.entity";
 import User from "../../data/entity/user.entity";
 import { hashPassword } from "../../data/utils";
 import logger from "../../logger";
-import { serializeUserToMeDTO } from "../../services/dto/dto-user";
+import {
+  dtoUserPostReply,
+  serializeUserToMeDTO,
+} from "../../services/dto/dto-user";
+import { signPasswordResetToken } from "../../services/notify";
 import { idParamSchema, responseSchema, userListQuerySchema } from "../schema";
 import { ApiErrorReply, responseErrors } from "../schema/responseErrors";
 import {
@@ -41,6 +47,7 @@ import {
   registerWithInviteQuerySchema,
   selfRegisterUserBodySchema,
   signedLinkResponseSchema,
+  userRegisterResponseSchema,
   userResponseSchema,
   userResponseSchemaIncludePerson,
   userVerifyEmailSchema,
@@ -54,12 +61,14 @@ import {
   RoutePrefix,
 } from "../types";
 import {
+  activateVerifiedUser,
   assertEmailAvailable,
   createUserReclaimingEmail,
   getSkipTake,
   getUserWhere,
   isStaffRole,
   resolvePersonByEmail,
+  resolveSelfRegistrationPerson,
   STAFF_ROLES,
   verifyTokenOfType,
 } from "../utils";
@@ -75,9 +84,16 @@ import { pickRepresentativeMembership } from "../utils/data/get-agent-person-rep
 import { getVolunteerIdByPersonId } from "../utils/data/get-volunteer-id-by-person-id";
 import { isAgentDomainAllowed } from "../utils/data/is-agent-domain-allowed";
 import { resolveNgoRegistrationOwner } from "../utils/data/ngo-registration-token";
+import { notifyMembershipRequests } from "../utils/data/notify-membership-requests";
+import { notifyRegistrationLinkForExistingVolunteer } from "../utils/data/notify-registration-link-for-existing-volunteer";
 import { escapeLikePattern } from "../utils/data/person-name-ilike";
 import { revokeUserRefreshSessions } from "../utils/data/refresh-session";
 import { signLink } from "../utils/data/sign-link";
+import { REGISTER_IP_RATE_LIMIT } from "../utils/login-rate-limit";
+import {
+  excludeHiddenVolunteerUsers,
+  isPersonHiddenFromStaff,
+} from "../utils/pii/volunteer-visibility";
 
 export default async function userRoutes(
   fastify: FastifyInstance,
@@ -113,6 +129,7 @@ export default async function userRoutes(
         where.role = role ?? In(STAFF_ROLES);
         where.isActive = true;
       }
+      await excludeHiddenVolunteerUsers(request, where);
 
       const userRepository = fastify.db.userRepository;
       const [users, count] = await userRepository.findAndCount({
@@ -164,7 +181,13 @@ export default async function userRoutes(
           where: { id: parseInt(userId) },
         });
 
-        if (!user) {
+        if (
+          !user ||
+          (user.id !== request.authUser?.id &&
+            user.role === UserRole.VOLUNTEER &&
+            user.personId &&
+            (await isPersonHiddenFromStaff(request, user.personId)))
+        ) {
           return reply
             .status(404)
             .send({ message: `User id:${userId} not found.` });
@@ -309,7 +332,10 @@ export default async function userRoutes(
     },
   );
 
-  fastify.post<{ Body: { token: string } }>(
+  fastify.post<{
+    Body: { token: string };
+    Reply: ApiUserVerifyEmail | ApiErrorReply;
+  }>(
     RoutePrefix.VERIFY_EMAIL,
     {
       schema: {
@@ -321,6 +347,8 @@ export default async function userRoutes(
               message: { type: "string" },
               verified: { type: "boolean" },
               hasVolunteerProfile: { type: "boolean" },
+              setPassword: { type: "boolean" },
+              resetToken: { type: "string" },
             },
             required: ["message", "verified"],
           },
@@ -343,7 +371,12 @@ export default async function userRoutes(
           .send({ message: "Token is required for email verification." });
       }
 
-      let decodedToken: { id?: number; email: string; type?: string };
+      let decodedToken: {
+        id?: number;
+        email: string;
+        type?: string;
+        ownerAgentId?: number;
+      };
       try {
         decodedToken = await fastify.jwt.verify(token);
       } catch (error) {
@@ -358,55 +391,75 @@ export default async function userRoutes(
       }
 
       // a reclaimed email's new User must not be activated by the old User's link
-      const user = decodedToken.id
+      const found = decodedToken.id
         ? await userRepository.findOne({
             where: { id: decodedToken.id, email },
           })
         : null;
 
-      if (!user) {
+      if (!found) {
         logger.warn("User not found for login attempt.");
         throw new BadRequestError("Invalid token.");
       }
 
+      const { user, linkedExistingPerson, demotedAgentIds } =
+        await activateVerifiedUser(userRepository.manager, found.id);
+
+      if (demotedAgentIds.length) {
+        await notifyMembershipRequests(fastify, demotedAgentIds);
+      }
+
+      if (linkedExistingPerson) {
+        fastify.notify.passwordReset(user).catch((err) => {
+          logger.error(
+            `Failed to send password reset for user ${user.id}: ${err instanceof Error ? err.message : err}`,
+          );
+        });
+      }
+
       let hasVolunteerProfile: boolean | undefined;
       if (user.role === UserRole.VOLUNTEER && user.personId) {
-        hasVolunteerProfile =
-          (await getVolunteerIdByPersonId(user.personId)) !== undefined;
+        const volunteerId = await getVolunteerIdByPersonId(user.personId);
+        hasVolunteerProfile = volunteerId !== undefined;
+        if (volunteerId !== undefined && decodedToken.ownerAgentId) {
+          void notifyRegistrationLinkForExistingVolunteer(
+            fastify,
+            volunteerId,
+            decodedToken.ownerAgentId,
+          );
+        }
       }
 
       const volunteerProfileFields =
         hasVolunteerProfile !== undefined ? { hasVolunteerProfile } : {};
 
-      if (user.isActive) {
-        throw new AlreadyUsedTokenError();
-      }
-
-      if (user.deactivatedAt) {
-        throw new BadRequestError("Account has been deactivated.");
-      }
-
-      user.isActive = true;
-      await userRepository.save(user);
+      const setPasswordFields = linkedExistingPerson
+        ? {
+            setPassword: true,
+            resetToken: signPasswordResetToken(fastify.jwt, user),
+          }
+        : {};
 
       return reply.status(200).send({
         message: "Email verified successfully.",
         verified: true,
         ...volunteerProfileFields,
+        ...setPasswordFields,
       });
     },
   );
 
   fastify.post<{
     Body: ApiUserPost;
-    Reply: User | ApiErrorReply;
+    Reply: ApiUserPostReply | ApiErrorReply;
   }>(
     "/",
     {
+      config: { rateLimit: REGISTER_IP_RATE_LIMIT },
       schema: {
         body: selfRegisterUserBodySchema,
         response: {
-          201: userResponseSchemaIncludePerson,
+          201: userRegisterResponseSchema,
           ...responseErrors,
         },
       },
@@ -423,7 +476,9 @@ export default async function userRoutes(
               .findOne({
                 where: {
                   agentPerson: {
-                    person: { email: ILike(`%@${escapeLikePattern(domain)}`) },
+                    person: {
+                      email: ILike(`%@${escapeLikePattern(domain)}`),
+                    },
                   },
                 },
               })
@@ -466,20 +521,26 @@ export default async function userRoutes(
       const result = await createUserReclaimingEmail(
         fastify.db.userRepository.manager,
         email,
-        async (manager) =>
-          new User({
+        async (manager) => {
+          // the same answer for deactivated accounts: only login, after the password, may reveal it
+          if (await manager.existsBy(User, { email })) {
+            throw new PersonAlreadyRegisteredError();
+          }
+          const person = await resolveSelfRegistrationPerson(
+            manager.getRepository(Person),
+            email,
+            personData,
+          );
+          return new User({
             email,
             password,
             role,
             isActive: false,
             language: language ?? Lang.EN,
             timezone: "CET",
-            person: await resolvePersonByEmail(
-              manager.getRepository(Person),
-              email,
-              personData,
-            ),
-          }),
+            person,
+          });
+        },
       );
       if (result.status === "error") {
         return reply.status(400).send({
@@ -497,7 +558,7 @@ export default async function userRoutes(
           );
         });
 
-      return reply.status(201).send(result.user);
+      return reply.status(201).send(dtoUserPostReply(result.user));
     },
   );
 

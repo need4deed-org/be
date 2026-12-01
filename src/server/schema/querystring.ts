@@ -335,3 +335,24 @@ export const volunteerOpportunityListQuerySchema = {
   required: ["type", "status"],
   additionalProperties: false,
 };
+
+const withoutPaging = ({
+  page: _page,
+  limit: _limit,
+  listType: _listType,
+  ...rest
+}: Record<string, unknown>) => rest;
+
+export const volunteerExportQuerySchema = {
+  ...volunteerListQuerySchema,
+  properties: {
+    ...withoutPaging(volunteerListQuerySchema.properties),
+  },
+};
+
+export const opportunityExportQuerySchema = {
+  ...opportunityListQuerySchema,
+  properties: {
+    ...withoutPaging(opportunityListQuerySchema.properties),
+  },
+};
