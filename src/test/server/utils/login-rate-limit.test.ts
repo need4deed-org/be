@@ -83,16 +83,14 @@ describe("login rate limit", () => {
     expect(await attempt(cap, "10.0.0.1")).toBe(429);
   });
 
-  it("blocks an account after 20 failed logins, ignoring case, and only failures count", async () => {
+  it("blocks an account once 20 attempts haven't been released, ignoring case", async () => {
     const cap = createLoginAccountCap();
-    const as = (email: string) => request("10.0.0.1", { email });
-    for (let i = 0; i < 100; i++) {
-      expect(await attempt(cap.check, "10.0.0.1", { email: "a@x.org" })).toBe(
-        200,
-      );
-    }
     for (let i = 0; i < 20; i++) {
-      cap.recordFailure(as(i % 2 ? "A@X.org" : "a@x.org"));
+      expect(
+        await attempt(cap.check, `10.0.0.${i}`, {
+          email: i % 2 ? "A@X.org" : "a@x.org",
+        }),
+      ).toBe(200);
     }
     expect(await attempt(cap.check, "10.0.1.1", { email: "a@x.org" })).toBe(
       429,
@@ -102,10 +100,19 @@ describe("login rate limit", () => {
     );
   });
 
+  it("never blocks attempts that are released (successful or unknown-email logins)", async () => {
+    const cap = createLoginAccountCap();
+    for (let i = 0; i < 100; i++) {
+      expect(await attempt(cap.check, "10.0.0.1", { email: "a@x.org" })).toBe(
+        200,
+      );
+      cap.release(request("10.0.0.1", { email: "a@x.org" }));
+    }
+  });
+
   it("leaves the account cap to the IP cap when there is no email", async () => {
     const cap = createLoginAccountCap();
     for (let i = 0; i < 60; i++) {
-      cap.recordFailure(request("10.0.0.1", {}));
       expect(await attempt(cap.check, "10.0.0.1", {})).toBe(200);
     }
   });

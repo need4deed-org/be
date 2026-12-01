@@ -68,58 +68,70 @@ function createLoginCap(
 export const createLoginIpCap = () =>
   createLoginCap(LOGIN_IP_MAX, LOGIN_WINDOW_MS, clientIp, "rate-limited-ip");
 
-// only failed logins count, so knowing an email can't lock its owner out for long
+// each attempt holds a slot until it turns out not to be a wrong password, so parallel guesses can't slip past
 export function createLoginAccountCap() {
-  const failures = new Map<string, { count: number; startedAt: number }>();
+  const attempts = new Map<string, { count: number; startedAt: number }>();
 
   const current = (key: string, now: number) => {
-    const window = failures.get(key);
+    const window = attempts.get(key);
     if (window && now - window.startedAt < LOGIN_ACCOUNT_WINDOW_MS) {
       return window;
     }
-    failures.delete(key);
+    attempts.delete(key);
     return undefined;
   };
 
-  async function check(request: FastifyRequest, reply: FastifyReply) {
-    const key = loginEmail(request);
-    const now = Date.now();
-    const window = key === undefined ? undefined : current(key, now);
-    if (!window || window.count < LOGIN_ACCOUNT_FAILURES_MAX) {
-      return;
+  const dropExpired = (now: number) => {
+    for (const [key, window] of attempts) {
+      if (now - window.startedAt >= LOGIN_ACCOUNT_WINDOW_MS) {
+        attempts.delete(key);
+      }
     }
-    logger.warn("Login failed: rate-limited-account");
-    return reply
-      .header(
-        "retry-after",
-        Math.ceil((window.startedAt + LOGIN_ACCOUNT_WINDOW_MS - now) / 1000),
-      )
-      .status(429)
-      .send({
-        statusCode: 429,
-        error: "Too Many Requests",
-        message: "Rate limit exceeded",
-      });
-  }
+  };
 
-  function recordFailure(request: FastifyRequest): void {
+  async function check(request: FastifyRequest, reply: FastifyReply) {
     const key = loginEmail(request);
     if (key === undefined) {
       return;
     }
     const now = Date.now();
-    const window = current(key, now);
-    if (window) {
-      window.count += 1;
-      return;
+    let window = current(key, now);
+    if (!window) {
+      if (attempts.size >= LOGIN_MAX_TRACKED) {
+        dropExpired(now);
+      }
+      if (attempts.size >= LOGIN_MAX_TRACKED) {
+        return;
+      }
+      window = { count: 0, startedAt: now };
+      attempts.set(key, window);
     }
-    if (failures.size >= LOGIN_MAX_TRACKED) {
-      failures.delete(failures.keys().next().value!);
+    if (window.count >= LOGIN_ACCOUNT_FAILURES_MAX) {
+      logger.warn("Login failed: rate-limited-account");
+      return reply
+        .header(
+          "retry-after",
+          Math.ceil((window.startedAt + LOGIN_ACCOUNT_WINDOW_MS - now) / 1000),
+        )
+        .status(429)
+        .send({
+          statusCode: 429,
+          error: "Too Many Requests",
+          message: "Rate limit exceeded",
+        });
     }
-    failures.set(key, { count: 1, startedAt: now });
+    window.count += 1;
   }
 
-  return { check, recordFailure };
+  function release(request: FastifyRequest): void {
+    const key = loginEmail(request);
+    const window = key === undefined ? undefined : current(key, Date.now());
+    if (window && window.count > 0) {
+      window.count -= 1;
+    }
+  }
+
+  return { check, release };
 }
 
 export const REGISTER_IP_RATE_LIMIT = {
@@ -130,7 +142,7 @@ export const REGISTER_IP_RATE_LIMIT = {
 };
 
 export const publicFormRateLimit = (form: string) => ({
-  max: 20,
+  max: 60,
   timeWindow: 15 * 60 * 1000,
   keyGenerator: (request: FastifyRequest) => `${form}-ip:${clientIp(request)}`,
   onExceeded: () => logger.warn(`Public form ${form}: rate-limited-ip`),

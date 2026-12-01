@@ -21,14 +21,18 @@ export function isIssuedBeforeCutoff(
 export function isSessionIssuedBeforeCutoff(
   user: Pick<User, "credentialsValidAfter" | "sessionsValidAfter">,
   iat: number | undefined,
+  issuedAtMs?: number,
 ): boolean {
-  return (
-    isIssuedBeforeCutoff(user, iat) ||
-    isIssuedBefore(user.sessionsValidAfter, iat)
-  );
-}
-
-// one second back: tokens carry whole-second iat, and the ones issued right after must still pass
-export function cutoffNow(): Date {
-  return new Date(Date.now() - 1000);
+  if (isIssuedBeforeCutoff(user, iat)) {
+    return true;
+  }
+  const cutoff = user.sessionsValidAfter;
+  if (!cutoff) {
+    return false;
+  }
+  if (typeof issuedAtMs === "number") {
+    return issuedAtMs <= cutoff.getTime();
+  }
+  // tokens from before the ms claim: only an earlier second is surely before the cut-off
+  return typeof iat !== "number" || iat < Math.floor(cutoff.getTime() / 1000);
 }

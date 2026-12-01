@@ -31,7 +31,6 @@ import {
 } from "../schema/user.schema";
 import { ReplyMessage, RoutePrefix } from "../types";
 import {
-  cutoffNow,
   isIssuedBeforeCutoff,
   isSessionIssuedBeforeCutoff,
 } from "../utils/credentials-cutoff";
@@ -65,6 +64,7 @@ async function authRoutes(
 ) {
   const prefixedPath = options.prefix || RoutePrefix.AUTH;
   const loginAccountCap = createLoginAccountCap();
+  await getDummyPasswordHash();
 
   async function issueSessionTokens(
     user: User,
@@ -148,7 +148,7 @@ async function authRoutes(
         if (!user) {
           // same work and answer as a wrong password, so the reply doesn't reveal which emails exist
           await verifyPassword(password, await getDummyPasswordHash());
-          loginAccountCap.recordFailure(request);
+          loginAccountCap.release(request);
           logger.warn("Login failed: unknown-email");
           return reply.status(401).send({ message: "Bad credentials." });
         }
@@ -159,10 +159,10 @@ async function authRoutes(
               () => false,
             );
         if (!passwordMatches) {
-          loginAccountCap.recordFailure(request);
           logger.warn(`Login failed for user ${user.id}: wrong-password`);
           return reply.status(401).send({ message: "Bad credentials." });
         }
+        loginAccountCap.release(request);
 
         if (!user.isActive && !user.deactivatedAt) {
           logger.warn(`Login failed for user ${user.id}: inactive`);
@@ -244,7 +244,7 @@ async function authRoutes(
         clearAuthCookies(reply);
         return reply.status(403).send({ message: "User is not active." });
       }
-      if (isSessionIssuedBeforeCutoff(user, decoded.iat)) {
+      if (isSessionIssuedBeforeCutoff(user, decoded.iat, decoded.ts)) {
         clearAuthCookies(reply);
         throw new BadRequestError("Invalid refresh token.");
       }
@@ -420,7 +420,7 @@ async function authRoutes(
           const { affected } = await tx.update(
             User,
             { id: user.id, password: user.password },
-            { password: hashed, sessionsValidAfter: cutoffNow() },
+            { password: hashed, sessionsValidAfter: new Date() },
           );
           if (!affected) {
             return false;
@@ -472,7 +472,7 @@ async function authRoutes(
       }
 
       const hashed = await hashPassword(newPassword);
-      const cutoff = cutoffNow();
+      const cutoff = new Date();
       await fastify.db.userRepository.manager.transaction(async (tx) => {
         await tx.update(
           User,

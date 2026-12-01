@@ -1,9 +1,43 @@
 import { FastifyInstance } from "fastify";
+import { UserRole } from "need4deed-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import Person from "../../../data/entity/person.entity";
+import User from "../../../data/entity/user.entity";
+import { hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
+import { randomNumericSuffix } from "../../random";
+
+const PASSWORD = "right_password";
 
 describe("Login per-account cap", () => {
   let fastify: FastifyInstance;
+  const suffix = randomNumericSuffix();
+  const personIds: number[] = [];
+
+  async function makeUser(name: string) {
+    const person = await fastify.db.personRepository.save(
+      new Person({ firstName: "Cap", lastName: name }),
+    );
+    personIds.push(person.id);
+    const user = await fastify.db.userRepository.save(
+      new User({
+        email: `cap-${name}-${suffix}@test.need4deed.org`,
+        password: await hashPassword(PASSWORD),
+        role: UserRole.COORDINATOR,
+        isActive: true,
+        personId: person.id,
+      }),
+    );
+    return user.email;
+  }
+
+  const login = (email: string, password: string, i: number) =>
+    fastify.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email, password },
+      remoteAddress: `198.51.100.${i}`,
+    });
 
   beforeAll(async () => {
     fastify = await createServer();
@@ -11,42 +45,44 @@ describe("Login per-account cap", () => {
   });
 
   afterAll(async () => {
+    for (const id of personIds) {
+      await fastify.db.userRepository.delete({ personId: id });
+      await fastify.db.personRepository.delete({ id });
+    }
     await fastify.close();
   });
 
-  it("POST /auth/login blocks an account after 20 failed logins across IPs", async () => {
-    const login = (email: string, i: number) =>
-      fastify.inject({
-        method: "POST",
-        url: "/auth/login",
-        payload: { email, password: "whatever" },
-        remoteAddress: `198.51.100.${i}`,
-      });
-
+  it("blocks an account after 20 wrong passwords across IPs", async () => {
+    const email = await makeUser("guessed");
     for (let i = 0; i < 20; i++) {
-      expect((await login("distributed@example.com", i)).statusCode).not.toBe(
-        429,
-      );
+      expect((await login(email, "wrong", i)).statusCode).toBe(401);
     }
-    const response = await login("distributed@example.com", 20);
+    const response = await login(email, "wrong", 20);
     expect(response.statusCode).toBe(429);
     expect(response.json().message).toBe("Rate limit exceeded");
-    expect((await login("other@example.com", 20)).statusCode).not.toBe(429);
   });
 
-  it("POST /auth/login doesn't count logins rejected per email and IP toward the account", async () => {
-    const attempt = (remoteAddress: string) =>
-      fastify.inject({
-        method: "POST",
-        url: "/auth/login",
-        payload: { email: "victim@example.com", password: "whatever" },
-        remoteAddress,
-      });
-
-    for (let i = 0; i < 30; i++) {
-      await attempt("192.0.2.1");
+  it("doesn't count successful logins or unknown emails", async () => {
+    const email = await makeUser("regular");
+    for (let i = 0; i < 25; i++) {
+      expect((await login(email, PASSWORD, i)).statusCode).toBe(200);
     }
-    expect((await attempt("192.0.2.1")).statusCode).toBe(429);
-    expect((await attempt("192.0.2.3")).statusCode).not.toBe(429);
+    for (let i = 0; i < 25; i++) {
+      expect(
+        (await login(`nobody-${suffix}@example.com`, "x", i)).statusCode,
+      ).toBe(401);
+    }
+  });
+
+  it("holds a slot for every in-flight attempt, so parallel guesses can't pass the cap", async () => {
+    const email = await makeUser("parallel");
+    const statuses = (
+      await Promise.all(
+        Array.from({ length: 30 }, (_, i) => login(email, "wrong", i)),
+      )
+    ).map((res) => res.statusCode);
+
+    expect(statuses.filter((status) => status === 401)).toHaveLength(20);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(10);
   });
 });

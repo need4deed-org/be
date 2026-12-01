@@ -73,7 +73,7 @@ describe("POST /volunteer/legacy", () => {
     arrival.mockRestore();
   });
 
-  it("429s the 21st submission from one IP within the window", async () => {
+  it("429s the 61st submission from one IP within the window", async () => {
     const submit = () =>
       fastify.inject({
         method: "POST",
@@ -82,7 +82,7 @@ describe("POST /volunteer/legacy", () => {
         headers: { "content-type": "application/x-unparsed" },
         payload: "x",
       });
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 60; i++) {
       expect((await submit()).statusCode).not.toBe(429);
     }
     expect((await submit()).statusCode).toBe(429);

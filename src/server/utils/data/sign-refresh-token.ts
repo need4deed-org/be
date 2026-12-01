@@ -10,7 +10,13 @@ export function signRefreshToken(
   { sid, jti }: RefreshSessionIds,
 ): string {
   return fastify.jwt.sign(
-    { ...buildAuthUserPayload(user), type: "refresh", sid, jti },
+    {
+      ...buildAuthUserPayload(user),
+      type: "refresh",
+      sid,
+      jti,
+      ts: Date.now(),
+    },
     { expiresIn: `${REFRESH_LIFESPAN_MS}` },
   );
 }

@@ -209,18 +209,20 @@ describe("auth audit logs: login caps", () => {
 
   it("logs logins rejected by the per-account cap", async () => {
     const email = `auth-audit-account-${randomNumericSuffix()}@example.com`;
+    const capped = await saveUser(fastify, email, "audit_password", true);
     const login = (i: number) =>
       fastify.inject({
         method: "POST",
         url: "/auth/login",
-        payload: { email, password: "audit_password" },
+        payload: { email, password: "wrong_password" },
         remoteAddress: `198.51.100.${i}`,
       });
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 20; i++) {
       await login(i);
     }
     const lines = captureLogs();
-    const response = await login(50);
+    const response = await login(20);
+    await fastify.db.userRepository.delete({ id: capped.id });
     expect(response.statusCode).toBe(429);
     expect(lines()).toContain("Login failed: rate-limited-account");
     expect(lines().join("\n")).not.toContain(email);

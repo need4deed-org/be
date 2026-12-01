@@ -100,7 +100,10 @@ async function jwtPlugin(
       if (!user.isActive) {
         throw new UnauthenticatedError("Account is not active.");
       }
-      if (!rawApiKey && isSessionIssuedBeforeCutoff(user, request.user.iat)) {
+      if (
+        !rawApiKey &&
+        isSessionIssuedBeforeCutoff(user, request.user.iat, request.user.ts)
+      ) {
         throw new UnauthenticatedError("Authorization failed.");
       }
 
@@ -154,7 +157,7 @@ async function jwtPlugin(
         });
         if (
           user?.isActive &&
-          !isSessionIssuedBeforeCutoff(user, request.user.iat)
+          !isSessionIssuedBeforeCutoff(user, request.user.iat, request.user.ts)
         ) {
           request.authUser = user;
         }
