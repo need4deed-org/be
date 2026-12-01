@@ -217,6 +217,7 @@ export default async function personRoutes(
   }>(
     "/",
     {
+      onRequest: [fastify.authenticate({ role: UserRole.COORDINATOR })],
       schema: {
         body: newPersonSchema,
         response: {
@@ -241,7 +242,12 @@ export default async function personRoutes(
       const errors = await validate(newPerson);
       if (errors.length > 0) {
         logger.error(
-          `Person entity validation errors (class-validator): ${JSON.stringify(errors)}`,
+          `Person entity validation errors (class-validator): ${JSON.stringify(
+            errors.map(({ property, constraints }) => ({
+              property,
+              constraints,
+            })),
+          )}`,
         );
         return reply.status(400).send({
           message: "Entity validation failed during creation",
