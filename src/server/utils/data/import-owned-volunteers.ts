@@ -48,6 +48,7 @@ import { isHiddenFromStaff } from "../pii/volunteer-visibility";
 import { FALLBACK_PLZ } from "./get-or-create-submitter-person";
 import { isStaffRole } from "./is-staff-role";
 import { getNeed4deedAgentId } from "./need4deed-agent";
+import { isPlatformPool } from "./platform-pool";
 
 type ExistingPerson = {
   id: number;
@@ -104,6 +105,7 @@ type Lookups = {
   skills: Map<string, number>;
   districts: Map<string, number>;
   opportunities: Map<string, number[]>;
+  need4deedAgentId: number | null;
 };
 
 const key = (value: string) => value.trim().toLowerCase();
@@ -345,7 +347,7 @@ async function loadLookups(
   rows: ApiVolunteerImportRow[],
   emails: string[],
   postcodes: string[],
-): Promise<Lookups> {
+): Promise<Omit<Lookups, "need4deedAgentId">> {
   const titles = (pick: (row: ApiVolunteerImportRow) => string[] | undefined) =>
     uniq(rows.flatMap((row) => (pick(row) ?? []).map(key)));
   const validEmails = emails.filter((email) => isEmail(email));
@@ -558,7 +560,7 @@ function classifyExisting(
     ) {
       return "connected";
     }
-    if (person.ownerAgentId !== null) {
+    if (!isPlatformPool(person.ownerAgentId, lookups.need4deedAgentId)) {
       return { inUse: "volunteer owned by another NGO" };
     }
     return lookups.matchedVolunteerIds.has(person.volunteerId)
@@ -1009,18 +1011,16 @@ export async function importOwnedVolunteers(
     postcode?.trim() ? normalizePostcode(postcode) : "",
   );
 
+  const need4deedAgentId = await getNeed4deedAgentId(request);
   const { report, plans } = await db.volunteerRepository.manager.transaction(
     async (manager) => {
       await manager.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
         "volunteer-import",
       ]);
-      const lookups = await loadLookups(
-        manager,
-        agent.id,
-        rows,
-        emails,
-        postcodes,
-      );
+      const lookups = {
+        ...(await loadLookups(manager, agent.id, rows, emails, postcodes)),
+        need4deedAgentId,
+      };
       const seen = new Set<string>();
       const plans = rows.map((row, index) =>
         planRow(
@@ -1041,12 +1041,7 @@ export async function importOwnedVolunteers(
     },
   );
 
-  const notice = slackNotice(
-    agent,
-    report,
-    plans,
-    await getNeed4deedAgentId(request),
-  );
+  const notice = slackNotice(agent, report, plans, need4deedAgentId);
   if (notice) {
     notify
       .activity(notice)

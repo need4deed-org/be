@@ -17,6 +17,12 @@ vi.mock("../../../../server/utils/data/get-agent-memberships", () => ({
   getActiveAgentMemberships: vi.fn(),
 }));
 
+const NEED4DEED_AGENT_ID = 106;
+
+vi.mock("../../../../server/utils/data/need4deed-agent", () => ({
+  getNeed4deedAgentId: async () => 106,
+}));
+
 vi.mock("../../../../server/utils/data/owned-volunteer-scope", () => ({
   resolveOwnedVolunteerScope: vi.fn(),
 }));
@@ -158,6 +164,31 @@ describe("resolveCallerVisibility", () => {
       expect(query.mock.calls[0][1]).toEqual([
         [42, 43],
         VISIBLE_MATCH_STATUSES,
+        [42, 43],
+      ]);
+    });
+
+    it("gives a member of the need4deed agent no owner rights over the pool (be#1468)", async () => {
+      mockMemberships.mockResolvedValueOnce([
+        { agentId: 42 },
+        { agentId: NEED4DEED_AGENT_ID },
+      ] as unknown as Awaited<ReturnType<typeof getActiveAgentMemberships>>);
+      find.mockResolvedValueOnce([]);
+      query.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+
+      const v = await resolveCallerVisibility(
+        request,
+        makeUser(UserRole.AGENT, 1),
+      );
+
+      expect(sorted(v.agentIds)).toEqual(
+        [42, NEED4DEED_AGENT_ID].sort((a, b) => a - b),
+      );
+      expect(sorted(v.ownerAgentIds)).toEqual([42]);
+      expect(query.mock.calls[0][1][2]).toEqual([42]);
+      expect(query.mock.calls[1][1]).toEqual([
+        expect.arrayContaining([42, NEED4DEED_AGENT_ID]),
+        [42],
       ]);
     });
 
@@ -188,6 +219,7 @@ describe("resolveCallerVisibility", () => {
       expect([...v.personIds]).toEqual([5]);
       expect([...v.agentIds]).toEqual([]);
       expect([...v.opportunityIds]).toEqual([]);
+      expect(v.need4deedAgentId).toBe(NEED4DEED_AGENT_ID);
       expect(find).not.toHaveBeenCalled(); // no member lookup
       expect(query).not.toHaveBeenCalled(); // no opportunity query
     });

@@ -30,6 +30,7 @@ import {
   normalizeVolunteerStatusFilter,
 } from "./get-volunteer-where";
 import { andIntoWhere } from "./merge-into-where";
+import { getNeed4deedAgentId } from "./need4deed-agent";
 import { loadOptionTitles } from "./option-titles";
 import { translateOpportunities } from "./translate-opportunities";
 
@@ -75,7 +76,12 @@ async function findExportVolunteers(
     findAvailabilityDealIds(filter?.availability),
     resolveCommuteFilter(filter, QueryParamsKeys.COMMUTE_OPPORTUNITY_ID),
   ]);
-  const where = getVolunteerWhere(filter, visibility, availabilityDealIds);
+  const where = getVolunteerWhere(
+    filter,
+    visibility,
+    availabilityDealIds,
+    await getNeed4deedAgentId(request),
+  );
   await applyStaffVolunteerScope(request, where);
   if (commute) {
     andIntoWhere(where, "id", volunteerCommuteIdWhere(commute));
