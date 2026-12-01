@@ -1,5 +1,9 @@
 import { FastifyRequest } from "fastify";
-import { EntityTableName, UserRole } from "need4deed-sdk";
+import {
+  AgentMembershipStatus,
+  EntityTableName,
+  UserRole,
+} from "need4deed-sdk";
 import { Equal, FindOptionsWhere, Raw } from "typeorm";
 import Comment from "../../../data/entity/comment.entity";
 import {
@@ -15,7 +19,7 @@ type AgentReadScope = {
   personId: number | null;
   ownerAgentIds: number[];
 };
-type CommentReadScope = "all" | "none" | AgentReadScope;
+export type CommentReadScope = "all" | "none" | AgentReadScope;
 
 export async function resolveCommentReadScope(
   request: FastifyRequest,
@@ -68,7 +72,7 @@ export async function isCommentTargetVisible(
   return !(await findHiddenFromStaff(request, [entityId])).has(entityId);
 }
 
-// NGO members read only comments tagging them on their own volunteers, plus their own: other notes stay staff-only.
+// NGO members read their team's comments and comments tagging them on their own volunteers, plus their own: Need4Deed's notes stay staff-only.
 export function commentReadWhere(
   base: FindOptionsWhere<Comment>,
   { userId, personId, ownerAgentIds }: AgentReadScope,
@@ -98,5 +102,28 @@ export function commentReadWhere(
       { commentReaderPersonId: personId },
     ),
   );
-  return [taggedOnOwned, authored];
+  const teamOnOwned = { ...base };
+  andIntoWhere(teamOnOwned, "entityType", Equal(EntityTableName.VOLUNTEER));
+  andIntoWhere(
+    teamOnOwned,
+    "entityId",
+    Raw(
+      (column) =>
+        `${column} IN (SELECT id FROM volunteer WHERE owner_agent_id = ANY(:commentTeamAgentIds))`,
+      { commentTeamAgentIds: ownerAgentIds },
+    ),
+  );
+  andIntoWhere(
+    teamOnOwned,
+    "userId",
+    Raw(
+      (column) =>
+        `${column} IN (SELECT u.id FROM "user" u JOIN agent_person ap ON ap.person_id = u.person_id WHERE ap.agent_id = ANY(:commentTeamAgentIds) AND ap.status = :commentTeamActive)`,
+      {
+        commentTeamAgentIds: ownerAgentIds,
+        commentTeamActive: AgentMembershipStatus.ACTIVE,
+      },
+    ),
+  );
+  return [taggedOnOwned, teamOnOwned, authored];
 }
