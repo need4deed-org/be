@@ -61,6 +61,7 @@ import {
 import { tryCatch } from "../../../services/utils";
 import { maskPii } from "../pii/mask";
 import { CallerVisibility } from "../pii/visible-persons";
+import { CommentReadScope, commentReadWhere } from "./comment-read-scope";
 import { findVolunteerIdsActiveFromOnetimer } from "./onetimer-active-period";
 
 export { getPostcode } from "../../../data/utils";
@@ -204,14 +205,21 @@ export async function addTranslatedFields(
   }
 }
 
-export async function getVolunteerComments(volunteer: Volunteer) {
+export async function getVolunteerComments(
+  volunteer: Volunteer,
+  readScope: CommentReadScope = "all",
+) {
+  if (readScope === "none") {
+    return [];
+  }
   const commentRepository = getRepository(dataSource, Comment);
   const relations = ["user", "user.person"];
+  const base: FindOptionsWhere<Comment> = {
+    entityType: EntityTableName.VOLUNTEER,
+    entityId: volunteer.id,
+  };
   const comments = await commentRepository.find({
-    where: {
-      entityType: EntityTableName.VOLUNTEER,
-      entityId: volunteer.id,
-    },
+    where: readScope === "all" ? base : commentReadWhere(base, readScope),
     order: { updatedAt: "DESC" },
     relations,
   });
@@ -775,6 +783,7 @@ export async function fetchVolunteerById(
   isoCode: Lang,
   relations: string[],
   maskContext?: CallerVisibility | null,
+  commentReadScope: CommentReadScope = "all",
 ): Promise<ApiVolunteerGet | null> {
   const volunteerRepository = getRepository(dataSource, Volunteer);
 
@@ -793,7 +802,7 @@ export async function fetchVolunteerById(
   const [timedEvents, comments, activeFromOnetimer, linkedAgents] =
     await Promise.all([
       getTimedEvents(volunteer),
-      getVolunteerComments(volunteer),
+      getVolunteerComments(volunteer, commentReadScope),
       findVolunteerIdsActiveFromOnetimer(volunteerRepository.manager, [
         volunteer.id,
       ]),
@@ -802,7 +811,9 @@ export async function fetchVolunteerById(
 
   if (maskContext) {
     maskPii(volunteer, maskContext);
-    maskPii(comments, maskContext);
+    if (commentReadScope === "all") {
+      maskPii(comments, maskContext);
+    }
   }
 
   return {
