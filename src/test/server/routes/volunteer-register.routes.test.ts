@@ -276,6 +276,16 @@ describe("POST /volunteer/register", () => {
       payload,
     });
     expect(removed.statusCode).toBe(200);
+    expect(removed.json().data.leadFrom).toEqual([
+      { id: second.id, title: second.title },
+    ]);
+    expect(removed.json().data.timelineLogs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          content: expect.stringContaining("Lead source remove"),
+        }),
+      ]),
+    );
     expect(
       await dataSource.manager.findBy(VolunteerLeadFrom, { volunteerId }),
     ).toEqual([expect.objectContaining({ leadFromId: second.id })]);

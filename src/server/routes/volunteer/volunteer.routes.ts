@@ -780,6 +780,7 @@ export default async function volunteerRoutes(
           relations,
           await resolveCallerMask(request),
           await resolveCommentReadScope(request),
+          isStaffRole(role),
         );
         if (!data) {
           logger.error(`Failed fetching volunteer (id=${id}) after patch.`);
