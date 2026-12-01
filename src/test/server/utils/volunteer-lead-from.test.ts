@@ -1,3 +1,4 @@
+import { EntityTableName } from "need4deed-sdk";
 import { In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { dataSource } from "../../../data/data-source";
@@ -20,6 +21,11 @@ describe("volunteer lead sources", () => {
   let first: LeadFrom;
   let second: LeadFrom;
   let volunteer: Volunteer;
+  const timelineScope = () => ({
+    targetEntityId: volunteer.id,
+    targetEntityType: EntityTableName.VOLUNTEER,
+    contentEntityType: EntityTableName.LEAD,
+  });
 
   const events = () =>
     dataSource.getRepository(StatisticsEvent).findBy({
@@ -57,7 +63,7 @@ describe("volunteer lead sources", () => {
 
   afterAll(async () => {
     vi.unstubAllEnvs();
-    await dataSource.manager.delete(Timeline, { targetEntityId: volunteer.id });
+    await dataSource.manager.delete(Timeline, timelineScope());
     await dataSource.manager.delete(Volunteer, volunteer.id);
     await dataSource.manager.delete(Deal, volunteer.dealId);
     await dataSource.manager.delete(Person, volunteer.personId);
@@ -99,10 +105,15 @@ describe("volunteer lead sources", () => {
       }),
     ]);
     expect(
-      await dataSource.manager.findBy(Timeline, {
-        targetEntityId: volunteer.id,
-      }),
-    ).toHaveLength(2);
+      (await dataSource.manager.findBy(Timeline, timelineScope())).map(
+        ({ content }) => content,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        `Lead source added "${first.title}" (#${first.id}) by user #1.`,
+        `Lead source corrected from "${first.title}" (#${first.id}) to "${second.title}" (#${second.id}) by user #1.`,
+      ]),
+    );
 
     await changeVolunteerLeadFrom(volunteer.id, 1, [
       { action: "remove", optionId: second.id },

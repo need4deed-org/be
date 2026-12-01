@@ -78,6 +78,8 @@ export async function changeVolunteerLeadFrom(
     if (options.length !== optionIds.length) {
       throw new BadRequestError("Unknown lead source option.");
     }
+    const optionTitles = new Map(options.map(({ id, title }) => [id, title]));
+    const optionLabel = (id: number) => `"${optionTitles.get(id)}" (#${id})`;
 
     const launchAt = getVolunteerLeadFromLaunchAt();
     for (const change of changes) {
@@ -151,19 +153,22 @@ export async function changeVolunteerLeadFrom(
     );
     await manager.insert(
       Timeline,
-      changes.map(({ action, optionId }, index) => ({
+      changes.map((change, index) => ({
         targetEntityType: EntityTableName.VOLUNTEER,
         targetEntityId: volunteerId,
         contentEntityType: EntityTableName.LEAD,
-        contentEntityId: optionId,
+        contentEntityId: change.optionId,
         contentType:
-          action === "add"
+          change.action === "add"
             ? TimedTextType.CREATE
-            : action === "correct"
+            : change.action === "correct"
               ? TimedTextType.UPDATE
               : TimedTextType.REMOVE,
         timestamp: new Date(firstTimestamp + index),
-        content: `Lead source ${action} by user #${actorUserId}.`,
+        content:
+          change.action === "correct"
+            ? `Lead source corrected from ${optionLabel(change.previousOptionId)} to ${optionLabel(change.optionId)} by user #${actorUserId}.`
+            : `Lead source ${change.action === "add" ? "added" : "removed"} ${optionLabel(change.optionId)} by user #${actorUserId}.`,
       })),
     );
   });

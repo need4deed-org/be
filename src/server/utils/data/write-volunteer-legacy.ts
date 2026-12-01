@@ -1,3 +1,4 @@
+import { QueryFailedError } from "typeorm";
 import { DatabaseError } from "../../../config";
 import { dataSource } from "../../../data/data-source";
 import Deal from "../../../data/entity/deal.entity";
@@ -96,9 +97,16 @@ export async function writeVolunteerLegacy(
             await saveVolunteerLeadFrom(leadManager, volunteer, leadId, true);
           }
         });
-      } catch {
+      } catch (error) {
         logger.warn(
-          { volunteerId: volunteer.id },
+          {
+            volunteerId: volunteer.id,
+            errorName: error instanceof Error ? error.name : undefined,
+            databaseCode:
+              error instanceof QueryFailedError
+                ? error.driverError.code
+                : undefined,
+          },
           "Registration saved without lead-source answers or statistics.",
         );
       }
