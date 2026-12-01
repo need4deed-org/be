@@ -6,6 +6,7 @@ import { formatOnetimerDate, getLanguages } from "../../dto/utils";
 import { ACCOMPANY_MATCH_BUILTIN as BUILTIN } from "../builtin-content";
 import { renderEmailWithNote } from "../email-template";
 import { EMAIL_TEMPLATES, EmailTemplateVars } from "../email-templates";
+import { need4deedCc } from "../need4deed-cc";
 import { DEAL_LANGUAGE_LABELS, resolveOrAlert } from "../resolve-or-alert";
 import type { EmailTransport } from "../types";
 
@@ -104,7 +105,7 @@ export async function sendEmailAccompanyMatch(
 
   await email.send({
     to: contactPersonEmail,
-    cc: emailFromContact,
+    cc: await need4deedCc(ov.volunteer, emailFromContact),
     from: emailFromNotify,
     subject,
     ...(text !== undefined ? { text } : {}),

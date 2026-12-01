@@ -29,6 +29,7 @@ import {
   rotateRefreshSession,
 } from "../../../server/utils/data/refresh-session";
 import { signRefreshToken } from "../../../server/utils/data/sign-refresh-token";
+import { signPasswordResetToken } from "../../../services/notify";
 
 describe("refresh-token rotation", () => {
   let fastify: FastifyInstance;
@@ -338,7 +339,7 @@ describe("refresh-token rotation", () => {
       method: "POST",
       url: "/auth/password-reset",
       payload: {
-        token: fastify.jwt.sign({ id: user.id, email, type: "reset" }),
+        token: signPasswordResetToken(fastify.jwt, user),
         newPassword: password,
       },
     });
@@ -349,7 +350,7 @@ describe("refresh-token rotation", () => {
     }
   });
 
-  it("password change revokes all sessions but the caller's", async () => {
+  it("password change revokes every session and hands the caller a new one", async () => {
     const own = await login();
     const other = await login();
     const response = await fastify.inject({
@@ -368,8 +369,10 @@ describe("refresh-token rotation", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect((await session(claims(own).sid)).revokedAt).toBeNull();
+    expect((await session(claims(own).sid)).revokedAt).not.toBeNull();
     expect((await session(claims(other).sid)).revokedAt).not.toBeNull();
+    const fresh = response.cookies.find((c) => c.name === refreshCookieName);
+    expect((await session(claims(fresh!.value).sid)).revokedAt).toBeNull();
   });
 });
 

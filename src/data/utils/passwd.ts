@@ -26,3 +26,13 @@ export async function verifyPassword(
     throw new Error("Could not verify password.");
   }
 }
+
+let dummyPasswordHash: Promise<string> | undefined;
+
+export function getDummyPasswordHash(): Promise<string> {
+  dummyPasswordHash ??= hashPassword(`unused-${Math.random()}`).catch((err) => {
+    dummyPasswordHash = undefined;
+    throw err;
+  });
+  return dummyPasswordHash;
+}

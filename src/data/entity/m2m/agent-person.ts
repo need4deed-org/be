@@ -7,6 +7,7 @@ import {
   ManyToOne,
   PrimaryGeneratedColumn,
 } from "typeorm";
+import { AgentPersonSource } from "../../types";
 import Agent from "../opportunity/agent.entity";
 import Person from "../person.entity";
 
@@ -35,6 +36,9 @@ export default class AgentPerson {
     default: AgentMembershipStatus.ACTIVE,
   })
   status: AgentMembershipStatus;
+
+  @Column({ type: "enum", enum: AgentPersonSource, nullable: true })
+  source: AgentPersonSource | null;
 
   @ManyToOne(() => Agent, (agent) => agent.agentPerson, {
     onDelete: "CASCADE",

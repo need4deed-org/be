@@ -16,6 +16,7 @@ import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
 import { getPostcode, hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
+import { signPasswordResetToken } from "../../../services/notify";
 import { randomNumericSuffix } from "../../random";
 
 const PASSWORD = "test_password";
@@ -139,11 +140,7 @@ describe("admin account actions", () => {
 
   describe("credentials issued before a deactivation", () => {
     function signReset(user: User) {
-      return fastify.jwt.sign({
-        id: user.id,
-        email: user.email,
-        type: "reset",
-      });
+      return signPasswordResetToken(fastify.jwt, user);
     }
 
     function resetPassword(token: string) {
@@ -604,11 +601,7 @@ describe("admin account actions", () => {
     "voids a reset link sent before the account was deleted/deactivated (%s)",
     async (method) => {
       const target = await createAccount(UserRole.COORDINATOR);
-      const token = fastify.jwt.sign({
-        id: target.id,
-        email: target.email,
-        type: "reset",
-      });
+      const token = signPasswordResetToken(fastify.jwt, target);
       await send(
         method,
         method === "DELETE"

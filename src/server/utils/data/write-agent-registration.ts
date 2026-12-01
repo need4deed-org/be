@@ -15,6 +15,7 @@ import AgentPerson from "../../../data/entity/m2m/agent-person";
 import AgentService from "../../../data/entity/m2m/agent-service";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Person from "../../../data/entity/person.entity";
+import { AgentPersonSource } from "../../../data/types";
 import { normalizePostcode } from "../../../data/utils/get-postcode";
 import logger from "../../../logger";
 import { syncAgentDistrictFromPostcode } from "./add-district-to-agent";
@@ -25,6 +26,7 @@ import { getAgentByAddress } from "./get-agent-by-postcode";
 import { isAgentDomainAllowed } from "./is-agent-domain-allowed";
 import { isEmailDomainTrusted } from "./is-trusted-domain";
 import { linkAgentToDomainOrganizationSafely } from "./link-agent-organization";
+import { assertNotNeed4deedWebsite } from "./need4deed-agent";
 
 export interface RegisterAgentResult {
   agentId: number;
@@ -171,6 +173,7 @@ async function createBareAgent(
         )
       : null;
 
+  assertNotNeed4deedWebsite(input.website);
   const newAgent = new Agent({
     title: input.title,
     organizationId: input.organizationId,
@@ -279,6 +282,7 @@ export async function resolveJoinStatus(
   agentId: number,
   registrantEmail: string,
   manager: DataSource | EntityManager = dataSource,
+  exceptPersonId?: number,
 ): Promise<AgentMembershipStatus> {
   const agent = await manager.getRepository(Agent).findOne({
     select: { id: true, engagementStatus: true },
@@ -295,7 +299,12 @@ export async function resolveJoinStatus(
         where: { agentId, status: AgentMembershipStatus.ACTIVE },
         relations: ["person", "person.users"],
       });
-      return members.some((member) => isMemberOnDomain(member, domain));
+      return members.some(
+        (member) =>
+          (exceptPersonId === undefined ||
+            member.personId !== exceptPersonId) &&
+          isMemberOnDomain(member, domain),
+      );
     },
     manager,
   );
@@ -303,9 +312,11 @@ export async function resolveJoinStatus(
   return allowed ? AgentMembershipStatus.ACTIVE : AgentMembershipStatus.PENDING;
 }
 
-// Only ACTIVE members count: a PENDING row is an unreviewed join request, and
-// counting it would let a registrant vouch for their own domain (be#1041).
+// only reviewed ACTIVE members vouch: PENDING rows and memberships made by the anonymous form are not
 function isMemberOnDomain(member: AgentPerson, domain: string): boolean {
+  if (member.source === AgentPersonSource.PUBLIC_FORM) {
+    return false;
+  }
   const suffix = `@${domain}`;
   const personEmail = member.person?.email;
   if (personEmail) {
@@ -385,7 +396,9 @@ function toRegisterAgentError(
   input: ApiAgentRegisterNew,
 ): unknown {
   return classifyRegisterAgentConflict(err) === "organization"
-    ? new BadRequestError(`Organization (id:${input.organizationId}) not found.`)
+    ? new BadRequestError(
+        `Organization (id:${input.organizationId}) not found.`,
+      )
     : err;
 }
 

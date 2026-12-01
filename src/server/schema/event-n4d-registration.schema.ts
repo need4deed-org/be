@@ -32,6 +32,10 @@ export const eventN4DRegistrationPostResponseSchema = responseSchema({
   statusCode: 201,
 });
 
+export const eventN4DRegistrationDeleteResponseSchema = responseSchema({
+  statusCode: 200,
+});
+
 export const eventN4DRegistrationPatchBodySchema = {
   type: "object",
   required: ["attended"],

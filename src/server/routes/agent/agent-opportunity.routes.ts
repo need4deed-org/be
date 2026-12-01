@@ -13,6 +13,7 @@ import { requestLanguage } from "../../utils/data/request-language";
 import { translateOpportunities } from "../../utils/data/translate-opportunities";
 import { maskFields } from "../../utils/pii/mask";
 import { makePiiSerialization } from "../../utils/pii/pre-serialization";
+import { maskMatchesHiddenFromStaff } from "../../utils/pii/volunteer-visibility";
 
 export default async function agentOpportunityRoutes(
   fastify: FastifyInstance,
@@ -67,6 +68,12 @@ export default async function agentOpportunityRoutes(
           maskVolunteerIdentities(opportunity.opportunityVolunteer ?? []);
         }
       }
+      await maskMatchesHiddenFromStaff(
+        request,
+        (agent.opportunity ?? []).flatMap(
+          (opportunity) => opportunity?.opportunityVolunteer ?? [],
+        ),
+      );
 
       return reply.status(200).send({
         message: `Opportunities of the agent (id:${id})`,

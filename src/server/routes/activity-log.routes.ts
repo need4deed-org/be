@@ -4,6 +4,7 @@ import { NotFoundError } from "../../config";
 import { dtoActivityLogEntry } from "../../services/dto/dto-activity-log";
 import { idParamSchema } from "../schema";
 import { ParamsId } from "../types";
+import { assertVolunteerVisible } from "../utils/pii/volunteer-visibility";
 
 export default async function activityLogRoutes(
   fastify: FastifyInstance,
@@ -35,14 +36,21 @@ export default async function activityLogRoutes(
 
       const log = await fastify.db.activityLogRepository.findOne({
         where: { id },
+        relations: { opportunityVolunteer: true },
       });
       if (!log) {
         throw new NotFoundError(`Activity log entry id:${id} not found`);
       }
+      await assertVolunteerVisible(
+        request,
+        log.opportunityVolunteer.volunteerId,
+      );
 
+      const { date, hours } = request.body;
       const updated = await fastify.db.activityLogRepository.save({
         ...log,
-        ...request.body,
+        ...(date !== undefined ? { date } : {}),
+        ...(hours !== undefined ? { hours } : {}),
       });
 
       return reply.status(200).send({
@@ -72,10 +80,15 @@ export default async function activityLogRoutes(
 
       const log = await fastify.db.activityLogRepository.findOne({
         where: { id },
+        relations: { opportunityVolunteer: true },
       });
       if (!log) {
         throw new NotFoundError(`Activity log entry id:${id} not found`);
       }
+      await assertVolunteerVisible(
+        request,
+        log.opportunityVolunteer.volunteerId,
+      );
 
       await fastify.db.activityLogRepository.remove(log);
 

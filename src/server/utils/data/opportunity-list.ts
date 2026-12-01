@@ -9,6 +9,7 @@ import {
   getOpportunityDistrictIdNeedingCentroid,
 } from "../../../services/dto/dto-opportunity";
 import { maskForCaller } from "../pii/pre-serialization";
+import { maskMatchesHiddenFromStaff } from "../pii/volunteer-visibility";
 import { getCategoryToDealHandler } from "./add-category-to-deal";
 import { getDistrictToOpportunityHandler } from "./add-district-to-opp";
 import { isStaffRole } from "./is-staff-role";
@@ -34,11 +35,12 @@ export const opportunityListRelations = [
 export async function loadOpportunityList(
   fastify: FastifyInstance,
   ids: number[],
+  extraRelations: string[] = [],
 ): Promise<Opportunity[]> {
   const loaded = ids.length
     ? await fastify.db.opportunityRepository.find({
         where: { id: In(ids) },
-        relations: opportunityListRelations,
+        relations: [...opportunityListRelations, ...extraRelations],
         relationLoadStrategy: "query",
       })
     : [];
@@ -77,6 +79,12 @@ export async function dtoOpportunityListForCaller(
     `Saving category updates: ${dealUpdates.length}, opportunity updates: ${opportunityUpdates.length}`,
   );
 
+  await maskMatchesHiddenFromStaff(
+    request,
+    opportunities.flatMap(
+      ({ opportunityVolunteer }) => opportunityVolunteer ?? [],
+    ),
+  );
   await translateOpportunities(fastify, opportunities, lang);
   await maskForCaller(request, opportunities);
 

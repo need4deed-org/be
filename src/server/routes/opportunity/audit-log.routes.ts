@@ -3,6 +3,7 @@ import { NotFoundError } from "../../../config";
 import { dtoOpportunityAuditLog } from "../../../services/dto/dto-opportunity-audit-log";
 import { idParamSchema, opportunityAuditLogSchemaGet200 } from "../../schema";
 import { assertAgentMemberOrStaffOr403, assertRoleIn } from "../../utils";
+import { anonymizeHiddenVolunteerLabels } from "../../utils/pii/volunteer-visibility";
 
 export default function opportunityAuditLogRoutes(
   fastify: FastifyInstance,
@@ -39,6 +40,8 @@ export default function opportunityAuditLogRoutes(
         where: { opportunityId: id },
         order: { occurredAt: "DESC", id: "DESC" },
       });
+
+      await anonymizeHiddenVolunteerLabels(request, entries);
 
       return reply.send({
         message: `Profile changes for opportunity ${id}`,

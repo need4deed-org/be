@@ -1,6 +1,7 @@
 import { validate } from "class-validator";
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import { ApiPersonGet, ApiRepresentativePatch, UserRole } from "need4deed-sdk";
+import { FindOptionsWhere } from "typeorm";
 import {
   BadRequestError,
   NotFoundError,
@@ -18,6 +19,10 @@ import { responseErrors } from "../schema/responseErrors";
 import { ParamsId, ReplyData } from "../types";
 import { getAgentPersonRepresentative } from "../utils/data/get-agent-person-representative";
 import { updatePersonAddress } from "../utils/data/update-person-address";
+import {
+  excludeHiddenPersons,
+  isPersonHiddenFromStaff,
+} from "../utils/pii/volunteer-visibility";
 
 export default async function personRoutes(
   fastify: FastifyInstance,
@@ -51,7 +56,9 @@ export default async function personRoutes(
     async (request, reply) => {
       try {
         const personRepository = fastify.db.personRepository;
-        const persons = await personRepository.find();
+        const where: FindOptionsWhere<Person> = {};
+        await excludeHiddenPersons(request, where);
+        const persons = await personRepository.find({ where });
         return { message: "List of persons", data: persons };
       } catch (error) {
         logger.error(`Error fetching persons: ${error}`);
@@ -83,9 +90,13 @@ export default async function personRoutes(
             .send({ message: "Insufficient permissions." });
         }
 
-        const person = await fastify.db.personRepository.findOne({
-          where: { id: parsedPersonId },
-        });
+        const person =
+          user.personId === parsedPersonId ||
+          !(await isPersonHiddenFromStaff(request, parsedPersonId))
+            ? await fastify.db.personRepository.findOne({
+                where: { id: parsedPersonId },
+              })
+            : null;
 
         if (!person) {
           return reply
@@ -124,6 +135,12 @@ export default async function personRoutes(
 
       if (authUser.role !== UserRole.ADMIN && authUser.personId !== personId) {
         throw new UnauthorizedError("Insufficient permissions.");
+      }
+      if (
+        authUser.personId !== personId &&
+        (await isPersonHiddenFromStaff(request, personId))
+      ) {
+        throw new NotFoundError(`Person with id ${personId} not found.`);
       }
 
       const person = await fastify.db.personRepository.findOne({
@@ -200,6 +217,7 @@ export default async function personRoutes(
   }>(
     "/",
     {
+      onRequest: [fastify.authenticate({ role: UserRole.COORDINATOR })],
       schema: {
         body: newPersonSchema,
         response: {
@@ -224,7 +242,12 @@ export default async function personRoutes(
       const errors = await validate(newPerson);
       if (errors.length > 0) {
         logger.error(
-          `Person entity validation errors (class-validator): ${JSON.stringify(errors)}`,
+          `Person entity validation errors (class-validator): ${JSON.stringify(
+            errors.map(({ property, constraints }) => ({
+              property,
+              constraints,
+            })),
+          )}`,
         );
         return reply.status(400).send({
           message: "Entity validation failed during creation",

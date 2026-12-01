@@ -12,7 +12,9 @@ import {
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import { getCallerAgentIds } from "./get-caller-agent-ids";
 import { getLiveSharingAgentIds } from "./live-sharing-agents";
+import { getNeed4deedAgentId } from "./need4deed-agent";
 import { OPEN_OPPORTUNITY_STATUSES } from "./open-opportunity-statuses";
+import { ngoOwnerId } from "./platform-pool";
 
 type Suggestion = Pick<
   ApiOpportunityVolunteerPost,
@@ -20,7 +22,12 @@ type Suggestion = Pick<
 >;
 type OwnedVolunteer = { callerAgentIds: number[]; ownerAgentId: number };
 
-const isInactive = (
+export const AGENT_MATCH_STATUSES = new Set([
+  OpportunityVolunteerStatusType.MATCHED,
+  OpportunityVolunteerStatusType.ACTIVE,
+]);
+
+export const isInactive = (
   agent: Pick<Agent, "engagementStatus"> | null | undefined,
 ) => agent?.engagementStatus === AgentEngagementStatusType.INACTIVE;
 
@@ -28,7 +35,7 @@ async function findOwnedVolunteer(
   request: FastifyRequest,
   volunteerId: number,
 ): Promise<OwnedVolunteer | null> {
-  const [callerAgentIds, volunteer] = await Promise.all([
+  const [callerAgentIds, volunteer, need4deedAgentId] = await Promise.all([
     getCallerAgentIds(request, request.authUser?.personId),
     request.server.db.volunteerRepository.findOne({
       relations: { ownerAgent: true },
@@ -39,9 +46,10 @@ async function findOwnedVolunteer(
       },
       where: { id: volunteerId },
     }),
+    getNeed4deedAgentId(request),
   ]);
-  const ownerAgentId = volunteer?.ownerAgentId;
-  if (!ownerAgentId || !callerAgentIds.includes(ownerAgentId)) {
+  const ownerAgentId = ngoOwnerId(volunteer?.ownerAgentId, need4deedAgentId);
+  if (!volunteer || !ownerAgentId || !callerAgentIds.includes(ownerAgentId)) {
     return null;
   }
   if (isInactive(volunteer.ownerAgent)) {
@@ -85,7 +93,7 @@ async function reachesOpportunity(
   return sharing.includes(ownerAgentId) && sharing.includes(opportunityAgentId);
 }
 
-export async function assertAgentCanSuggest(
+export async function assertAgentCanCreateMatch(
   request: FastifyRequest,
   { opportunityId, volunteerId, status, emailNote }: Suggestion,
 ): Promise<void> {
@@ -102,7 +110,13 @@ export async function assertAgentCanSuggest(
   ) {
     throw new NotFoundError(`Opportunity (id:${opportunityId}) not found.`);
   }
-  if (status !== OpportunityVolunteerStatusType.PENDING) {
+  if (
+    status !== OpportunityVolunteerStatusType.PENDING &&
+    !(
+      opportunity.agentId === owned.ownerAgentId &&
+      AGENT_MATCH_STATUSES.has(status)
+    )
+  ) {
     throw new UnauthorizedError("Permission denied");
   }
   if (emailNote?.trim()) {
