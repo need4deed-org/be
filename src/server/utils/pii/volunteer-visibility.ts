@@ -14,6 +14,7 @@ import {
   getNeed4deedAgentId,
   resolveNeed4deedAgentId,
 } from "../data/need4deed-agent";
+import { ngoOwnerId } from "../data/platform-pool";
 import { resolveCallerMask } from "./pre-serialization";
 import { CallerVisibility } from "./visible-persons";
 
@@ -154,11 +155,15 @@ export function isVolunteerVisible(
   volunteer: VolunteerOwnership,
   visibility: CallerVisibility | null,
 ): boolean {
-  if (!visibility || volunteer.ownerAgentId === null) {
+  const ownerAgentId = ngoOwnerId(
+    volunteer.ownerAgentId,
+    visibility?.need4deedAgentId,
+  );
+  if (!visibility || !ownerAgentId) {
     return true;
   }
   return (
-    visibility.ownerAgentIds.has(volunteer.ownerAgentId) ||
+    visibility.ownerAgentIds.has(ownerAgentId) ||
     (volunteer.personId !== null &&
       visibility.personIds.has(volunteer.personId))
   );

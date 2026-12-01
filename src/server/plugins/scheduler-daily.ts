@@ -5,6 +5,7 @@ import cron from "node-cron";
 import { berlinTimeZone } from "../../config";
 import logger from "../../logger";
 import { activateDueOnetimers } from "../../services/jobs/activate-due-onetimers";
+import { eraseAccompaniedContact } from "../../services/jobs/erase-accompanied-contact";
 import { pruneRefreshSessions } from "../../services/jobs/prune-refresh-sessions";
 import { pruneUnverifiedRegistrations } from "../../services/jobs/prune-unverified-registrations";
 import {
@@ -72,6 +73,10 @@ async function schedulerDailyPlugin(fastify: FastifyInstance): Promise<void> {
                 {
                   name: "pruneRefreshSessions",
                   run: () => pruneRefreshSessions(fastify),
+                },
+                {
+                  name: "eraseAccompaniedContact",
+                  run: () => eraseAccompaniedContact(fastify),
                 },
                 {
                   name: "pruneUnverifiedRegistrations",

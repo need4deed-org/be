@@ -5,7 +5,7 @@ import { buildAuthUserPayload } from "./build-auth-user-payload";
 
 export function signAccessToken(fastify: FastifyInstance, user: User): string {
   return fastify.jwt.sign(
-    { ...buildAuthUserPayload(user), type: "access" },
+    { ...buildAuthUserPayload(user), type: "access", ts: Date.now() },
     { expiresIn: `${ACCESS_LIFESPAN_MS}` },
   );
 }

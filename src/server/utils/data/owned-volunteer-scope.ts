@@ -5,7 +5,9 @@ import { NotFoundError } from "../../../config";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import User from "../../../data/entity/user.entity";
 import { andIntoWhere } from "./merge-into-where";
+import { getNeed4deedAgentId } from "./need4deed-agent";
 import { closedForVolunteersIdWhere } from "./no-match-found";
+import { ngoOwnerId } from "./platform-pool";
 
 export type OwnedVolunteerScope = { volunteerId: number; ownerAgentId: number };
 
@@ -23,10 +25,14 @@ export async function resolveOwnedVolunteerScope(
       select: { id: true, ownerAgentId: true },
       where: { personId: user.personId },
     });
-    if (volunteer?.ownerAgentId) {
+    const ownerAgentId = ngoOwnerId(
+      volunteer?.ownerAgentId,
+      await getNeed4deedAgentId(request),
+    );
+    if (volunteer && ownerAgentId) {
       scope = {
         volunteerId: volunteer.id,
-        ownerAgentId: volunteer.ownerAgentId,
+        ownerAgentId,
       };
     }
   }

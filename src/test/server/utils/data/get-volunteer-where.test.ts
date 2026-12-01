@@ -9,6 +9,8 @@ import {
 import { getVolunteerSearchFragment } from "../../../../server/utils/data/volunteer-search";
 import { CallerVisibility } from "../../../../server/utils/pii/visible-persons";
 
+const NEED4DEED_AGENT_ID = 106;
+
 function visibility(
   personIds: number[],
   ownerAgentIds: number[] = [],
@@ -21,6 +23,7 @@ function visibility(
     agentIds: new Set(),
     matchedAgentIds: new Set(),
     ownerAgentIds: new Set(ownerAgentIds),
+    need4deedAgentId: NEED4DEED_AGENT_ID,
   };
 }
 
@@ -169,11 +172,16 @@ describe("getVolunteerWhere owner scoping (be#1056)", () => {
   });
 
   it("filters a privileged caller by ownerAgent, incl. none and linked volunteers", () => {
-    const where = getVolunteerWhere({ ownerAgent: ["4", "none"] }, null);
+    const where = getVolunteerWhere(
+      { ownerAgent: ["4", "none"] },
+      null,
+      null,
+      NEED4DEED_AGENT_ID,
+    );
     expect(condition(where, "ownerAgentId")).toBeUndefined();
     const owner = condition(where, "id");
     expect(owner?._getSql("Volunteer.id")).toBe(
-      "Volunteer.id IN (SELECT id FROM volunteer WHERE owner_agent_id IS NULL OR owner_agent_id = ANY(:requestedOwners) UNION SELECT volunteer_id FROM volunteer_agent_link WHERE agent_id = ANY(:requestedLinkAgents))",
+      `Volunteer.id IN (SELECT id FROM volunteer WHERE (owner_agent_id IS NULL OR owner_agent_id = ${NEED4DEED_AGENT_ID}) OR owner_agent_id = ANY(:requestedOwners) UNION SELECT volunteer_id FROM volunteer_agent_link WHERE agent_id = ANY(:requestedLinkAgents))`,
     );
     expect(owner?._objectLiteralParameters.requestedOwners).toEqual([4]);
   });
@@ -183,12 +191,24 @@ describe("getVolunteerWhere owner scoping (be#1056)", () => {
     expect(condition(where, "ownerAgentId")).toBeUndefined();
     const scope = condition(where, "id");
     expect(scope?._getSql("Volunteer.id")).toBe(
-      "Volunteer.id IN (SELECT id FROM volunteer WHERE owner_agent_id IS NULL OR owner_agent_id = ANY(:visibleOwners) OR person_id = ANY(:visiblePersons))",
+      `Volunteer.id IN (SELECT id FROM volunteer WHERE (owner_agent_id IS NULL OR owner_agent_id = ${NEED4DEED_AGENT_ID}) OR owner_agent_id = ANY(:visibleOwners) OR person_id = ANY(:visiblePersons))`,
     );
     expect(scope?._objectLiteralParameters).toEqual({
       visibleOwners: [4, 5],
       visiblePersons: [7],
     });
+  });
+
+  it("treats the need4deed agent as the pool, same as none (be#1468)", () => {
+    const where = getVolunteerWhere(
+      { ownerAgent: String(NEED4DEED_AGENT_ID) },
+      null,
+      null,
+      NEED4DEED_AGENT_ID,
+    );
+    expect(condition(where, "id")?._getSql("Volunteer.id")).toContain(
+      `(owner_agent_id IS NULL OR owner_agent_id = ${NEED4DEED_AGENT_ID}) OR`,
+    );
   });
 
   it("ANDs a requested owner with the caller's visibility", () => {

@@ -74,6 +74,7 @@ import {
 } from "../utils/data/get-volunteer-where";
 import { isStaffRole } from "../utils/data/is-staff-role";
 import { mergeIntoWhere } from "../utils/data/merge-into-where";
+import { getNeed4deedAgentId } from "../utils/data/need4deed-agent";
 import { applyVolunteerOpportunityScope } from "../utils/data/owned-volunteer-scope";
 import { translateOpportunities } from "../utils/data/translate-opportunities";
 import {
@@ -825,7 +826,12 @@ export async function volunteerDistrictRoutes(fastify: FastifyInstance) {
         resolveVolunteerVisibility(request),
         findAvailabilityDealIds(filter.availability),
       ]);
-      const where = getVolunteerWhere(filter, visibility, availabilityDealIds);
+      const where = getVolunteerWhere(
+        filter,
+        visibility,
+        availabilityDealIds,
+        await getNeed4deedAgentId(request),
+      );
       await applyStaffVolunteerScope(request, where);
       const [volunteers, districts] = await Promise.all([
         fastify.db.volunteerRepository.find({
@@ -894,7 +900,12 @@ export async function volunteerDistrictRoutes(fastify: FastifyInstance) {
         resolveVolunteerVisibility(request),
         findAvailabilityDealIds(filter.availability),
       ]);
-      const where = getVolunteerWhere(filter, visibility, availabilityDealIds);
+      const where = getVolunteerWhere(
+        filter,
+        visibility,
+        availabilityDealIds,
+        await getNeed4deedAgentId(request),
+      );
       await applyStaffVolunteerScope(request, where);
       const [[volunteers, total], centroids] = await Promise.all([
         fastify.db.volunteerRepository.findAndCount({

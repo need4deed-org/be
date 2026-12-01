@@ -54,6 +54,10 @@ export default class User {
   @IsOptional()
   credentialsValidAfter: Date | null;
 
+  @Column({ type: "timestamptz", nullable: true })
+  @IsOptional()
+  sessionsValidAfter: Date | null;
+
   @Column({ type: "enum", enum: UserRole, default: UserRole.USER })
   @IsEnum(UserRole)
   role: UserRole;

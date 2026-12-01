@@ -107,6 +107,7 @@ declare module "@fastify/jwt" {
           email: string;
           role: UserRole;
           type: "access";
+          ts?: number;
         }
       | {
           id: number;
@@ -115,6 +116,7 @@ declare module "@fastify/jwt" {
           type: "refresh";
           sid: string;
           jti: string;
+          ts?: number;
         }
       | {
           id: number;
@@ -138,6 +140,7 @@ declare module "@fastify/jwt" {
       role: UserRole;
       iat: number;
       exp: number;
+      ts?: number;
     };
   }
 }

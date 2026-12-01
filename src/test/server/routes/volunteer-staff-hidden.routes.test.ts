@@ -242,13 +242,15 @@ describe("NGO-owned volunteers hidden from staff (be#1457)", () => {
       ).toEqual(["linkedToNgo"]);
     });
 
-    it("lists need4deed's own volunteers when staff filter by need4deed's NGO", async () => {
+    it("lists the whole need4deed pool when staff filter by need4deed's NGO", async () => {
       expect(
-        await listOurs(
-          `filter[ownerAgent]=${need4deedAgentId}&filter[search]=${searchTerm}`,
-          "admin",
-        ),
-      ).toEqual(["ownedByNeed4deed"]);
+        (
+          await listOurs(
+            `filter[ownerAgent]=${need4deedAgentId}&filter[search]=${searchTerm}`,
+            "admin",
+          )
+        ).sort(),
+      ).toEqual(["linkedToNgo", "ownedByNeed4deed", "platform"].sort());
     });
 
     it("doesn't find the hidden volunteer by its owner NGO's title", async () => {

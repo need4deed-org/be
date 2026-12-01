@@ -46,9 +46,11 @@ export default async function activityLogRoutes(
         log.opportunityVolunteer.volunteerId,
       );
 
+      const { date, hours } = request.body;
       const updated = await fastify.db.activityLogRepository.save({
         ...log,
-        ...request.body,
+        ...(date !== undefined ? { date } : {}),
+        ...(hours !== undefined ? { hours } : {}),
       });
 
       return reply.status(200).send({

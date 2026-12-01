@@ -13,6 +13,8 @@ import {
 import { getCallerAgentIds } from "./get-caller-agent-ids";
 import { isStaffRole } from "./is-staff-role";
 import { andIntoWhere } from "./merge-into-where";
+import { getNeed4deedAgentId } from "./need4deed-agent";
+import { withoutPlatformAgent } from "./platform-pool";
 
 type AgentReadScope = {
   userId: number;
@@ -34,7 +36,10 @@ export async function resolveCommentReadScope(
   return {
     userId: authUser.id,
     personId: authUser.personId ?? null,
-    ownerAgentIds: await getCallerAgentIds(request, authUser.personId),
+    ownerAgentIds: withoutPlatformAgent(
+      await getCallerAgentIds(request, authUser.personId),
+      await getNeed4deedAgentId(request),
+    ),
   };
 }
 

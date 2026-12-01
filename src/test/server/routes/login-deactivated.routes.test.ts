@@ -73,6 +73,12 @@ describe("POST /auth/login — inactive accounts", () => {
     expect(res.json()).not.toHaveProperty("error");
   });
 
+  it("says nothing about an unverified account without the right password", async () => {
+    const user = await makeUser("unverified-wrong", false);
+
+    expect((await login(user.email, "wrong_password")).statusCode).toBe(401);
+  });
+
   it("keeps the not-active answer for an unverified user", async () => {
     const user = await makeUser("unverified", false);
 

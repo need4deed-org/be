@@ -23,7 +23,7 @@ function replyStub() {
 }
 
 async function attempt(
-  cap: ReturnType<typeof createLoginIpCap>,
+  cap: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>,
   ip: string,
   body?: unknown,
 ) {
@@ -83,23 +83,37 @@ describe("login rate limit", () => {
     expect(await attempt(cap, "10.0.0.1")).toBe(429);
   });
 
-  it("caps an account at 50 per window across IPs, ignoring case", async () => {
+  it("blocks an account once 20 attempts haven't been released, ignoring case", async () => {
     const cap = createLoginAccountCap();
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 20; i++) {
       expect(
-        await attempt(cap, `10.0.0.${i}`, {
+        await attempt(cap.check, `10.0.0.${i}`, {
           email: i % 2 ? "A@X.org" : "a@x.org",
         }),
       ).toBe(200);
     }
-    expect(await attempt(cap, "10.0.1.1", { email: "a@x.org" })).toBe(429);
-    expect(await attempt(cap, "10.0.1.1", { email: "b@x.org" })).toBe(200);
+    expect(await attempt(cap.check, "10.0.1.1", { email: "a@x.org" })).toBe(
+      429,
+    );
+    expect(await attempt(cap.check, "10.0.1.1", { email: "b@x.org" })).toBe(
+      200,
+    );
+  });
+
+  it("never blocks attempts that are released (successful or unknown-email logins)", async () => {
+    const cap = createLoginAccountCap();
+    for (let i = 0; i < 100; i++) {
+      expect(await attempt(cap.check, "10.0.0.1", { email: "a@x.org" })).toBe(
+        200,
+      );
+      cap.release(request("10.0.0.1", { email: "a@x.org" }));
+    }
   });
 
   it("leaves the account cap to the IP cap when there is no email", async () => {
     const cap = createLoginAccountCap();
     for (let i = 0; i < 60; i++) {
-      expect(await attempt(cap, "10.0.0.1", {})).toBe(200);
+      expect(await attempt(cap.check, "10.0.0.1", {})).toBe(200);
     }
   });
 });

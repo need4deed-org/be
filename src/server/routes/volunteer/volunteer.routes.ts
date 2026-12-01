@@ -73,6 +73,7 @@ import {
 } from "../../utils";
 import { resolveCommentReadScope } from "../../utils/data/comment-read-scope";
 import { engagementChangeDetail } from "../../utils/data/engagement-change-detail";
+import { getNeed4deedAgentId } from "../../utils/data/need4deed-agent";
 import { findVolunteerIdsActiveFromOnetimer } from "../../utils/data/onetimer-active-period";
 import { changeVolunteerLeadFrom } from "../../utils/data/volunteer-lead-from";
 import { volunteerListRelations } from "../../utils/data/volunteer-list";
@@ -276,7 +277,12 @@ export default async function volunteerRoutes(
         findAvailabilityDealIds(filter?.availability),
         resolveCommuteFilter(filter, QueryParamsKeys.COMMUTE_OPPORTUNITY_ID),
       ]);
-      const where = getVolunteerWhere(filter, visibility, availabilityDealIds);
+      const where = getVolunteerWhere(
+        filter,
+        visibility,
+        availabilityDealIds,
+        await getNeed4deedAgentId(request),
+      );
       await applyStaffVolunteerScope(request, where);
       if (commute) {
         andIntoWhere(where, "id", volunteerCommuteIdWhere(commute));
