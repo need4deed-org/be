@@ -1,4 +1,4 @@
-import { FastifyInstance, FastifyPluginOptions } from "fastify";
+import { FastifyInstance, FastifyPluginOptions, FastifyRequest } from "fastify";
 import {
   ApiVolunteerGet,
   ApiVolunteerGetList,
@@ -71,6 +71,7 @@ import {
   updateOptionList,
   volunteerCommuteIdWhere,
 } from "../../utils";
+import { resolveCommentReadScope } from "../../utils/data/comment-read-scope";
 import { engagementChangeDetail } from "../../utils/data/engagement-change-detail";
 import { findVolunteerIdsActiveFromOnetimer } from "../../utils/data/onetimer-active-period";
 import { changeVolunteerLeadFrom } from "../../utils/data/volunteer-lead-from";
@@ -81,7 +82,11 @@ import {
   resolveCallerMask,
 } from "../../utils/pii/pre-serialization";
 import {
+  applyStaffVolunteerScope,
   assertVolunteerVisible,
+  isHiddenFromStaff,
+  isNgoOwnedVolunteer,
+  resolveStaffVolunteerScope,
   resolveVolunteerVisibility,
 } from "../../utils/pii/volunteer-visibility";
 import { volunteerDistrictRoutes } from "../district-map.routes";
@@ -98,6 +103,18 @@ import volunteerRegisterRoutes from "./register.routes";
 import volunteerSuggestionRequestRoutes from "./suggestion-request.routes";
 import volunteerOpportunityRoutes from "./volunteer-opportunity.routes";
 import volunteerRecommendedOpportunityRoutes from "./volunteer-recommended-opportunity.routes";
+
+function isAdminOwnerChange(request: FastifyRequest): boolean {
+  const body = request.body as Record<string, unknown> | undefined;
+  return (
+    request.method === "PATCH" &&
+    request.routeOptions.url === `${RoutePrefix.VOLUNTEER}/:id` &&
+    request.authUser?.role === UserRole.ADMIN &&
+    !!body &&
+    Object.keys(body).length === 1 &&
+    "ownerAgentId" in body
+  );
+}
 
 export default async function volunteerRoutes(
   fastify: FastifyInstance,
@@ -118,7 +135,11 @@ export default async function volunteerRoutes(
   fastify.addHook("onRequest", fastify.authenticate());
   fastify.addHook("preHandler", async (request) => {
     const { id } = (request.params ?? {}) as { id?: string };
-    if (id !== undefined && Number.isInteger(Number(id))) {
+    if (
+      id !== undefined &&
+      Number.isInteger(Number(id)) &&
+      !isAdminOwnerChange(request)
+    ) {
       await assertVolunteerVisible(request, Number(id));
     }
   });
@@ -208,6 +229,7 @@ export default async function volunteerRoutes(
         isoCode,
         relations,
         await resolveCallerMask(request),
+        await resolveCommentReadScope(request),
         isStaffRole(request.authUser?.role),
       );
       if (!data) {
@@ -255,6 +277,7 @@ export default async function volunteerRoutes(
         resolveCommuteFilter(filter, QueryParamsKeys.COMMUTE_OPPORTUNITY_ID),
       ]);
       const where = getVolunteerWhere(filter, visibility, availabilityDealIds);
+      await applyStaffVolunteerScope(request, where);
       if (commute) {
         andIntoWhere(where, "id", volunteerCommuteIdWhere(commute));
       }
@@ -328,7 +351,7 @@ export default async function volunteerRoutes(
               message: { type: "string" },
               data: { $ref: "volunteer-api-id#" },
             },
-            required: ["message", "data"],
+            required: ["message"],
           },
           ...responseErrors,
         },
@@ -426,6 +449,15 @@ export default async function volunteerRoutes(
           type: "owner_changed",
           detail: `Owner changed from ${ownerLabel(volunteer.ownerAgentId)} to ${ownerLabel(ownerAgentId)}.`,
         };
+      }
+
+      const staffScope = await resolveStaffVolunteerScope(request);
+      if (
+        staffScope &&
+        !ownerChange &&
+        isHiddenFromStaff(volunteer, staffScope)
+      ) {
+        throw new NotFoundError(`Volunteer (id:${id}) not found.`);
       }
 
       const personData = patchedPersonData
@@ -701,6 +733,14 @@ export default async function volunteerRoutes(
           await alertOnChange(
             async () => snapshotBefore !== (await takeSnapshot()),
             async () => {
+              if (
+                await isNgoOwnedVolunteer(
+                  volunteerRepository.manager,
+                  volunteer.ownerAgentId,
+                )
+              ) {
+                return;
+              }
               const editedName = Object.assign(
                 new Person(),
                 ownPerson,
@@ -714,6 +754,22 @@ export default async function volunteerRoutes(
         }
       }
 
+      if (
+        staffScope &&
+        isHiddenFromStaff(
+          {
+            ownerAgentId: ownerChange
+              ? (ownerAgentId ?? null)
+              : volunteer.ownerAgentId,
+          },
+          staffScope,
+        )
+      ) {
+        return reply
+          .status(200)
+          .send({ message: `Volunteer (id=${id}) patched.` });
+      }
+
       const isoCode = getLanguageCode(request.query.language) || Lang.DE;
       resetCallerMask(request);
 
@@ -723,6 +779,7 @@ export default async function volunteerRoutes(
           isoCode,
           relations,
           await resolveCallerMask(request),
+          await resolveCommentReadScope(request),
         );
         if (!data) {
           logger.error(`Failed fetching volunteer (id=${id}) after patch.`);

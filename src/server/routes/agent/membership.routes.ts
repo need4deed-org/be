@@ -73,6 +73,9 @@ export default async function agentMembershipRoutes(
       }
 
       membership.status = request.body.status;
+      if (membership.status === AgentMembershipStatus.ACTIVE) {
+        membership.source = null;
+      }
       await repo.manager.transaction(async (manager) => {
         await manager.save(membership);
         if (membership.status === AgentMembershipStatus.ACTIVE) {

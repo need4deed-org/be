@@ -249,6 +249,26 @@ describe("POST /volunteer/register", () => {
     expect(
       await dataSource.manager.findBy(VolunteerLeadFrom, { volunteerId }),
     ).toHaveLength(2);
+    vi.stubEnv("VOLUNTEER_LEAD_FROM_LAUNCH_AT", "");
+    try {
+      const unavailable = await fastify.inject({
+        method: "PATCH",
+        url,
+        cookies: staffCookies,
+        payload: {
+          leadFromChanges: [
+            ...payload.leadFromChanges,
+            { action: "add", optionId: first.id },
+          ],
+        },
+      });
+      expect(unavailable.statusCode).toBe(503);
+      expect(
+        await dataSource.manager.findBy(VolunteerLeadFrom, { volunteerId }),
+      ).toHaveLength(2);
+    } finally {
+      vi.unstubAllEnvs();
+    }
     const removed = await fastify.inject({
       method: "PATCH",
       url,

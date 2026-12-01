@@ -11,6 +11,7 @@ import DealTimeslot from "../../../data/entity/m2m/deal-timeslot";
 import Person from "../../../data/entity/person.entity";
 import VolunteerAuditLog from "../../../data/entity/volunteer/volunteer-audit-log.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
+import logger from "../../../logger";
 import { updatePersonAddress } from "./update-person-address";
 import { saveVolunteerLeadFrom } from "./volunteer-lead-from";
 
@@ -88,13 +89,19 @@ export async function writeVolunteerLegacy(
     const leadIds = [...new Set(leads.map(({ id }) => id))].sort(
       (a, b) => a - b,
     );
-    for (const leadId of leadIds) {
-      await saveVolunteerLeadFrom(
-        transactionalEntityManager,
-        volunteer,
-        leadId,
-        true,
-      );
+    if (leadIds.length) {
+      try {
+        await transactionalEntityManager.transaction(async (leadManager) => {
+          for (const leadId of leadIds) {
+            await saveVolunteerLeadFrom(leadManager, volunteer, leadId, true);
+          }
+        });
+      } catch {
+        logger.warn(
+          { volunteerId: volunteer.id },
+          "Registration saved without lead-source answers or statistics.",
+        );
+      }
     }
     if (auditEntry) {
       await transactionalEntityManager.save(

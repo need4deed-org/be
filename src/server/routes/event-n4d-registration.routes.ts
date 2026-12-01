@@ -15,6 +15,7 @@ import EventN4DRegistration from "../../data/entity/event/event-n4d-registration
 import { dtoEventN4DRegistration } from "../../services";
 import {
   eventN4DRegistrationBodySchema,
+  eventN4DRegistrationDeleteResponseSchema,
   eventN4DRegistrationPatchBodySchema,
   eventN4DRegistrationPatchResponseSchema,
   eventN4DRegistrationPostResponseSchema,
@@ -22,6 +23,7 @@ import {
 } from "../schema";
 import { ParamsId, ReplyData, ReplyMessage } from "../types";
 import { findVolunteerIdByEmail } from "../utils/data/find-volunteer-id-by-email";
+import { unlinkVolunteersHiddenFromStaff } from "../utils/data/unlink-hidden-registration-volunteers";
 
 export default async function eventN4DRegistrationRoutes(
   fastify: FastifyInstance,
@@ -112,11 +114,34 @@ export default async function eventN4DRegistrationRoutes(
 
       registration.attended = request.body.attended;
       await repository.save(registration);
+      await unlinkVolunteersHiddenFromStaff(request, [registration]);
 
       return reply.status(200).send({
         message: `Registration id:${id} updated.`,
         data: dtoEventN4DRegistration(registration),
       });
+    },
+  );
+
+  fastify.delete<{ Params: ParamsId; Reply: ReplyMessage }>(
+    "/:id",
+    {
+      preHandler: fastify.authenticate({ role: UserRole.COORDINATOR }),
+      schema: {
+        params: idParamSchema,
+        response: eventN4DRegistrationDeleteResponseSchema,
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.params;
+      const { affected } =
+        await fastify.db.eventN4DRegistrationRepository.delete({ id });
+      if (!affected) {
+        throw new NotFoundError(`Registration (id:${id}) not found.`);
+      }
+      return reply
+        .status(200)
+        .send({ message: `Registration id:${id} deleted.` });
     },
   );
 }

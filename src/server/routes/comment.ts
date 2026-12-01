@@ -1,18 +1,30 @@
 import { validate } from "class-validator";
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
-import { ApiComment, EntityTableName, UserRole } from "need4deed-sdk";
+import {
+  ApiComment,
+  ApiCommentPatch,
+  ApiCommentPost,
+  EntityTableName,
+  UserRole,
+} from "need4deed-sdk";
 import { FindOptionsWhere, In } from "typeorm";
-import { BadRequestError } from "../../config";
+import { BadRequestError, NotFoundError } from "../../config";
 import Comment from "../../data/entity/comment.entity";
 import CommentPerson from "../../data/entity/m2m/comment-person";
 import User from "../../data/entity/user.entity";
 import logger from "../../logger";
 import { commentSerializer } from "../../services";
 import { responseErrors } from "../schema";
+import {
+  commentPatchBodySchema,
+  commentPostBodySchema,
+} from "../schema/comment.schema";
 import { notifyTaggedByEmail, STAFF_ROLES, syncCommentTags } from "../utils";
 import {
   commentReadWhere,
+  isCommentTargetVisible,
   resolveCommentReadScope,
+  staffCommentWhere,
 } from "../utils/data/comment-read-scope";
 
 const COMMENT_READER_ROLES = STAFF_ROLES;
@@ -130,7 +142,9 @@ export default async function commentRoutes(
           ...(commentIdFilter ? { id: In(commentIdFilter) } : {}),
         };
         const where =
-          readScope === "all" ? base : commentReadWhere(base, readScope);
+          readScope === "all"
+            ? await staffCommentWhere(request, base)
+            : commentReadWhere(base, readScope);
         const [comments, count] = await commentRepository.findAndCount({
           where,
           relations: ["user", "user.person", "language", "commentPerson"],
@@ -186,7 +200,7 @@ export default async function commentRoutes(
             : await fastify.db.commentRepository.findOne({
                 where:
                   readScope === "all"
-                    ? { id }
+                    ? await staffCommentWhere(request, { id })
                     : commentReadWhere({ id }, readScope),
                 relations: ["user", "user.person", "language", "commentPerson"],
               });
@@ -210,7 +224,7 @@ export default async function commentRoutes(
     "/",
     {
       schema: {
-        body: { $ref: "Comment#" },
+        body: commentPostBodySchema,
         response: {
           201: {
             type: "object",
@@ -227,14 +241,24 @@ export default async function commentRoutes(
     },
     async (request, reply) => {
       const commentRepository = fastify.db.commentRepository;
-      const { taggedPersonIds, ...body } = request.body as Partial<Comment> & {
-        taggedPersonIds?: number[];
-      };
+      const { text, entityType, entityId, taggedPersonIds } =
+        request.body as ApiCommentPost;
 
       const newComment = commentRepository.create({
-        ...body,
+        text,
+        entityType,
+        entityId,
         user: { id: request.authUser!.id },
       });
+
+      if (
+        !(await isCommentTargetVisible(request, {
+          entityType,
+          entityId,
+        }))
+      ) {
+        throw new NotFoundError(`Volunteer (id:${entityId}) not found.`);
+      }
 
       const errors = await validate(newComment);
       if (errors.length > 0) {
@@ -303,7 +327,7 @@ export default async function commentRoutes(
     "/:id",
     {
       schema: {
-        body: { $ref: "Comment#" },
+        body: commentPatchBodySchema,
         response: {
           200: {
             type: "object",
@@ -333,7 +357,7 @@ export default async function commentRoutes(
           relations: ["user"],
         });
 
-        if (!comment) {
+        if (!comment || !(await isCommentTargetVisible(request, comment))) {
           return reply
             .status(404)
             .send({ message: `Comment id:${id} not found.` });
@@ -347,12 +371,12 @@ export default async function commentRoutes(
             .send({ message: "Insufficient permissions." });
         }
 
-        const { taggedPersonIds, ...patch } =
-          request.body as Partial<Comment> & {
-            taggedPersonIds?: number[];
-          };
+        const { text, taggedPersonIds } = request.body as ApiCommentPatch;
 
-        Object.assign(comment, patch, { updatedAt: new Date() });
+        if (text !== undefined && text !== comment.text) {
+          comment.text = text;
+          comment.updatedAt = new Date();
+        }
 
         const errors = await validate(comment);
         if (errors.length > 0) {
@@ -476,6 +500,15 @@ export default async function commentRoutes(
           message: `No tag found for comment id:${id} on your person.`,
         });
       }
+      const target = await fastify.db.commentRepository.findOne({
+        select: { id: true, entityType: true, entityId: true },
+        where: { id },
+      });
+      if (target && !(await isCommentTargetVisible(request, target))) {
+        return reply
+          .status(404)
+          .send({ message: `Comment id:${id} not found.` });
+      }
 
       cp.readAt = new Date();
       await cpRepository.save(cp);
@@ -529,7 +562,7 @@ export default async function commentRoutes(
           relations: ["user"],
         });
 
-        if (!comment) {
+        if (!comment || !(await isCommentTargetVisible(request, comment))) {
           return reply
             .status(404)
             .send({ message: `Comment id:${id} not found.` });

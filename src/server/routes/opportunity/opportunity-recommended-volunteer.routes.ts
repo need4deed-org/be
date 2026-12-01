@@ -37,7 +37,10 @@ import {
 } from "../../utils/data/recommended-matches";
 import { volunteerListRelations } from "../../utils/data/volunteer-list";
 import { maskPii } from "../../utils/pii/mask";
-import { resolveVolunteerVisibility } from "../../utils/pii/volunteer-visibility";
+import {
+  applyStaffVolunteerScope,
+  resolveVolunteerVisibility,
+} from "../../utils/pii/volunteer-visibility";
 
 export default function opportunityRecommendedVolunteerRoutes(
   fastify: FastifyInstance,
@@ -82,6 +85,7 @@ export default function opportunityRecommendedVolunteerRoutes(
 
       const visibility = await resolveVolunteerVisibility(request);
       const where = getVolunteerWhere(undefined, visibility);
+      await applyStaffVolunteerScope(request, where);
       Object.assign(where, {
         statusEngagement: VolunteerStateEngagementType.AVAILABLE,
         statusType: In(volunteerStatusTypesFor(opportunity.type)),

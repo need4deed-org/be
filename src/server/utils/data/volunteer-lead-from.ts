@@ -4,7 +4,8 @@ import {
   VolunteerLeadFromChange,
 } from "need4deed-sdk";
 import { EntityManager, In } from "typeorm";
-import { BadRequestError } from "../../../config";
+import { BadRequestError, BaseError } from "../../../config";
+import { getVolunteerLeadFromLaunchAt } from "../../../config/constants";
 import { dataSource } from "../../../data/data-source";
 import LeadFrom from "../../../data/entity/lead.entity";
 import StatisticsEvent, {
@@ -78,20 +79,19 @@ export async function changeVolunteerLeadFrom(
       throw new BadRequestError("Unknown lead source option.");
     }
 
-    const cutoff = process.env.VOLUNTEER_LEAD_FROM_LAUNCH_AT;
-    const launchAt = cutoff ? Date.parse(cutoff) : NaN;
-    if (
-      changes.some(({ action }) => action === "add") &&
-      !Number.isFinite(launchAt)
-    ) {
-      throw new Error("VOLUNTEER_LEAD_FROM_LAUNCH_AT must be configured.");
-    }
+    const launchAt = getVolunteerLeadFromLaunchAt();
     for (const change of changes) {
       const { optionId, action } = change;
       if (action !== "remove" && answers.has(optionId)) {
         throw new BadRequestError("Lead source is already saved.");
       }
       if (action === "add") {
+        if (launchAt === undefined) {
+          throw new BaseError(
+            "Adding lead-source answers is temporarily unavailable.",
+            503,
+          );
+        }
         const answer = await saveVolunteerLeadFrom(
           manager,
           volunteer,

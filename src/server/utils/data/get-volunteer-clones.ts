@@ -3,6 +3,8 @@ import { dataSource } from "../../../data/data-source";
 import Person from "../../../data/entity/person.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { getRepository } from "../../../data/utils";
+import { isHiddenFromStaff } from "../pii/volunteer-visibility";
+import { resolveNeed4deedAgentId } from "./need4deed-agent";
 
 export interface VolunteerCloneLookup {
   id: number;
@@ -35,10 +37,15 @@ export async function getVolunteerClones({
     id: Not(id),
   };
 
-  const cloneIds = await volunteerRepository.find({
-    where,
-    select: ["id"],
-  });
+  const [clones, need4deedAgentId] = await Promise.all([
+    volunteerRepository.find({
+      where,
+      select: { id: true, ownerAgentId: true },
+    }),
+    resolveNeed4deedAgentId(dataSource.manager).catch(() => null),
+  ]);
 
-  return cloneIds.map((clone) => clone.id);
+  return clones
+    .filter((clone) => !isHiddenFromStaff(clone, { need4deedAgentId }))
+    .map((clone) => clone.id);
 }

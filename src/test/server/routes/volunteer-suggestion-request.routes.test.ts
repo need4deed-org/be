@@ -329,10 +329,10 @@ describe("POST /volunteer/:id/suggestion-request (be#1317)", () => {
     ).toBe(409);
   });
 
-  it("403s a coordinator, who suggests directly", async () => {
+  it("404s a coordinator on an NGO-owned volunteer", async () => {
     expect(
       (await requestSuggestion("coordinator", "owned", "open")).statusCode,
-    ).toBe(403);
+    ).toBe(404);
   });
 
   describe("comments on owned volunteers", () => {
@@ -421,14 +421,8 @@ describe("POST /volunteer/:id/suggestion-request (be#1317)", () => {
       ).toBe(200);
     });
 
-    it("keeps a coordinator's full view", async () => {
-      expect(await commentIds("coordinator", "owned")).toEqual(
-        expect.arrayContaining([
-          notes.tagged.id,
-          notes.untagged.id,
-          notes.byRequester.id,
-        ]),
-      );
+    it("hides them from a coordinator", async () => {
+      expect(await commentIds("coordinator", "owned")).toEqual([]);
     });
   });
 });

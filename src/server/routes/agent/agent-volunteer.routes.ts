@@ -13,6 +13,7 @@ import {
   shouldMaskInactiveAgentData,
 } from "../../utils";
 import { maskForCaller } from "../../utils/pii/pre-serialization";
+import { maskMatchesHiddenFromStaff } from "../../utils/pii/volunteer-visibility";
 
 export default function agentVolunteerRoutes(
   fastify: FastifyInstance,
@@ -60,6 +61,7 @@ export default function agentVolunteerRoutes(
       if (shouldMaskInactiveAgentData(agent, request.authUser?.role)) {
         maskVolunteerIdentities(volunteers);
       }
+      await maskMatchesHiddenFromStaff(request, volunteers);
 
       const commutes = await loadCommuteRangesForCaller(
         request,

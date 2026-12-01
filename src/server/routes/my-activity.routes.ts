@@ -6,6 +6,7 @@ import {
 } from "../schema/my-activity.schema";
 import { ReplyData } from "../types";
 import { getMyActivity } from "../utils/data/get-my-activity";
+import { getNeed4deedAgentId } from "../utils/data/need4deed-agent";
 
 export default async function myActivityRoutes(
   fastify: FastifyInstance,
@@ -24,6 +25,7 @@ export default async function myActivityRoutes(
       const data = await getMyActivity(
         request.authUser!.id,
         request.query.limit ?? MY_ACTIVITY_DEFAULT_LIMIT,
+        await getNeed4deedAgentId(request),
       );
       return reply.status(200).send({ message: "My recent activity", data });
     },

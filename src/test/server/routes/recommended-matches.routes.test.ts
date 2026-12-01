@@ -358,9 +358,20 @@ describe("recommended matches (be#1184)", () => {
       fluentGerman: false,
     });
 
+    await saveVolunteer("ownedByOtherNgo", {
+      languages: 3,
+      district: true,
+      activity: true,
+      fluentGerman: true,
+    });
+    await fastify.db.volunteerRepository.update(volunteers.ownedByOtherNgo.id, {
+      ownerAgentId: otherAgent.id,
+    });
+
     await link("alreadySuggested", "regular");
     await link("askedElsewhere", "elsewhere");
     await link("best", "elsewhere");
+    await link("ownedByOtherNgo", "elsewhere");
 
     const pwHash = await hashPassword(PASSWORD);
     const roles: Record<Caller, UserRole> = {
@@ -465,6 +476,13 @@ describe("recommended matches (be#1184)", () => {
       expect(ours).not.toContain("notAvailable");
       expect(ours).not.toContain("accompanyingOnly");
       expect(ours).not.toContain("alreadySuggested");
+    });
+
+    it("never recommends another NGO's own volunteer to a coordinator", async () => {
+      const res = await recommend("regular", "coordinator");
+      expect(oursIn(res.json().data, volunteers)).not.toContain(
+        "ownedByOtherNgo",
+      );
     });
 
     it("defaults to 3 results", async () => {
