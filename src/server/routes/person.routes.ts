@@ -217,6 +217,7 @@ export default async function personRoutes(
   }>(
     "/",
     {
+      onRequest: [fastify.authenticate({ role: UserRole.COORDINATOR })],
       schema: {
         body: newPersonSchema,
         response: {
