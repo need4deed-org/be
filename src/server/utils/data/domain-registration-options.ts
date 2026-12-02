@@ -79,13 +79,12 @@ export async function findDomainRegistrationOptions(
 
   const organizations = await findDomainOrganizations(domain);
   const memberAgentIds = await findAgentIdsWithMembersOnDomain(domain);
-  const organizationIds = organizations.map((o) => o.id);
-  if (memberAgentIds.length === 0 && organizationIds.length === 0) {
-    return {
-      domain,
-      organizations: [],
-      agents: [],
-    };
+  const domainOrganizations = organizations.map(({ id, title }) => ({
+    id,
+    title,
+  }));
+  if (memberAgentIds.length === 0) {
+    return { domain, organizations: domainOrganizations, agents: [] };
   }
 
   const agents = await dataSource
@@ -97,22 +96,13 @@ export async function findDomainRegistrationOptions(
     .andWhere("agent.engagementStatus != :inactive", {
       inactive: AgentEngagementStatusType.INACTIVE,
     })
-    .andWhere(
-      new Brackets((qb) => {
-        qb.where("agent.id IN (:...memberAgentIds)", {
-          memberAgentIds: memberAgentIds.length ? memberAgentIds : [0],
-        });
-        qb.orWhere("agent.organizationId IN (:...organizationIds)", {
-          organizationIds: organizationIds.length ? organizationIds : [0],
-        });
-      }),
-    )
+    .andWhere("agent.id IN (:...memberAgentIds)", { memberAgentIds })
     .orderBy("agent.title", "ASC")
     .getMany();
 
   return {
     domain,
-    organizations: organizations.map(({ id, title }) => ({ id, title })),
+    organizations: domainOrganizations,
     agents: agents.map((agent) => {
       const address = serializeAddress(agent.address);
       return {
