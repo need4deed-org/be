@@ -4,6 +4,7 @@ import {
   emailAccompanyMatchManifestUrl,
   emailAccompanyMatchVolunteerManifestUrl,
   emailAccompanyNotFoundManifestUrl,
+  emailAgentAccessManifestUrl,
   emailCgcApplicationManifestUrl,
   emailIntroductionManifestUrl,
   emailNewAccompanyingManifestUrl,
@@ -23,6 +24,7 @@ import {
   ACCOMPANY_MATCH_BUILTIN,
   ACCOMPANY_MATCH_VOLUNTEER_BUILTIN,
   ACCOMPANY_NOT_FOUND_BUILTIN,
+  AGENT_ACCESS_BUILTIN,
   CGC_APPLICATION_BUILTIN,
   INTRODUCTION_BUILTIN,
   NEW_ACCOMPANYING_BUILTIN,
@@ -49,6 +51,7 @@ import {
 } from "./email-template";
 
 const PLACEHOLDERS = {
+  [EmailTemplateName.AGENT_ACCESS]: ["recipientName", "agentTitle", "link"],
   [EmailTemplateName.ACCOMPANY_MATCH]: [
     "contactpersonName",
     "volunteerName",
@@ -188,12 +191,14 @@ const LOCALIZED = {
   ],
   [EmailTemplateName.SUGGESTION_REQUEST]: ["link"],
   [EmailTemplateName.TAGGED]: ["where", "link"],
+  [EmailTemplateName.AGENT_ACCESS]: ["link"],
 } as const satisfies PlaceholderLists;
 
 type SometimesLocalizedPlaceholders = {
   [EmailTemplateName.CGC_APPLICATION]: "volunteerName" | "signature";
   [EmailTemplateName.SUGGESTION_REQUEST]: "recipientName" | "requesterName";
   [EmailTemplateName.TAGGED]: "recipientName" | "authorName";
+  [EmailTemplateName.AGENT_ACCESS]: "recipientName";
 };
 
 const KNOWS_RECIPIENT_LOCALE = new Set<EmailTemplateName>([
@@ -201,6 +206,7 @@ const KNOWS_RECIPIENT_LOCALE = new Set<EmailTemplateName>([
   EmailTemplateName.PASSWORD_RESET,
   EmailTemplateName.SUGGESTION_REQUEST,
   EmailTemplateName.TAGGED,
+  EmailTemplateName.AGENT_ACCESS,
 ]);
 
 type ListedIn<
@@ -244,6 +250,10 @@ const SOURCES: Record<
   [EmailTemplateName.ACCOMPANY_MATCH]: {
     url: emailAccompanyMatchManifestUrl,
     builtin: ACCOMPANY_MATCH_BUILTIN,
+  },
+  [EmailTemplateName.AGENT_ACCESS]: {
+    url: emailAgentAccessManifestUrl,
+    builtin: AGENT_ACCESS_BUILTIN,
   },
   [EmailTemplateName.ACCOMPANY_MATCH_VOLUNTEER]: {
     url: emailAccompanyMatchVolunteerManifestUrl,
