@@ -12,6 +12,7 @@ import { domainOrganizationTitles } from "../../../data/utils/organization-title
 import { serializeAddress } from "../../../services/dto/dto-address";
 import { websiteDomainSql } from "./ensure-domain-organization";
 import { isFreeEmailDomain } from "./free-email-domains";
+import { escapeLikePattern } from "./person-name-ilike";
 
 export interface DomainRegistrationOptions {
   domain: string;
@@ -44,7 +45,7 @@ async function findDomainOrganizations(domain: string) {
 }
 
 async function findAgentIdsWithMembersOnDomain(domain: string) {
-  const suffix = `%@${domain}`;
+  const suffix = `%@${escapeLikePattern(domain)}`;
   const rows = await dataSource
     .getRepository(AgentPerson)
     .createQueryBuilder("membership")
@@ -92,8 +93,7 @@ export async function findDomainRegistrationOptions(
     .createQueryBuilder("agent")
     .leftJoinAndSelect("agent.address", "address")
     .leftJoinAndSelect("address.postcode", "postcode")
-    .where("agent.unclaimed = false")
-    .andWhere("agent.engagementStatus != :inactive", {
+    .where("agent.engagementStatus != :inactive", {
       inactive: AgentEngagementStatusType.INACTIVE,
     })
     .andWhere("agent.id IN (:...memberAgentIds)", { memberAgentIds })

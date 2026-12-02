@@ -553,6 +553,37 @@ describe("/agent/register", () => {
       ]);
     });
 
+    it("lists an unclaimed Einrichtung whose contact is on the domain", async () => {
+      const domain = `unclaimed-${Date.now()}.example.org`;
+      const agent = await makeAgent({
+        title: `Unclaimed ${domain}`,
+        unclaimed: true,
+      });
+      await addMember(agent.id, `contact@${domain}`);
+      const { token } = await makeRegistrant(domain);
+
+      const res = await fastify.inject({
+        url: `/agent/register/domain?token=${token}`,
+      });
+
+      expect(res.json().data.agents).toEqual([
+        expect.objectContaining({ id: agent.id }),
+      ]);
+    });
+
+    it("treats _ in the domain literally", async () => {
+      const stamp = Date.now();
+      const agent = await makeAgent();
+      await addMember(agent.id, `lead@abc-${stamp}.example.org`);
+      const { token } = await makeRegistrant(`a_c-${stamp}.example.org`);
+
+      const res = await fastify.inject({
+        url: `/agent/register/domain?token=${token}`,
+      });
+
+      expect(res.json().data.agents).toEqual([]);
+    });
+
     it("lists nothing for a free email domain", async () => {
       const agent = await makeAgent();
       await addMember(agent.id, `someone-${Date.now()}@gmail.com`);
