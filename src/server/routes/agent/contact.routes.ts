@@ -49,8 +49,10 @@ function notifyAgentAccess(
       },
       agentTitle: agent.title,
     })
-    .catch((error) =>
-      logger.warn(`Agent access email failed (agent ${agent.id}): ${error}`),
+    .catch((error: unknown) =>
+      logger.warn(
+        `Agent access email failed (agent ${agent.id}): ${error instanceof Error ? error.name : typeof error}`,
+      ),
     );
 }
 
@@ -168,8 +170,18 @@ export default function agentContactRoutes(
       );
       notifyAgentAccess(fastify, result, agent);
 
+      const notApplied = result.linkedExistingUser
+        ? Object.entries(request.body)
+            .filter(
+              ([field, value]) =>
+                value !== undefined && field !== "email" && field !== "role",
+            )
+            .map(([field]) => field)
+        : [];
       return reply.status(200).send({
-        message: `Contact (membershipId:${membershipId}) updated.`,
+        message: result.linkedExistingUser
+          ? `Contact linked to an existing NGO user.${notApplied.length ? ` Not applied to their own profile: ${notApplied.join(", ")}.` : ""}`
+          : `Contact (membershipId:${membershipId}) updated.`,
         data: await serializeContactResult(request, result, agent),
       });
     },

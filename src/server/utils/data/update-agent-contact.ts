@@ -15,6 +15,7 @@ import {
   AgentContactResult,
   findExistingAgentUserPerson,
   linkExistingAgentUser,
+  lockPerson,
 } from "./create-agent-contact";
 import {
   createAddress,
@@ -65,17 +66,58 @@ async function upsertContactAddress(
   );
 }
 
-const sameEmail = (
-  a: string | null | undefined,
-  b: string | null | undefined,
-) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
+const PERSON_REFERENCES = [
+  ["agent_person", "person_id"],
+  ["comment_person", "person_id"],
+  ["organization", "person_id"],
+  ["post", "author_id"],
+  ["post_bookmark", "person_id"],
+  ["post_person", "person_id"],
+  ["post_reaction", "person_id"],
+  ["testimonial", "person_id"],
+  ["user", "person_id"],
+  ["volunteer", "person_id"],
+  ["opportunity", "contact_person_id"],
+  ["opportunity", "submitted_by_person_id"],
+] as const;
+
+async function retirePlaceholder(
+  manager: EntityManager,
+  placeholder: Person,
+  existingPerson: Person,
+): Promise<void> {
+  await manager.query(
+    `UPDATE opportunity SET contact_person_id = $2 WHERE contact_person_id = $1`,
+    [placeholder.id, existingPerson.id],
+  );
+  await manager.query(
+    `UPDATE opportunity SET submitted_by_person_id = $2 WHERE submitted_by_person_id = $1`,
+    [placeholder.id, existingPerson.id],
+  );
+  const [{ referenced }]: { referenced: boolean }[] = await manager.query(
+    `SELECT ${PERSON_REFERENCES.map(
+      ([table, column]) =>
+        `EXISTS (SELECT 1 FROM "public"."${table}" WHERE ${column} = $1)`,
+    ).join(" OR ")} AS referenced`,
+    [placeholder.id],
+  );
+  if (referenced) {
+    return;
+  }
+  await getRepository(manager, Person).delete({ id: placeholder.id });
+  if (placeholder.addressId) {
+    await deleteAddressIfUnshared(placeholder.addressId, manager);
+  }
+}
 
 async function linkToExistingUser(
   manager: EntityManager,
   membership: AgentPerson,
+  placeholder: Person,
   existingPerson: Person,
   role: AgentRoleType,
 ): Promise<AgentContactResult> {
+  await lockPerson(manager, existingPerson.id);
   const agentPersonRepository = getRepository(manager, AgentPerson);
   const alreadyMember = await agentPersonRepository.exists({
     where: { agentId: membership.agentId, personId: existingPerson.id, role },
@@ -99,6 +141,7 @@ async function linkToExistingUser(
     existingPerson,
     role,
   );
+  await retirePlaceholder(manager, placeholder, existingPerson);
   return { ...linked, linkedExistingUser: true };
 }
 
@@ -119,15 +162,14 @@ export async function updateAgentContact(
     });
 
     const existingPerson =
-      isStaffRole(callerRole) &&
-      input.email &&
-      !sameEmail(input.email, person.email)
+      isStaffRole(callerRole) && input.email
         ? await findExistingAgentUserPerson(manager, input.email)
         : null;
     if (existingPerson && existingPerson.id !== personId) {
       linked = await linkToExistingUser(
         manager,
         membership,
+        person,
         existingPerson,
         input.role ?? membership.role,
       );

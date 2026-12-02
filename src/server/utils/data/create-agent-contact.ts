@@ -4,7 +4,7 @@ import {
   ApiAgentContactPost,
   UserRole,
 } from "need4deed-sdk";
-import { EntityManager } from "typeorm";
+import { EntityManager, IsNull } from "typeorm";
 import { dataSource } from "../../../data/data-source";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import Person from "../../../data/entity/person.entity";
@@ -30,12 +30,26 @@ export async function findExistingAgentUserPerson(
 
   return getRepository(manager, Person)
     .createQueryBuilder("person")
-    .innerJoinAndSelect("person.users", "users", "users.role = :role", {
-      role: UserRole.AGENT,
-    })
+    .innerJoinAndSelect(
+      "person.users",
+      "users",
+      "users.role = :role AND users.is_active = true",
+      { role: UserRole.AGENT },
+    )
     .where("LOWER(person.email) = :email", { email: normalizedEmail })
     .orWhere("LOWER(users.email) = :email", { email: normalizedEmail })
     .getOne();
+}
+
+export async function lockPerson(
+  manager: EntityManager,
+  personId: number,
+): Promise<void> {
+  await getRepository(manager, Person).findOne({
+    select: { id: true },
+    where: { id: personId },
+    lock: { mode: "pessimistic_write" },
+  });
 }
 
 export async function linkExistingAgentUser(
@@ -44,11 +58,19 @@ export async function linkExistingAgentUser(
   person: Person,
   role: AgentRoleType,
 ): Promise<{ agentPerson: AgentPerson; accessGranted: boolean }> {
+  await lockPerson(manager, person.id);
   const agentPersonRepository = getRepository(manager, AgentPerson);
+  const hadAccess = await agentPersonRepository.exists({
+    where: {
+      agentId,
+      personId: person.id,
+      status: AgentMembershipStatus.ACTIVE,
+      source: IsNull(),
+    },
+  });
   let agentPerson = await agentPersonRepository.findOne({
     where: { agentId, personId: person.id, role },
   });
-  let accessGranted = false;
   if (!agentPerson) {
     agentPerson = await agentPersonRepository.save(
       new AgentPerson({
@@ -58,12 +80,10 @@ export async function linkExistingAgentUser(
         status: AgentMembershipStatus.ACTIVE,
       }),
     );
-    accessGranted = true;
   } else if (
     agentPerson.status === AgentMembershipStatus.PENDING ||
     agentPerson.source
   ) {
-    accessGranted = agentPerson.status !== AgentMembershipStatus.ACTIVE;
     agentPerson.status = AgentMembershipStatus.ACTIVE;
     agentPerson.source = null;
     agentPerson = await agentPersonRepository.save(agentPerson);
@@ -72,7 +92,11 @@ export async function linkExistingAgentUser(
     await claimAgent(agentId, manager);
   }
   agentPerson.person = person;
-  return { agentPerson, accessGranted };
+  return {
+    agentPerson,
+    accessGranted:
+      !hadAccess && agentPerson.status === AgentMembershipStatus.ACTIVE,
+  };
 }
 
 export async function createAgentContact(

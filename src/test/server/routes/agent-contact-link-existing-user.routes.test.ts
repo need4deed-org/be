@@ -1,5 +1,10 @@
 import { FastifyInstance } from "fastify";
-import { AgentMembershipStatus, AgentRoleType, UserRole } from "need4deed-sdk";
+import {
+  AgentMembershipStatus,
+  AgentRoleType,
+  OpportunityType,
+  UserRole,
+} from "need4deed-sdk";
 import { In } from "typeorm";
 import {
   afterAll,
@@ -13,6 +18,7 @@ import {
 import { accessCookieName } from "../../../config/constants";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import Agent from "../../../data/entity/opportunity/agent.entity";
+import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
 import { hashPassword } from "../../../data/utils";
@@ -31,6 +37,7 @@ describe("linking an existing NGO user through an NGO contact (be#1178)", () => 
   let agent: Agent;
   const personIds: number[] = [];
   const agentIds: number[] = [];
+  const opportunityIds: number[] = [];
 
   const login = async (email: string) => {
     const res = await fastify.inject({
@@ -130,6 +137,7 @@ describe("linking an existing NGO user through an NGO contact (be#1178)", () => 
 
   afterAll(async () => {
     vi.restoreAllMocks();
+    await fastify.db.opportunityRepository.delete({ id: In(opportunityIds) });
     await fastify.db.agentPersonRepository.delete({ personId: In(personIds) });
     await fastify.db.userRepository.delete({ personId: In(personIds) });
     await fastify.db.userRepository.delete({ email: mail("coordinator") });
@@ -196,10 +204,9 @@ describe("linking an existing NGO user through an NGO contact (be#1178)", () => 
     expect(await membershipsOf(user.id)).toMatchObject([
       { id: contact.id, status: AgentMembershipStatus.ACTIVE },
     ]);
-    const placeholder = await fastify.db.personRepository.findOneByOrFail({
-      id: contact.personId,
-    });
-    expect(placeholder.email).toBe(mail("placeholder-edited"));
+    expect(
+      await fastify.db.personRepository.existsBy({ id: contact.personId }),
+    ).toBe(false);
     expect(fastify.notify.emailAgentAccess).toHaveBeenCalledTimes(1);
   });
 
@@ -247,6 +254,98 @@ describe("linking an existing NGO user through an NGO contact (be#1178)", () => 
 
     expect(res.json().data.linkedExistingUser).toBe(true);
     expect(fastify.notify.emailAgentAccess).not.toHaveBeenCalled();
+  });
+
+  it("moves the placeholder's opportunity contact onto the user", async () => {
+    const user = await ngoUser("opportunity");
+    const contact = await placeholderContact("opportunity");
+    const opportunity = await fastify.db.opportunityRepository.save(
+      new Opportunity({
+        title: `Contact Link Opportunity ${suffix}`,
+        type: OpportunityType.REGULAR,
+        agentId: agent.id,
+        contactPersonId: contact.personId,
+      }),
+    );
+    opportunityIds.push(opportunity.id);
+
+    await editEmail(contact.id, mail("opportunity"));
+
+    const moved = await fastify.db.opportunityRepository.findOneByOrFail({
+      id: opportunity.id,
+    });
+    expect(moved.contactPersonId).toBe(user.id);
+    expect(
+      await fastify.db.personRepository.existsBy({ id: contact.personId }),
+    ).toBe(false);
+  });
+
+  it("says which typed fields weren't applied to the user's own profile", async () => {
+    await ngoUser("typed");
+    const contact = await placeholderContact("typed");
+    const res = await fastify.inject({
+      method: "PATCH",
+      url: `/agent/${agent.id}/contact/${contact.id}`,
+      cookies: { [accessCookieName]: coordinatorCookie },
+      payload: { email: mail("typed"), phone: "+49 30 1111111" },
+    });
+    expect(res.json().message).toContain("phone");
+  });
+
+  it("doesn't email a user who already had access under another role", async () => {
+    const user = await ngoUser("other-role");
+    await fastify.db.agentPersonRepository.save(
+      new AgentPerson({
+        agentId: agent.id,
+        personId: user.id,
+        role: AgentRoleType.SOCIAL_WORKER,
+        status: AgentMembershipStatus.ACTIVE,
+      }),
+    );
+    const contact = await placeholderContact("other-role");
+
+    const res = await editEmail(contact.id, mail("other-role"));
+
+    expect(res.json().data.linkedExistingUser).toBe(true);
+    expect(fastify.notify.emailAgentAccess).not.toHaveBeenCalled();
+  });
+
+  it("doesn't link a deactivated NGO account", async () => {
+    const user = await ngoUser("inactive");
+    await fastify.db.userRepository.update(
+      { personId: user.id },
+      { isActive: false },
+    );
+    const contact = await placeholderContact("inactive");
+
+    const res = await editEmail(contact.id, mail("inactive"));
+
+    expect(res.json().data).toMatchObject({
+      id: contact.id,
+      linkedExistingUser: false,
+    });
+  });
+
+  it("links a placeholder that already carries the user's email when it's saved again", async () => {
+    const user = await ngoUser("same-email");
+    const person = await savePerson(
+      "Same email placeholder",
+      mail("same-email"),
+    );
+    const contact = await fastify.db.agentPersonRepository.save(
+      new AgentPerson({
+        agentId: agent.id,
+        personId: person.id,
+        role: AgentRoleType.VOLUNTEER_COORDINATOR,
+      }),
+    );
+
+    const res = await editEmail(contact.id, mail("same-email"));
+
+    expect(res.json().data).toMatchObject({
+      linkedExistingUser: true,
+      person: { id: user.id },
+    });
   });
 
   it("only overwrites the email when it belongs to a non-NGO user", async () => {
