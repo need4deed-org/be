@@ -88,6 +88,7 @@ import {
   addComments2Entity,
   alertOnChange,
   andIntoWhere,
+  areAgentsInSameGroup,
   assertAgentMemberOrStaffOr403,
   assertAgentOwnsOpportunity,
   assertAppointmentNotTooSoon,
@@ -109,6 +110,7 @@ import {
   intersectAgentIds,
   isActiveAgentMember,
   isAgentAdminInGroupScope,
+  isAgentInGroup,
   isAgentInGroupScope,
   isStaffRole,
   parseAgentIdsFilter,
@@ -335,11 +337,6 @@ export default async function opportunityRoutes(
     async (request, reply) => {
       if (request.authUser?.role !== UserRole.AGENT) {
         throw new UnauthorizedError();
-      }
-      if ((await resolveGroupCoordinatorScope(request)) !== null) {
-        return reply
-          .status(200)
-          .send({ message: "Other opportunities.", data: [], count: 0 });
       }
       const [skip, take] = getSkipTake({
         page: request.query.page,
@@ -784,12 +781,23 @@ export default async function opportunityRoutes(
         const agentBody = body.agent as { id?: number } | undefined;
         if (
           agentBody?.id !== undefined &&
-          agentBody.id !== opportunity.agentId &&
-          !isAgentInGroupScope(groupScope, agentBody.id)
+          agentBody.id !== opportunity.agentId
         ) {
-          throw new UnauthorizedError(
-            "Group coordinators can only move an opportunity within their group.",
-          );
+          const isGroupOpp = isAgentInGroup(groupScope, opportunity.agentId);
+          const canMove = isGroupOpp
+            ? areAgentsInSameGroup(
+                groupScope,
+                opportunity.agentId,
+                agentBody.id,
+              )
+            : groupScope.ownAgentIds.includes(agentBody.id);
+          if (!canMove) {
+            throw new UnauthorizedError(
+              isGroupOpp
+                ? "Group coordinators can only move an opportunity within their group."
+                : "Agents can only move an opportunity to another NGO they belong to.",
+            );
+          }
         }
       } else if (role === UserRole.AGENT) {
         if (!(await isActiveAgentMember(request, opportunity.agentId))) {
@@ -1386,7 +1394,14 @@ export default async function opportunityRoutes(
         throw new NotFoundError(`Opportunity (id:${id}) not found.`);
       }
       if (groupScope !== null) {
-        if (!isAgentInGroupScope(groupScope, opportunity.agentId)) {
+        if (!isAgentInGroup(groupScope, opportunity.agentId)) {
+          if (
+            opportunity.agentId !== null &&
+            opportunity.agentId !== undefined &&
+            groupScope.ownAgentIds.includes(opportunity.agentId)
+          ) {
+            throw new UnauthorizedError("Permission denied");
+          }
           throw new NotFoundError(`Opportunity (id:${id}) not found.`);
         }
         if (!isAgentAdminInGroupScope(groupScope, opportunity.agentId)) {

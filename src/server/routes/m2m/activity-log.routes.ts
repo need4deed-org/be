@@ -9,10 +9,6 @@ import {
 import { idParamSchema } from "../../schema";
 import { ParamsId } from "../../types";
 import { assertAgentOwnsOpportunity } from "../../utils/data/assert-agent-owns-opportunity";
-import {
-  isAgentInGroupScope,
-  resolveGroupCoordinatorScope,
-} from "../../utils/data/group-scope";
 import { isStaffRole } from "../../utils/data/is-staff-role";
 import { assertVolunteerVisible } from "../../utils/pii/volunteer-visibility";
 
@@ -23,8 +19,7 @@ async function assertCanAccessMatchLog(
   access: "read" | "write",
 ): Promise<void> {
   const { role, personId } = request.authUser ?? {};
-  const groupScope = await resolveGroupCoordinatorScope(request);
-  const isStaff = isStaffRole(role) && groupScope === null;
+  const isStaff = isStaffRole(role);
   const ov = await fastify.db.opportunityVolunteerRepository.findOne({
     where: { id },
     ...(isStaff
@@ -35,19 +30,13 @@ async function assertCanAccessMatchLog(
             id: true,
             opportunityId: true,
             opportunity: { id: true, agentId: true },
-            volunteer: { id: true, personId: true, ownerAgentId: true },
+            volunteer: { id: true, personId: true },
           },
         }),
   });
   const notFound = new NotFoundError(`OpportunityVolunteer id:${id} not found`);
   if (!ov) {
     throw notFound;
-  }
-  if (groupScope !== null) {
-    if (!isAgentInGroupScope(groupScope, ov.opportunity?.agentId)) {
-      throw notFound;
-    }
-    return;
   }
   if (isStaff) {
     await assertVolunteerVisible(request, ov.volunteerId);

@@ -22,6 +22,7 @@ import {
   assertRoleIn,
   commuteOf,
   getVolunteerWhere,
+  isAgentInGroup,
   loadCommuteRangesForCaller,
   resolveGroupCoordinatorScope,
 } from "../../utils";
@@ -93,17 +94,18 @@ export default function opportunityRecommendedVolunteerRoutes(
         visibility,
         null,
         visibility?.need4deedAgentId ?? null,
-        groupScope?.agentIds ?? null,
       );
       await applyStaffVolunteerScope(request, where);
       Object.assign(where, {
         statusEngagement: VolunteerStateEngagementType.AVAILABLE,
         statusType: In(volunteerStatusTypesFor(opportunity.type)),
       });
+      const isGroupOpportunity =
+        groupScope !== null && isAgentInGroup(groupScope, opportunity.agentId);
       andIntoWhere(
         where,
         "id",
-        request.authUser?.role === UserRole.AGENT && groupScope === null
+        request.authUser?.role === UserRole.AGENT && !isGroupOpportunity
           ? Raw(
               (column) =>
                 `${column} NOT IN (SELECT volunteer_id FROM opportunity_volunteer)`,

@@ -63,7 +63,8 @@ import {
   getVolunteerSelfEditNotificationText,
   getVolunteerWhere,
   isAgentAdminInGroupScope,
-  isCoordinatorOrGroupCoordinator,
+  isAgentInGroup,
+  isStaffRole,
   normalizeVolunteerStatusFilter,
   patchEntity,
   patchOrReplaceAddress,
@@ -272,25 +273,18 @@ export default async function volunteerRoutes(
       assertCommuteFilterAccess(filter, request.authUser?.role);
       const [skip, take] = getSkipTake({ page, limit });
 
-      const [
-        visibility,
-        groupScope,
-        availabilityDealIds,
-        commute,
-        need4deedAgentId,
-      ] = await Promise.all([
-        resolveVolunteerVisibility(request),
-        resolveGroupCoordinatorScope(request),
-        findAvailabilityDealIds(filter?.availability),
-        resolveCommuteFilter(filter, QueryParamsKeys.COMMUTE_OPPORTUNITY_ID),
-        getNeed4deedAgentId(request),
-      ]);
+      const [visibility, availabilityDealIds, commute, need4deedAgentId] =
+        await Promise.all([
+          resolveVolunteerVisibility(request),
+          findAvailabilityDealIds(filter?.availability),
+          resolveCommuteFilter(filter, QueryParamsKeys.COMMUTE_OPPORTUNITY_ID),
+          getNeed4deedAgentId(request),
+        ]);
       const where = getVolunteerWhere(
         filter,
         visibility,
         availabilityDealIds,
         need4deedAgentId,
-        groupScope?.agentIds ?? null,
       );
       await applyStaffVolunteerScope(request, where);
       if (commute) {
@@ -390,7 +384,11 @@ export default async function volunteerRoutes(
         request.authUser?.personId !== undefined &&
         request.authUser?.personId !== null &&
         request.authUser.personId === volunteer.personId;
-      if (!(await isCoordinatorOrGroupCoordinator(request)) && !isSelf) {
+      const groupScope = await resolveGroupCoordinatorScope(request);
+      const canEditAsGroup =
+        groupScope !== null &&
+        isAgentInGroup(groupScope, volunteer.ownerAgentId);
+      if (!isStaffRole(role) && !canEditAsGroup && !isSelf) {
         throw new UnauthorizedError();
       }
 

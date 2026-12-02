@@ -197,9 +197,7 @@ export default async function volunteerDocRoutes(
 
   fastify.get(
     "/download",
-    {
-      onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }),
-    },
+    { onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }) },
     async (request, reply) => {
       const { url } = request.query as { url: string };
       const fileName = "test_pdf.pdf";
@@ -275,7 +273,7 @@ export default async function volunteerDocRoutes(
     }>(
       "/s3-upload-mock",
       {
-        onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }),
+        preHandler: fastify.authenticate({ role: UserRole.COORDINATOR }),
       },
       async (request, reply) => {
         await new Promise((resolve) => setTimeout(resolve, 2000));

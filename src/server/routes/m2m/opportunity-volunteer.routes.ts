@@ -29,6 +29,8 @@ import { idParamSchema, responseSchema } from "../../schema";
 import { ParamsId, ReplyMessage } from "../../types";
 import {
   AGENT_MATCH_STATUSES,
+  AGENT_REMOVABLE_STATUSES,
+  AGENT_SETTABLE_STATUSES,
   assertAgentCanCreateMatch,
   isInactive,
   isOwnersPendingSuggestion,
@@ -36,8 +38,7 @@ import {
 import { agentOwnsOpportunity } from "../../utils/data/assert-agent-owns-opportunity";
 import { addTranslatedFields } from "../../utils/data/for-routes";
 import {
-  GroupCoordinatorScope,
-  isAgentInGroupScope,
+  areAgentsInSameGroup,
   resolveGroupCoordinatorScope,
 } from "../../utils/data/group-scope";
 import { isStaffRole } from "../../utils/data/is-staff-role";
@@ -45,7 +46,6 @@ import {
   claimEmailCommunication,
   removeUnsentEmailLog,
 } from "../../utils/data/log-email-communication";
-import { OPEN_OPPORTUNITY_STATUSES } from "../../utils/data/open-opportunity-statuses";
 import { deleteMatch } from "../../utils/data/sync-volunteer-engagement";
 import {
   assertNotHiddenFromStaff,
@@ -269,73 +269,9 @@ async function deliverMatchEmail(
   }
 }
 
-const AGENT_SETTABLE_STATUSES = new Set([
-  OpportunityVolunteerStatusType.ACTIVE,
-  OpportunityVolunteerStatusType.PAST,
-]);
-const AGENT_REMOVABLE_STATUSES = new Set([
-  OpportunityVolunteerStatusType.PENDING,
-  OpportunityVolunteerStatusType.MATCHED,
-  OpportunityVolunteerStatusType.ACTIVE,
-]);
-
 function assertCoordinator(request: FastifyRequest): void {
   if (!isStaffRole(request.authUser?.role)) {
     throw new UnauthorizedError("Permission denied");
-  }
-}
-
-async function assertGroupCanCreateMatch(
-  fastify: FastifyInstance,
-  groupScope: GroupCoordinatorScope,
-  {
-    opportunityId,
-    volunteerId,
-    status,
-    emailNote,
-  }: ApiOpportunityVolunteerPost,
-): Promise<void> {
-  const [opportunity, volunteer] = await Promise.all([
-    fastify.db.opportunityRepository.findOne({
-      relations: { agent: true },
-      select: {
-        id: true,
-        agentId: true,
-        status: true,
-        agent: { id: true, engagementStatus: true },
-      },
-      where: { id: opportunityId },
-    }),
-    fastify.db.volunteerRepository.findOne({
-      relations: { ownerAgent: true },
-      select: {
-        id: true,
-        ownerAgentId: true,
-        ownerAgent: { id: true, engagementStatus: true },
-      },
-      where: { id: volunteerId },
-    }),
-  ]);
-  if (!opportunity || !isAgentInGroupScope(groupScope, opportunity.agentId)) {
-    throw new NotFoundError(`Opportunity (id:${opportunityId}) not found.`);
-  }
-  if (!volunteer || !isAgentInGroupScope(groupScope, volunteer.ownerAgentId)) {
-    throw new NotFoundError(`Volunteer (id:${volunteerId}) not found.`);
-  }
-  if (isInactive(opportunity.agent) || isInactive(volunteer.ownerAgent)) {
-    throw new UnauthorizedError("This NGO is inactive.");
-  }
-  if (
-    status !== OpportunityVolunteerStatusType.PENDING &&
-    !AGENT_MATCH_STATUSES.has(status)
-  ) {
-    throw new UnauthorizedError("Permission denied");
-  }
-  if (emailNote?.trim()) {
-    throw new BadRequestError("emailNote is only available to coordinators.");
-  }
-  if (!OPEN_OPPORTUNITY_STATUSES.includes(opportunity.status)) {
-    throw new BadRequestError("Opportunity is no longer open.");
   }
 }
 
@@ -380,7 +316,14 @@ async function assertCanChangeMatch(
       select: { id: true, ownerAgentId: true },
       where: { id: ov.volunteerId },
     });
-    if (volunteer && isAgentInGroupScope(groupScope, volunteer.ownerAgentId)) {
+    if (
+      volunteer &&
+      areAgentsInSameGroup(
+        groupScope,
+        opportunity?.agentId,
+        volunteer.ownerAgentId,
+      )
+    ) {
       return;
     }
   }
@@ -424,10 +367,7 @@ export default async function m2mOpportunityVolunteerRoutes(
       const { emailNote, ...body } = request.body;
       const { opportunityId, volunteerId } = body;
 
-      const groupScope = await resolveGroupCoordinatorScope(request);
-      if (groupScope !== null) {
-        await assertGroupCanCreateMatch(fastify, groupScope, request.body);
-      } else if (request.authUser?.role === UserRole.AGENT) {
+      if (request.authUser?.role === UserRole.AGENT) {
         await assertAgentCanCreateMatch(request, request.body);
       } else {
         await assertNotHiddenFromStaff(request, volunteerId);

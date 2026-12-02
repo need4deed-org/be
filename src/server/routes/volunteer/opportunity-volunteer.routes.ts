@@ -21,9 +21,13 @@ import {
   responseSchema,
 } from "../../schema";
 import {
+  AGENT_MATCH_STATUSES,
+  AGENT_REMOVABLE_STATUSES,
+  AGENT_SETTABLE_STATUSES,
+  areAgentsInSameGroup,
   assertCoordinatorOrGroupCoordinator,
   commuteFor,
-  isAgentInGroupScope,
+  isAgentInGroup,
   isInactive,
   loadCommuteRangesForCaller,
 } from "../../utils";
@@ -130,7 +134,7 @@ export default function volunteerOpportunityVolunteerRoutes(
         where: { id: m2mId },
         relations:
           groupScope !== null
-            ? ["opportunity", "opportunity.agent"]
+            ? ["opportunity", "opportunity.agent", "volunteer"]
             : ["opportunity"],
       });
 
@@ -138,12 +142,26 @@ export default function volunteerOpportunityVolunteerRoutes(
         !opportunity ||
         (groupScope !== null &&
           (opportunity.volunteerId !== volunteerId ||
-            !isAgentInGroupScope(groupScope, opportunity.opportunity?.agentId)))
+            !isAgentInGroup(groupScope, opportunity.opportunity?.agentId)))
       ) {
         throw new NotFoundError(msg404(m2mId, volunteerId));
       }
-      if (groupScope !== null && isInactive(opportunity.opportunity?.agent)) {
-        throw new UnauthorizedError("This NGO is inactive.");
+      if (groupScope !== null) {
+        if (isInactive(opportunity.opportunity?.agent)) {
+          throw new UnauthorizedError("This NGO is inactive.");
+        }
+        const inSameGroup = areAgentsInSameGroup(
+          groupScope,
+          opportunity.opportunity?.agentId,
+          opportunity.volunteer?.ownerAgentId,
+        );
+        if (
+          !inSameGroup &&
+          (!AGENT_SETTABLE_STATUSES.has(request.body.status) ||
+            !AGENT_MATCH_STATUSES.has(opportunity.status))
+        ) {
+          throw new UnauthorizedError("Permission denied");
+        }
       }
 
       opportunityVolunteerRepository.merge(opportunity, request.body);
@@ -199,19 +217,31 @@ export default function volunteerOpportunityVolunteerRoutes(
       const opportunity = await opportunityVolunteerRepository.findOne({
         where: { id: m2mId },
         relations:
-          groupScope !== null ? ["opportunity", "opportunity.agent"] : [],
+          groupScope !== null
+            ? ["opportunity", "opportunity.agent", "volunteer"]
+            : [],
       });
 
       if (
         !opportunity ||
         (groupScope !== null &&
           (opportunity.volunteerId !== volunteerId ||
-            !isAgentInGroupScope(groupScope, opportunity.opportunity?.agentId)))
+            !isAgentInGroup(groupScope, opportunity.opportunity?.agentId)))
       ) {
         throw new NotFoundError(msg404(m2mId, volunteerId));
       }
-      if (groupScope !== null && isInactive(opportunity.opportunity?.agent)) {
-        throw new UnauthorizedError("This NGO is inactive.");
+      if (groupScope !== null) {
+        if (isInactive(opportunity.opportunity?.agent)) {
+          throw new UnauthorizedError("This NGO is inactive.");
+        }
+        const inSameGroup = areAgentsInSameGroup(
+          groupScope,
+          opportunity.opportunity?.agentId,
+          opportunity.volunteer?.ownerAgentId,
+        );
+        if (!inSameGroup && !AGENT_REMOVABLE_STATUSES.has(opportunity.status)) {
+          throw new UnauthorizedError("Permission denied");
+        }
       }
 
       await deleteMatch(

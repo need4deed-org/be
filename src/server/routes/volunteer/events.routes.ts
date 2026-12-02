@@ -21,7 +21,7 @@ export default async function volunteerEventsRoutes(
   }>(
     "/",
     {
-      onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }),
+      preHandler: fastify.authenticate({ role: UserRole.COORDINATOR }),
       schema: {
         params: idParamSchema,
         querystring: langQuerySchema,

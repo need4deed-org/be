@@ -1,8 +1,10 @@
 import { FastifyRequest } from "fastify";
-import { UserRole } from "need4deed-sdk";
+import { AgentMembershipStatus, AgentRoleType, UserRole } from "need4deed-sdk";
 import { NotFoundError, UnauthorizedError } from "../../../config";
 import { getCallerAgentIds } from "./get-caller-agent-ids";
 import {
+  isAgentAdminInGroupScope,
+  isAgentInGroup,
   isAgentInGroupScope,
   resolveGroupCoordinatorScope,
 } from "./group-scope";
@@ -62,6 +64,26 @@ export async function assertAgentMemberOrStaffOr403(
   if (!(await isAgentMemberOrStaff(request, agentId))) {
     throw new UnauthorizedError(message);
   }
+}
+
+export async function isAgentManager(
+  request: FastifyRequest,
+  agentId: number,
+): Promise<boolean> {
+  const personId = request.authUser?.personId;
+  if (!personId) {
+    return false;
+  }
+  const groupScope = await resolveGroupCoordinatorScope(request);
+  if (groupScope !== null && isAgentInGroup(groupScope, agentId)) {
+    return isAgentAdminInGroupScope(groupScope, agentId);
+  }
+  return request.server.db.agentPersonRepository.existsBy({
+    agentId,
+    personId,
+    status: AgentMembershipStatus.ACTIVE,
+    role: AgentRoleType.MANAGER,
+  });
 }
 
 export async function assertAgentMemberOrStaffOr404(

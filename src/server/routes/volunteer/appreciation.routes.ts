@@ -5,11 +5,15 @@ import {
   UserRole,
 } from "need4deed-sdk";
 import { FindOptionsWhere } from "typeorm";
-import { UnauthorizedError } from "../../../config";
+import { NotFoundError, UnauthorizedError } from "../../../config";
 import Appreciation from "../../../data/entity/volunteer/appreciation.entity";
 import { dtoAppreciation } from "../../../services/dto/dto-appreciation";
 import { idParamSchema, responseErrors } from "../../schema";
-import { resolveGroupCoordinatorScope } from "../../utils";
+import {
+  isAgentInGroup,
+  isInactive,
+  resolveGroupCoordinatorScope,
+} from "../../utils";
 import {
   agentAppreciationWhere,
   assertAgentCanAppreciate,
@@ -51,8 +55,26 @@ export default function volunteerAppreciationRoutes(
       const volunteerId = Number(request.params.id);
 
       const groupScope = await resolveGroupCoordinatorScope(request);
+      let isActiveGroupVolunteer = false;
+      if (groupScope !== null) {
+        const volunteer = await fastify.db.volunteerRepository.findOne({
+          relations: { ownerAgent: true },
+          select: {
+            id: true,
+            ownerAgentId: true,
+            ownerAgent: { id: true, engagementStatus: true },
+          },
+          where: { id: volunteerId },
+        });
+        isActiveGroupVolunteer =
+          isAgentInGroup(groupScope, volunteer?.ownerAgentId) &&
+          !isInactive(volunteer?.ownerAgent);
+      }
       let where: FindOptionsWhere<Appreciation>[] = [{ volunteerId }];
-      if (request.authUser?.role === UserRole.AGENT && groupScope === null) {
+      if (
+        request.authUser?.role === UserRole.AGENT &&
+        !isActiveGroupVolunteer
+      ) {
         const access = await resolveAgentAppreciationAccess(
           request,
           volunteerId,
@@ -108,7 +130,47 @@ export default function volunteerAppreciationRoutes(
       const { title, status, dateDue, dateDelivery, opportunityId } =
         request.body;
       const groupScope = await resolveGroupCoordinatorScope(request);
-      if (request.authUser?.role === UserRole.AGENT && groupScope === null) {
+      let isGroupVolunteer = false;
+      if (groupScope !== null) {
+        const volunteer = await fastify.db.volunteerRepository.findOne({
+          relations: { ownerAgent: true },
+          select: {
+            id: true,
+            ownerAgentId: true,
+            ownerAgent: { id: true, engagementStatus: true },
+          },
+          where: { id: volunteerId },
+        });
+        if (isAgentInGroup(groupScope, volunteer?.ownerAgentId)) {
+          if (isInactive(volunteer?.ownerAgent)) {
+            throw new UnauthorizedError("This NGO is inactive.");
+          }
+          if (opportunityId !== null && opportunityId !== undefined) {
+            const opportunity = await fastify.db.opportunityRepository.findOne({
+              relations: { agent: true },
+              select: {
+                id: true,
+                agentId: true,
+                agent: { id: true, engagementStatus: true },
+              },
+              where: { id: opportunityId },
+            });
+            if (
+              !opportunity ||
+              !isAgentInGroup(groupScope, opportunity.agentId)
+            ) {
+              throw new NotFoundError(
+                `Opportunity (id:${opportunityId}) not found.`,
+              );
+            }
+            if (isInactive(opportunity.agent)) {
+              throw new UnauthorizedError("This NGO is inactive.");
+            }
+          }
+          isGroupVolunteer = true;
+        }
+      }
+      if (request.authUser?.role === UserRole.AGENT && !isGroupVolunteer) {
         await assertAgentCanAppreciate(request, volunteerId, opportunityId);
       }
 

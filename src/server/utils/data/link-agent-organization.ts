@@ -93,6 +93,30 @@ export async function linkAgentToDomainOrganization(
   if (!organizationId) {
     return false;
   }
+  const [{ exists: hasGroupTable } = { exists: false }]: {
+    exists: boolean;
+  }[] = await db.query(
+    `SELECT to_regclass('volunteer_group') IS NOT NULL AS "exists"`,
+  );
+  if (hasGroupTable) {
+    // Skip automatic linking into an organization that has a volunteer group so
+    // unreviewed registrants cannot gain group-wide access and agent groups
+    // cannot silently overlap an org group.
+    const [, linked]: [unknown, number] = await db.query(
+      `WITH _lock AS MATERIALIZED (
+         SELECT pg_advisory_xact_lock(hashtext('volunteer_group_create'))
+       )
+       UPDATE "agent" SET "organization_id" = $1
+        WHERE "id" = $2
+          AND "organization_id" IS NULL
+          AND EXISTS (SELECT 1 FROM _lock)
+          AND NOT EXISTS (
+            SELECT 1 FROM "volunteer_group" WHERE "organization_id" = $1
+          )`,
+      [organizationId, agentId],
+    );
+    return linked > 0;
+  }
   const [, linked]: [unknown, number] = await db.query(
     `UPDATE "agent" SET "organization_id" = $1
      WHERE "id" = $2 AND "organization_id" IS NULL`,

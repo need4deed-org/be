@@ -7,7 +7,7 @@ import {
   volunteerTypesFromStatusType,
 } from "need4deed-sdk";
 import { FindOptionsWhere, In, Raw } from "typeorm";
-import { NotFoundError } from "../../../config";
+import { NotFoundError, UnauthorizedError } from "../../../config";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import {
   idParamSchema,
@@ -19,6 +19,7 @@ import {
   andIntoWhere,
   assertCoordinatorOrGroupCoordinator,
   commuteOf,
+  isAgentInGroup,
   loadCommuteRangesForCaller,
 } from "../../utils";
 import { closedForVolunteersIdWhere } from "../../utils/data/no-match-found";
@@ -65,10 +66,16 @@ export default function volunteerRecommendedOpportunityRoutes(
       if (!volunteer) {
         throw new NotFoundError(`Volunteer (id:${id}) not found.`);
       }
+      if (
+        groupScope !== null &&
+        !isAgentInGroup(groupScope, volunteer.ownerAgentId)
+      ) {
+        throw new UnauthorizedError("Permission denied");
+      }
       const message = `Recommended opportunities for volunteer (id:${id}).`;
       if (
         volunteer.statusEngagement !== VolunteerStateEngagementType.AVAILABLE ||
-        (groupScope !== null && groupScope.agentIds.length === 0)
+        (groupScope !== null && groupScope.groupAgentIds.length === 0)
       ) {
         return reply.status(200).send({ message, data: [] });
       }
@@ -77,7 +84,9 @@ export default function volunteerRecommendedOpportunityRoutes(
       const where: FindOptionsWhere<Opportunity> = {
         status: OpportunityStatusType.SEARCHING,
         type: In(types),
-        ...(groupScope !== null ? { agentId: In(groupScope.agentIds) } : {}),
+        ...(groupScope !== null
+          ? { agentId: In(groupScope.groupAgentIds) }
+          : {}),
         id: Raw(
           (column) =>
             `${column} NOT IN (SELECT opportunity_id FROM opportunity_volunteer WHERE volunteer_id = :volunteerId)`,

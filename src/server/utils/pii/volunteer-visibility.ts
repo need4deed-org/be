@@ -6,10 +6,6 @@ import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
-import {
-  isAgentInGroupScope,
-  resolveGroupCoordinatorScope,
-} from "../data/group-scope";
 import { isStaffRole } from "../data/is-staff-role";
 import { getSharingPeerAgentIds } from "../data/live-sharing-agents";
 import { maskVolunteerIdentities } from "../data/mask-inactive-agent";
@@ -50,13 +46,9 @@ export function isHiddenFromStaff(
 export async function resolveVolunteerVisibility(
   request: FastifyRequest,
 ): Promise<CallerVisibility | null> {
-  const [visibility, groupScope] = await Promise.all([
-    resolveCallerMask(request),
-    resolveGroupCoordinatorScope(request),
-  ]);
+  const visibility = await resolveCallerMask(request);
   if (
     !visibility ||
-    groupScope !== null ||
     visibility.role !== UserRole.AGENT ||
     visibility.agentIds.size === 0 ||
     withSharingOwners.has(visibility)
@@ -190,16 +182,6 @@ export async function isVolunteerVisibleToCaller(
       id: volunteerId,
       personId: user.personId,
     });
-  }
-  const groupScope = await resolveGroupCoordinatorScope(request);
-  if (groupScope !== null) {
-    const volunteer = await request.server.db.volunteerRepository.findOne({
-      select: { id: true, ownerAgentId: true },
-      where: { id: volunteerId },
-    });
-    return (
-      !!volunteer && isAgentInGroupScope(groupScope, volunteer.ownerAgentId)
-    );
   }
   const [visibility, staffScope] = await Promise.all([
     resolveVolunteerVisibility(request),

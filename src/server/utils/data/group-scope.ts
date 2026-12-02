@@ -6,9 +6,11 @@ import { isStaffRole } from "./is-staff-role";
 
 export interface GroupCoordinatorScope {
   groupIds: number[];
+  groupAgentIds: number[];
+  ownAgentIds: number[];
   agentIds: number[];
   adminAgentIds: number[];
-  isGroupAdmin: boolean;
+  groupAgentSets: number[][];
 }
 
 type GroupMembershipRow = {
@@ -54,16 +56,29 @@ export async function resolveGroupCoordinatorScope(
   }
 
   const groupIds = [...new Set(rows.map((row) => Number(row.group_id)))];
-  const agentIdSet = new Set<number>();
+  const groupAgentIdSet = new Set<number>();
   const adminAgentIdSet = new Set<number>();
   const orgIds = new Set<number>();
   const adminOrgIds = new Set<number>();
+  const orgGroupIds = new Map<number, number>();
+  const groupAgentsByGroupId = new Map<number, Set<number>>();
+
+  const addAgentToGroup = (groupId: number, agentId: number) => {
+    let set = groupAgentsByGroupId.get(groupId);
+    if (!set) {
+      set = new Set<number>();
+      groupAgentsByGroupId.set(groupId, set);
+    }
+    set.add(agentId);
+  };
 
   for (const row of rows) {
+    const groupId = Number(row.group_id);
     const isManager = row.role === AgentRoleType.MANAGER;
     if (row.agent_id !== null) {
       const id = Number(row.agent_id);
-      agentIdSet.add(id);
+      groupAgentIdSet.add(id);
+      addAgentToGroup(groupId, id);
       if (isManager) {
         adminAgentIdSet.add(id);
       }
@@ -71,6 +86,7 @@ export async function resolveGroupCoordinatorScope(
     if (row.organization_id !== null) {
       const orgId = Number(row.organization_id);
       orgIds.add(orgId);
+      orgGroupIds.set(orgId, groupId);
       if (isManager) {
         adminOrgIds.add(orgId);
       }
@@ -89,20 +105,31 @@ export async function resolveGroupCoordinatorScope(
 
   for (const agent of orgAgents) {
     const id = Number(agent.id);
-    agentIdSet.add(id);
-    if (adminOrgIds.has(Number(agent.organization_id))) {
+    const orgId = Number(agent.organization_id);
+    groupAgentIdSet.add(id);
+    const groupId = orgGroupIds.get(orgId);
+    if (groupId !== undefined) {
+      addAgentToGroup(groupId, id);
+    }
+    if (adminOrgIds.has(orgId)) {
       adminAgentIdSet.add(id);
     }
   }
-  for (const id of directAgentIds) {
-    agentIdSet.add(id);
-  }
+
+  const groupAgentIds = [...groupAgentIdSet];
+  const ownAgentIds = directAgentIds;
+  const agentIds = [...new Set([...groupAgentIds, ...ownAgentIds])];
+  const groupAgentSets = [...groupAgentsByGroupId.values()].map((set) => [
+    ...set,
+  ]);
 
   const scope: GroupCoordinatorScope = {
     groupIds,
-    agentIds: [...agentIdSet],
+    groupAgentIds,
+    ownAgentIds,
+    agentIds,
     adminAgentIds: [...adminAgentIdSet],
-    isGroupAdmin: adminAgentIdSet.size > 0,
+    groupAgentSets,
   };
   request.groupCoordinatorScope = scope;
   return scope;
@@ -119,6 +146,35 @@ export function isAgentInGroupScope(
   );
 }
 
+export function isAgentInGroup(
+  scope: GroupCoordinatorScope,
+  agentId: number | null | undefined,
+): boolean {
+  return (
+    agentId !== null &&
+    agentId !== undefined &&
+    scope.groupAgentIds.includes(agentId)
+  );
+}
+
+export function areAgentsInSameGroup(
+  scope: GroupCoordinatorScope,
+  firstAgentId: number | null | undefined,
+  secondAgentId: number | null | undefined,
+): boolean {
+  if (
+    firstAgentId === null ||
+    firstAgentId === undefined ||
+    secondAgentId === null ||
+    secondAgentId === undefined
+  ) {
+    return false;
+  }
+  return scope.groupAgentSets.some(
+    (ids) => ids.includes(firstAgentId) && ids.includes(secondAgentId),
+  );
+}
+
 export function isAgentAdminInGroupScope(
   scope: GroupCoordinatorScope,
   agentId: number | null | undefined,
@@ -128,15 +184,6 @@ export function isAgentAdminInGroupScope(
     agentId !== undefined &&
     scope.adminAgentIds.includes(agentId)
   );
-}
-
-export async function isCoordinatorOrGroupCoordinator(
-  request: FastifyRequest,
-): Promise<boolean> {
-  if (isStaffRole(request.authUser?.role)) {
-    return true;
-  }
-  return (await resolveGroupCoordinatorScope(request)) !== null;
 }
 
 export async function assertCoordinatorOrGroupCoordinator(

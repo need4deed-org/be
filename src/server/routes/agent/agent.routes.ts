@@ -441,7 +441,16 @@ export default async function agentRoutes(
       try {
         await agentRepository.delete({ id });
       } catch (err) {
-        if ((err as { code?: string }).code === "23503") {
+        const pgErr = err as {
+          code?: string;
+          table?: string;
+          detail?: string;
+        };
+        if (
+          pgErr.code === "23503" &&
+          (pgErr.table === "volunteer_group" ||
+            pgErr.detail?.includes("volunteer_group"))
+        ) {
           throw new ConflictError(
             `Agent (id:${id}) belongs to a group. Remove the group first.`,
           );

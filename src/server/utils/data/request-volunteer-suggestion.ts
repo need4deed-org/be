@@ -16,6 +16,7 @@ import Comment from "../../../data/entity/comment.entity";
 import User from "../../../data/entity/user.entity";
 import logger from "../../../logger";
 import { getCallerAgentIds } from "./get-caller-agent-ids";
+import { resolveGroupCoordinatorScope } from "./group-scope";
 import { getNeed4deedAgentId } from "./need4deed-agent";
 import { OPEN_OPPORTUNITY_STATUSES } from "./open-opportunity-statuses";
 import { ngoOwnerId } from "./platform-pool";
@@ -55,8 +56,8 @@ export async function requestVolunteerSuggestion(
     throw new UnauthorizedError("Permission denied");
   }
   const { db } = request.server;
-  const [callerAgentIds, opportunity] = await Promise.all([
-    getCallerAgentIds(request, authUser.personId),
+  const [groupScope, opportunity] = await Promise.all([
+    resolveGroupCoordinatorScope(request),
     db.opportunityRepository.findOne({
       relations: { agent: true },
       select: {
@@ -70,6 +71,9 @@ export async function requestVolunteerSuggestion(
       where: { id: opportunityId },
     }),
   ]);
+  const callerAgentIds = groupScope
+    ? groupScope.agentIds
+    : await getCallerAgentIds(request, authUser.personId);
   if (!opportunity?.agentId || !callerAgentIds.includes(opportunity.agentId)) {
     throw new NotFoundError(`Opportunity (id:${opportunityId}) not found.`);
   }

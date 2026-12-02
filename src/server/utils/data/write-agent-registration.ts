@@ -15,6 +15,7 @@ import AgentPerson from "../../../data/entity/m2m/agent-person";
 import AgentService from "../../../data/entity/m2m/agent-service";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Person from "../../../data/entity/person.entity";
+import VolunteerGroup from "../../../data/entity/volunteer-group.entity";
 import { AgentPersonSource } from "../../../data/types";
 import { normalizePostcode } from "../../../data/utils/get-postcode";
 import logger from "../../../logger";
@@ -230,13 +231,21 @@ export async function createAgentForPerson(
       await assertNotRegistered(personId, manager);
       await assertNoAddressConflict(input, manager, registrantEmail);
       const agent = await createBareAgent(input, manager);
+      const joinsGroupedOrg =
+        input.organizationId !== undefined &&
+        (await manager
+          .getRepository(VolunteerGroup)
+          .existsBy({ organizationId: input.organizationId }));
+      const membershipStatus = joinsGroupedOrg
+        ? AgentMembershipStatus.PENDING
+        : AgentMembershipStatus.ACTIVE;
 
       await manager.getRepository(AgentPerson).save(
         new AgentPerson({
           agentId: agent.id,
           personId,
           role: AgentRoleType.VOLUNTEER_COORDINATOR,
-          status: AgentMembershipStatus.ACTIVE,
+          status: membershipStatus,
         }),
       );
 
@@ -248,7 +257,7 @@ export async function createAgentForPerson(
 
       result = {
         agentId: agent.id,
-        membershipStatus: AgentMembershipStatus.ACTIVE,
+        membershipStatus,
       };
     });
   } catch (err) {

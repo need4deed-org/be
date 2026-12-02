@@ -20,6 +20,7 @@ import {
   assertAgentVisible,
   assertRoleIn,
   createAgentContact,
+  isAgentManager,
   isStaffRole,
   updateAgentContact,
 } from "../../utils";
@@ -120,6 +121,17 @@ export default function agentContactRoutes(
       ) {
         throw new UnauthorizedError(
           "Only active contacts of this agent can be edited.",
+        );
+      }
+
+      if (
+        request.body.role !== undefined &&
+        request.body.role !== membership.role &&
+        !isStaffRole(request.authUser?.role) &&
+        !(await isAgentManager(request, agentId))
+      ) {
+        throw new UnauthorizedError(
+          "Only managers or staff can change a contact's role.",
         );
       }
 

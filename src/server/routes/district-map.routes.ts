@@ -823,10 +823,9 @@ export async function volunteerDistrictRoutes(fastify: FastifyInstance) {
     },
     async (request, reply) => {
       const filter = normalizeVolunteerFilter(request.query.filter);
-      const [visibility, groupScope, availabilityDealIds, need4deedAgentId] =
+      const [visibility, availabilityDealIds, need4deedAgentId] =
         await Promise.all([
           resolveVolunteerVisibility(request),
-          resolveGroupCoordinatorScope(request),
           findAvailabilityDealIds(filter.availability),
           getNeed4deedAgentId(request),
         ]);
@@ -835,7 +834,6 @@ export async function volunteerDistrictRoutes(fastify: FastifyInstance) {
         visibility,
         availabilityDealIds,
         need4deedAgentId,
-        groupScope?.agentIds ?? null,
       );
       await applyStaffVolunteerScope(request, where);
       const [volunteers, districts] = await Promise.all([
@@ -913,7 +911,7 @@ export async function volunteerDistrictRoutes(fastify: FastifyInstance) {
         visibility,
         availabilityDealIds,
         need4deedAgentId,
-        groupScope?.agentIds ?? null,
+        groupScope?.groupAgentIds ?? null,
       );
       await applyStaffVolunteerScope(request, where);
       const [[volunteers, total], centroids] = await Promise.all([
