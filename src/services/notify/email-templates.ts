@@ -116,6 +116,7 @@ const PLACEHOLDERS = {
     "volunteerName",
     "volunteeringopportunityName",
     "volunteerSkills",
+    "volunteerSkillsSentence",
     "volSchedule",
     "volunteerLanguage",
     "volunteerEmail",

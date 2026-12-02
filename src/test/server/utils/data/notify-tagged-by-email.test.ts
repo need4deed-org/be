@@ -1,5 +1,9 @@
 import type { FastifyInstance } from "fastify";
-import { EntityTableName, UserRole } from "need4deed-sdk";
+import {
+  AgentMembershipStatus,
+  EntityTableName,
+  UserRole,
+} from "need4deed-sdk";
 import {
   afterAll,
   beforeAll,
@@ -10,6 +14,8 @@ import {
   vi,
 } from "vitest";
 import { dataSource } from "../../../../data/data-source";
+import AgentPerson from "../../../../data/entity/m2m/agent-person";
+import Agent from "../../../../data/entity/opportunity/agent.entity";
 import Person from "../../../../data/entity/person.entity";
 import User from "../../../../data/entity/user.entity";
 import { notifyTaggedByEmail } from "../../../../server/utils/data/notify-tagged-by-email";
@@ -19,6 +25,7 @@ describe("notifyTaggedByEmail (be#1075)", () => {
   const suffix = randomNumericSuffix();
   const createdUserIds: number[] = [];
   const createdPersonIds: number[] = [];
+  const createdAgentIds: number[] = [];
   const emailTagged = vi.fn();
   const fastify = { notify: { emailTagged } } as unknown as FastifyInstance;
   const where = {
@@ -78,6 +85,10 @@ describe("notifyTaggedByEmail (be#1075)", () => {
   });
 
   afterAll(async () => {
+    for (const id of createdAgentIds) {
+      await dataSource.getRepository(AgentPerson).delete({ agentId: id });
+      await dataSource.getRepository(Agent).delete({ id });
+    }
     for (const id of createdUserIds) {
       await dataSource.getRepository(User).delete({ id });
     }
@@ -185,5 +196,40 @@ describe("notifyTaggedByEmail (be#1075)", () => {
       }),
     ).resolves.toBeUndefined();
     expect(emailTagged).toHaveBeenCalledTimes(1);
+  });
+
+  it("writes mentions as names and adds the NGO of an NGO author", async () => {
+    const ngo = await dataSource
+      .getRepository(Agent)
+      .save(new Agent({ title: `Kiezhilfe ${suffix}` }));
+    createdAgentIds.push(ngo.id);
+    const ngoAuthor = await makePerson("Lea", { role: UserRole.AGENT });
+    await dataSource.getRepository(AgentPerson).save(
+      new AgentPerson({
+        agentId: ngo.id,
+        personId: ngoAuthor.person.id,
+        status: AgentMembershipStatus.ACTIVE,
+      }),
+    );
+    const coordinatorUser = await dataSource
+      .getRepository(User)
+      .findOneByOrFail({ personId: coordinator.id });
+
+    await notifyTaggedByEmail(fastify, {
+      personIds: [coordinator.id],
+      author: {
+        userId: ngoAuthor.user!.id,
+        personId: ngoAuthor.person.id,
+        name: "Lea Test",
+      },
+      allowedRoles: [UserRole.COORDINATOR],
+      text: `<@${coordinatorUser.id}> asked about <@agent:${ngo.id}>`,
+      where,
+    });
+
+    expect(emailTagged.mock.calls[0][0]).toMatchObject({
+      authorName: `Lea Test (Kiezhilfe ${suffix})`,
+      text: `@Cora Tagged${suffix} asked about @Kiezhilfe ${suffix}`,
+    });
   });
 });
