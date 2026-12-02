@@ -350,13 +350,13 @@ describe("/agent/register", () => {
     ).toBe(403);
   });
 
-  it("401s with no token and no login", async () => {
+  it("401s with no token", async () => {
     const res = await fastify.inject({
       method: "POST",
       url: "/agent/register",
       payload: { agentId: 1 },
     });
-    expect(res.statusCode).toBe(401);
+    expect(res.statusCode).toBe(400);
   });
 
   async function loginCookie(email: string) {
@@ -368,38 +368,50 @@ describe("/agent/register", () => {
     return login.cookies.find((c) => c.name === accessCookieName)!.value;
   }
 
-  it("serves a signed-in NGO user without a token", async () => {
+  it("emails a signed-in NGO user without a registration a fresh setup link", async () => {
     const { user } = await makeRegistrant("example.org");
-    const cookie = await loginCookie(user.email);
-
-    const status = await fastify.inject({
-      url: "/agent/register/status",
-      cookies: { [accessCookieName]: cookie },
-    });
-    expect(status.statusCode).toBe(200);
+    const send = vi
+      .spyOn(fastify.notify, "emailVerification")
+      .mockResolvedValue(undefined);
 
     const res = await fastify.inject({
       method: "POST",
-      url: "/agent/register",
-      cookies: { [accessCookieName]: cookie },
-      payload: { agent: { title: `Session NGO ${Date.now()}` } },
+      url: "/agent/register/link",
+      cookies: { [accessCookieName]: await loginCookie(user.email) },
     });
-    expect(res.statusCode).toBe(201);
-    createdAgentIds.push(res.json().data.agentId);
+
+    expect(res.statusCode).toBe(200);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ id: user.id }));
+    send.mockRestore();
   });
 
-  it("403s a signed-in volunteer without a token", async () => {
-    const { user } = await makeRegistrant("example.org");
-    await fastify.db.userRepository.update(user.id, {
-      role: UserRole.VOLUNTEER,
-    });
+  it("refuses a setup link once registered, and the token-less setup endpoints stay closed", async () => {
+    const { user, person } = await makeRegistrant("example.org");
+    const agent = await makeAgent();
+    await fastify.db.agentPersonRepository.save(
+      new AgentPerson({
+        agentId: agent.id,
+        personId: person.id,
+        role: AgentRoleType.VOLUNTEER_COORDINATOR,
+        status: AgentMembershipStatus.ACTIVE,
+      }),
+    );
     const cookie = await loginCookie(user.email);
 
-    const res = await fastify.inject({
-      url: "/agent/register/status",
+    const link = await fastify.inject({
+      method: "POST",
+      url: "/agent/register/link",
       cookies: { [accessCookieName]: cookie },
     });
-    expect(res.statusCode).toBe(403);
+    expect(link.statusCode).toBe(409);
+
+    const join = await fastify.inject({
+      method: "POST",
+      url: "/agent/register",
+      cookies: { [accessCookieName]: cookie },
+      payload: { agentId: agent.id },
+    });
+    expect(join.statusCode).toBe(400);
   });
 
   it("401s with an invalid token", async () => {
