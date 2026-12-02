@@ -20,6 +20,7 @@ import { LEAD_FROM_METRIC } from "../../../data/entity/statistics-event.entity";
 import { getTranslationFkColumn } from "../../../services/translation/registry";
 import { resolveNeed4deedAgentId } from "./need4deed-agent";
 import { MATCHED_VOLUNTEER_STATUSES } from "./no-match-found";
+import { platformPoolSql } from "./platform-pool";
 import {
   atBerlin,
   EMPTY_SNAPSHOT_MARKER_KEY,
@@ -129,10 +130,7 @@ type MetricContext = { need4deedAgentId: number | null };
 const ownedByAnotherNgo = (
   ownerColumn: string,
   { need4deedAgentId }: MetricContext,
-) =>
-  need4deedAgentId === null
-    ? `${ownerColumn} IS NOT NULL`
-    : `${ownerColumn} IS NOT NULL AND ${ownerColumn} <> ${Number(need4deedAgentId)}`;
+) => `NOT ${platformPoolSql(ownerColumn, need4deedAgentId)}`;
 
 const ownedVolunteers = (context: MetricContext): MetricSource => ({
   from: "volunteer r",
@@ -435,16 +433,22 @@ export async function getStatistics(
       PERIOD_FORMAT[granularity],
     ],
   );
-  const [rows, totalsBeforeTracking] = await Promise.all([
+  const groupsQuery =
+    groupBy === StatisticsGroupBy.AGENT
+      ? rowsQuery.then((rows) =>
+          getGroups(
+            groupBy,
+            rows.flatMap(({ key, isTotal }) => (key && !isTotal ? [key] : [])),
+          ),
+        )
+      : getGroups(groupBy, []);
+  const [rows, groups, totalsBeforeTracking] = await Promise.all([
     rowsQuery,
+    groupsQuery,
     groupBy === StatisticsGroupBy.LEAD_FROM
       ? getTotalsBeforeTracking()
       : undefined,
   ]);
-  const groups = await getGroups(
-    groupBy,
-    rows.flatMap(({ key, isTotal }) => (key && !isTotal ? [key] : [])),
-  );
 
   const periods = new Map<string, ApiStatisticsPeriod>();
   for (const { period, start, key, isTotal, count } of rows) {
