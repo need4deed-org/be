@@ -14,6 +14,7 @@ import Agent from "../../../data/entity/opportunity/agent.entity";
 import Person from "../../../data/entity/person.entity";
 import TrustedDomain from "../../../data/entity/trusted-domain.entity";
 import User from "../../../data/entity/user.entity";
+import { AgentPersonSource } from "../../../data/types/enums";
 import { hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
 import { lockRegistration } from "../../../server/utils/data/write-agent-registration";
@@ -500,6 +501,105 @@ describe("/agent/register", () => {
       agentId: body.data.agentId,
       agentTitle: `Brand New NGO ${suffix}`,
       membershipStatus: AgentMembershipStatus.ACTIVE,
+    });
+  });
+
+  describe("GET /agent/register/domain", () => {
+    async function addMember(
+      agentId: number,
+      email: string,
+      source?: AgentPersonSource,
+    ) {
+      const person = await fastify.db.personRepository.save(
+        new Person({ firstName: "Domain", lastName: "Member", email }),
+      );
+      createdPersonIds.push(person.id);
+      await fastify.db.agentPersonRepository.save(
+        new AgentPerson({
+          agentId,
+          personId: person.id,
+          status: AgentMembershipStatus.ACTIVE,
+          ...(source ? { source } : {}),
+        }),
+      );
+    }
+
+    it("lists the NGOs with a member on the registrant's domain, by name", async () => {
+      const domain = `domain-${Date.now()}.example.org`;
+      const onDomain = await makeAgent({ title: `On Domain ${domain}` });
+      await addMember(onDomain.id, `lead@${domain}`);
+      const viaForm = await makeAgent({ title: `Form Only ${domain}` });
+      await addMember(
+        viaForm.id,
+        `form@${domain}`,
+        AgentPersonSource.PUBLIC_FORM,
+      );
+      const elsewhere = await makeAgent({ title: `Elsewhere ${domain}` });
+      await addMember(elsewhere.id, `lead@other-${domain}`);
+      const { token } = await makeRegistrant(domain);
+
+      const res = await fastify.inject({
+        url: `/agent/register/domain?token=${token}`,
+      });
+
+      expect(res.statusCode).toBe(200);
+      const { data } = res.json();
+      expect(data.domain).toBe(domain);
+      expect(data.agents).toEqual([
+        expect.objectContaining({
+          id: onDomain.id,
+          title: `On Domain ${domain}`,
+        }),
+      ]);
+    });
+
+    it("lists an unclaimed Einrichtung whose contact is on the domain", async () => {
+      const domain = `unclaimed-${Date.now()}.example.org`;
+      const agent = await makeAgent({
+        title: `Unclaimed ${domain}`,
+        unclaimed: true,
+      });
+      await addMember(agent.id, `contact@${domain}`);
+      const { token } = await makeRegistrant(domain);
+
+      const res = await fastify.inject({
+        url: `/agent/register/domain?token=${token}`,
+      });
+
+      expect(res.json().data.agents).toEqual([
+        expect.objectContaining({ id: agent.id }),
+      ]);
+    });
+
+    it("treats _ in the domain literally", async () => {
+      const stamp = Date.now();
+      const agent = await makeAgent();
+      await addMember(agent.id, `lead@abc-${stamp}.example.org`);
+      const { token } = await makeRegistrant(`a_c-${stamp}.example.org`);
+
+      const res = await fastify.inject({
+        url: `/agent/register/domain?token=${token}`,
+      });
+
+      expect(res.json().data.agents).toEqual([]);
+    });
+
+    it("lists nothing for a free email domain", async () => {
+      const agent = await makeAgent();
+      await addMember(agent.id, `someone-${Date.now()}@gmail.com`);
+      const { token } = await makeRegistrant("gmail.com");
+
+      const res = await fastify.inject({
+        url: `/agent/register/domain?token=${token}`,
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data).toMatchObject({ organizations: [], agents: [] });
+    });
+
+    it("400s with no token", async () => {
+      const res = await fastify.inject({ url: "/agent/register/domain" });
+      expect(res.statusCode).toBe(400);
     });
   });
 

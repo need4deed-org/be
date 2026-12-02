@@ -27,6 +27,7 @@ import {
   registerAgentQuerySchema,
   registerAgentResponseSchema,
   registerAgentStatusResponseSchema,
+  registerDomainResponseSchema,
   registerSearchQuerySchema,
   registerSearchResponseSchema,
   responseErrors,
@@ -43,6 +44,7 @@ import {
   verifyTokenOfType,
 } from "../../utils";
 import { isIssuedBeforeCutoff } from "../../utils/credentials-cutoff";
+import { findDomainRegistrationOptions } from "../../utils/data/domain-registration-options";
 import { listOrganizations } from "../../utils/data/list-organizations";
 import { notifyMembershipRequests } from "../../utils/data/notify-membership-requests";
 
@@ -158,6 +160,31 @@ export default async function agentRegisterRoutes(
         message: "Organizations found.",
         data: await listOrganizations(fastify),
       }),
+  );
+
+  fastify.get<{ Querystring: { token: string } }>(
+    "/domain",
+    {
+      config: {
+        public: true,
+        rateLimit: { max: 30, timeWindow: "1 minute" },
+      } as FastifyContextConfig,
+      schema: {
+        querystring: registerAgentQuerySchema,
+        response: { 200: registerDomainResponseSchema, ...responseErrors },
+      },
+      preHandler: (request, reply) =>
+        authByVerifyToken(fastify, request, reply),
+    },
+    async (request, reply) => {
+      const data = await findDomainRegistrationOptions(
+        request.registrant?.email ?? "",
+      );
+      return reply.status(200).send({
+        message: `${data.agents.length} organisations on ${data.domain}.`,
+        data,
+      });
+    },
   );
 
   fastify.get<{
