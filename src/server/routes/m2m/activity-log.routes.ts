@@ -10,8 +10,8 @@ import { idParamSchema } from "../../schema";
 import { ParamsId } from "../../types";
 import { assertAgentOwnsOpportunity } from "../../utils/data/assert-agent-owns-opportunity";
 import { isStaffRole } from "../../utils/data/is-staff-role";
-import { assertVolunteerVisible } from "../../utils/pii/volunteer-visibility";
 import { validateActivityLogEntry } from "../../utils/data/validate-activity-log-entry";
+import { assertVolunteerVisible } from "../../utils/pii/volunteer-visibility";
 
 async function assertCanAccessMatchLog(
   fastify: FastifyInstance,
