@@ -288,6 +288,30 @@ describe("read endpoints are scoped to the caller", () => {
       expect(reloaded.opportunityVolunteerId).toBe(match.id);
     });
 
+    it.each([
+      ["a future date", { date: "2999-01-01", hours: 2 }],
+      ["more than 24 hours", { date: "2026-10-01", hours: 24.5 }],
+    ])("400s %s", async (_, payload) => {
+      const res = await fastify.inject({
+        method: "POST",
+        url: url(),
+        payload,
+        cookies: { [accessCookieName]: cookies.member as string },
+      });
+      expect(res.statusCode).toBe(400);
+    });
+
+    it("400s a PATCH to more than 24 hours", async () => {
+      const created = (await post("member")).json().data;
+      const res = await fastify.inject({
+        method: "PATCH",
+        url: `/activity-log/${created.id}`,
+        payload: { hours: 25 },
+        cookies: { [accessCookieName]: cookies.coordinator as string },
+      });
+      expect(res.statusCode).toBe(400);
+    });
+
     it("403s when the volunteer tries to write it", async () => {
       const res = await fastify.inject({
         method: "POST",

@@ -4,6 +4,7 @@ import { NotFoundError } from "../../config";
 import { dtoActivityLogEntry } from "../../services/dto/dto-activity-log";
 import { idParamSchema } from "../schema";
 import { ParamsId } from "../types";
+import { validateActivityLogEntry } from "../utils/data/validate-activity-log-entry";
 import { assertVolunteerVisible } from "../utils/pii/volunteer-visibility";
 
 export default async function activityLogRoutes(
@@ -47,6 +48,7 @@ export default async function activityLogRoutes(
       );
 
       const { date, hours } = request.body;
+      validateActivityLogEntry(request.body);
       const updated = await fastify.db.activityLogRepository.save({
         ...log,
         ...(date !== undefined ? { date } : {}),
