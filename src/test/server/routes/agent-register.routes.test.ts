@@ -6,6 +6,7 @@ import {
   UserRole,
 } from "need4deed-sdk";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { accessCookieName } from "../../../config/constants";
 import { dataSource } from "../../../data/data-source";
 import Address from "../../../data/entity/location/address.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
@@ -349,13 +350,56 @@ describe("/agent/register", () => {
     ).toBe(403);
   });
 
-  it("401s with no token", async () => {
+  it("401s with no token and no login", async () => {
     const res = await fastify.inject({
       method: "POST",
       url: "/agent/register",
       payload: { agentId: 1 },
     });
-    expect(res.statusCode).toBe(400);
+    expect(res.statusCode).toBe(401);
+  });
+
+  async function loginCookie(email: string) {
+    const login = await fastify.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email, password },
+    });
+    return login.cookies.find((c) => c.name === accessCookieName)!.value;
+  }
+
+  it("serves a signed-in NGO user without a token", async () => {
+    const { user } = await makeRegistrant("example.org");
+    const cookie = await loginCookie(user.email);
+
+    const status = await fastify.inject({
+      url: "/agent/register/status",
+      cookies: { [accessCookieName]: cookie },
+    });
+    expect(status.statusCode).toBe(200);
+
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/agent/register",
+      cookies: { [accessCookieName]: cookie },
+      payload: { agent: { title: `Session NGO ${Date.now()}` } },
+    });
+    expect(res.statusCode).toBe(201);
+    createdAgentIds.push(res.json().data.agentId);
+  });
+
+  it("403s a signed-in volunteer without a token", async () => {
+    const { user } = await makeRegistrant("example.org");
+    await fastify.db.userRepository.update(user.id, {
+      role: UserRole.VOLUNTEER,
+    });
+    const cookie = await loginCookie(user.email);
+
+    const res = await fastify.inject({
+      url: "/agent/register/status",
+      cookies: { [accessCookieName]: cookie },
+    });
+    expect(res.statusCode).toBe(403);
   });
 
   it("401s with an invalid token", async () => {

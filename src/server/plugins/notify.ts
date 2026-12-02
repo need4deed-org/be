@@ -11,6 +11,7 @@ import {
   CRON_EMAIL_SENT,
   DryRunEmailTransport,
   DryRunSlackTransport,
+  EmailAgentAccessInput,
   EmailSuggestionRequestInput,
   EmailTaggedInput,
   EmailTransport,
@@ -20,6 +21,7 @@ import {
   sendEmailAccompanyMatch,
   sendEmailAccompanyMatchVolunteer,
   sendEmailAccompanyNotFound,
+  sendEmailAgentAccess,
   sendEmailCgcApplication,
   sendEmailIntroduction,
   sendEmailNewAccompanying,
@@ -67,6 +69,7 @@ interface NotifyService {
   emailNewAccompanying(opportunity: Opportunity): Promise<void>;
   emailRegistration(volunteer: RegistrationEmailRecipient): Promise<void>;
   emailTagged(input: EmailTaggedInput): Promise<void>;
+  emailAgentAccess(input: EmailAgentAccessInput): Promise<void>;
   emailSuggestionRequest(input: EmailSuggestionRequestInput): Promise<void>;
   emailCgcApplication(input: CgcApplicationEmailInput): Promise<void>;
 }
@@ -266,6 +269,8 @@ async function notifyPlugin(fastify: FastifyInstance) {
       sendEmailRegistration(emailNotify, volunteer),
     emailTagged: (input: EmailTaggedInput) =>
       sendEmailTagged(emailNotify, input),
+    emailAgentAccess: (input: EmailAgentAccessInput) =>
+      sendEmailAgentAccess(emailNotify, input),
     emailSuggestionRequest: (input: EmailSuggestionRequestInput) =>
       sendEmailSuggestionRequest(emailNotify, input),
     emailCgcApplication: (input: CgcApplicationEmailInput) =>

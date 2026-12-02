@@ -1,6 +1,5 @@
 export const registerAgentQuerySchema = {
   type: "object",
-  required: ["token"],
   additionalProperties: false,
   properties: {
     token: { type: "string", minLength: 1 },
@@ -9,7 +8,6 @@ export const registerAgentQuerySchema = {
 
 export const registerSearchQuerySchema = {
   type: "object",
-  required: ["token"],
   additionalProperties: false,
   properties: {
     token: { type: "string", minLength: 1 },

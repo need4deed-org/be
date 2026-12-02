@@ -126,6 +126,26 @@ export const TAGGED_BUILTIN: Record<
   },
 };
 
+export interface AgentAccessLabels {
+  noName: string;
+}
+
+export const AGENT_ACCESS_BUILTIN: Record<
+  Lang,
+  LocaleContent & { labels: AgentAccessLabels }
+> = {
+  [Lang.EN]: {
+    subject: "You now have access to {{ agentTitle }} — Need4Deed",
+    text: `Hi {{ recipientName }},\n\nyou can now also work for {{ agentTitle }} on the Need4Deed dashboard. Switch between your organisations in your profile.\n\nOpen the dashboard: {{ link }}\n\nThe Need4Deed Team`,
+    labels: { noName: "there" },
+  },
+  [Lang.DE]: {
+    subject: "Du hast jetzt Zugang zu {{ agentTitle }} — Need4Deed",
+    text: `Hallo {{ recipientName }},\n\nDu kannst im Need4Deed-Dashboard jetzt auch für {{ agentTitle }} arbeiten. Zwischen Deinen Einrichtungen wechselst Du in Deinem Profil.\n\nZum Dashboard: {{ link }}\n\nViele Grüße\nNeed4Deed`,
+    labels: { noName: "zusammen" },
+  },
+};
+
 export interface SuggestionRequestLabels {
   someone: string;
   noName: string;

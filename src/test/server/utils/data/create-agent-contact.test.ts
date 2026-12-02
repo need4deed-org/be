@@ -66,16 +66,18 @@ describe("createAgentContact links an existing AGENT user (be#1048)", () => {
       .save(new Agent({ title: `Second NGO ${suffix}` }));
     createdAgentIds.push(targetAgent.id);
 
-    const membership = await createAgentContact(
-      targetAgent.id,
-      {
-        firstName: "Liam",
-        lastName: "Whatever",
-        role: AgentRoleType.VOLUNTEER_COORDINATOR,
-        email,
-      },
-      UserRole.COORDINATOR,
-    );
+    const membership = (
+      await createAgentContact(
+        targetAgent.id,
+        {
+          firstName: "Liam",
+          lastName: "Whatever",
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          email,
+        },
+        UserRole.COORDINATOR,
+      )
+    ).agentPerson;
 
     expect(membership.personId).toBe(existingPerson.id);
     expect(membership.agentId).toBe(targetAgent.id);
@@ -103,18 +105,20 @@ describe("createAgentContact links an existing AGENT user (be#1048)", () => {
       .save(new Agent({ title: `Wildcard NGO ${suffix}` }));
     createdAgentIds.push(targetAgent.id);
 
-    const membership = await createAgentContact(
-      targetAgent.id,
-      {
-        firstName: "Wild",
-        lastName: "Card",
-        role: AgentRoleType.VOLUNTEER_COORDINATOR,
-        // Would match `email` above under ILIKE/LIKE ("wild-...@example.com")
-        // but must not under an exact match.
-        email: `wild%${suffix}@example.com`,
-      },
-      UserRole.COORDINATOR,
-    );
+    const membership = (
+      await createAgentContact(
+        targetAgent.id,
+        {
+          firstName: "Wild",
+          lastName: "Card",
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          // Would match `email` above under ILIKE/LIKE ("wild-...@example.com")
+          // but must not under an exact match.
+          email: `wild%${suffix}@example.com`,
+        },
+        UserRole.COORDINATOR,
+      )
+    ).agentPerson;
 
     expect(membership.person.firstName).toBe("Wild");
     createdPersonIds.push(membership.personId);
@@ -129,16 +133,18 @@ describe("createAgentContact links an existing AGENT user (be#1048)", () => {
       .save(new Agent({ title: `Agent-linked NGO ${suffix}` }));
     createdAgentIds.push(targetAgent.id);
 
-    const membership = await createAgentContact(
-      targetAgent.id,
-      {
-        firstName: "Typed",
-        lastName: "ByAgent",
-        role: AgentRoleType.VOLUNTEER_COORDINATOR,
-        email,
-      },
-      UserRole.AGENT,
-    );
+    const membership = (
+      await createAgentContact(
+        targetAgent.id,
+        {
+          firstName: "Typed",
+          lastName: "ByAgent",
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          email,
+        },
+        UserRole.AGENT,
+      )
+    ).agentPerson;
     createdPersonIds.push(membership.personId);
 
     // Same outcome as an unknown email: a new ACTIVE Person built from the
@@ -169,16 +175,18 @@ describe("createAgentContact links an existing AGENT user (be#1048)", () => {
       }),
     );
 
-    const approved = await createAgentContact(
-      targetAgent.id,
-      {
-        firstName: "Liam",
-        lastName: "Whatever",
-        role: AgentRoleType.VOLUNTEER_COORDINATOR,
-        email,
-      },
-      UserRole.COORDINATOR,
-    );
+    const approved = (
+      await createAgentContact(
+        targetAgent.id,
+        {
+          firstName: "Liam",
+          lastName: "Whatever",
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          email,
+        },
+        UserRole.COORDINATOR,
+      )
+    ).agentPerson;
     expect(approved.id).toBe(pending.id);
     expect(approved.status).toBe(AgentMembershipStatus.ACTIVE);
 
@@ -198,26 +206,30 @@ describe("createAgentContact links an existing AGENT user (be#1048)", () => {
       .save(new Agent({ title: `Repeat NGO ${suffix}` }));
     createdAgentIds.push(targetAgent.id);
 
-    const first = await createAgentContact(
-      targetAgent.id,
-      {
-        firstName: "Liam",
-        lastName: "Whatever",
-        role: AgentRoleType.VOLUNTEER_COORDINATOR,
-        email,
-      },
-      UserRole.COORDINATOR,
-    );
-    const second = await createAgentContact(
-      targetAgent.id,
-      {
-        firstName: "Liam",
-        lastName: "Whatever",
-        role: AgentRoleType.VOLUNTEER_COORDINATOR,
-        email,
-      },
-      UserRole.COORDINATOR,
-    );
+    const first = (
+      await createAgentContact(
+        targetAgent.id,
+        {
+          firstName: "Liam",
+          lastName: "Whatever",
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          email,
+        },
+        UserRole.COORDINATOR,
+      )
+    ).agentPerson;
+    const second = (
+      await createAgentContact(
+        targetAgent.id,
+        {
+          firstName: "Liam",
+          lastName: "Whatever",
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          email,
+        },
+        UserRole.COORDINATOR,
+      )
+    ).agentPerson;
 
     expect(second.id).toBe(first.id);
     const memberships = await dataSource.getRepository(AgentPerson).count({
@@ -248,16 +260,18 @@ describe("createAgentContact links an existing AGENT user (be#1048)", () => {
       .save(new Agent({ title: `Volunteer-only NGO ${suffix}` }));
     createdAgentIds.push(targetAgent.id);
 
-    const membership = await createAgentContact(
-      targetAgent.id,
-      {
-        firstName: "Vera",
-        lastName: "Volunteer",
-        role: AgentRoleType.VOLUNTEER_COORDINATOR,
-        email,
-      },
-      UserRole.COORDINATOR,
-    );
+    const membership = (
+      await createAgentContact(
+        targetAgent.id,
+        {
+          firstName: "Vera",
+          lastName: "Volunteer",
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          email,
+        },
+        UserRole.COORDINATOR,
+      )
+    ).agentPerson;
 
     expect(membership.personId).not.toBe(person.id);
     createdPersonIds.push(membership.personId);
@@ -269,15 +283,17 @@ describe("createAgentContact links an existing AGENT user (be#1048)", () => {
       .save(new Agent({ title: `No-email NGO ${suffix}` }));
     createdAgentIds.push(targetAgent.id);
 
-    const membership = await createAgentContact(
-      targetAgent.id,
-      {
-        firstName: "No",
-        lastName: "Email",
-        role: AgentRoleType.OTHER,
-      },
-      UserRole.COORDINATOR,
-    );
+    const membership = (
+      await createAgentContact(
+        targetAgent.id,
+        {
+          firstName: "No",
+          lastName: "Email",
+          role: AgentRoleType.OTHER,
+        },
+        UserRole.COORDINATOR,
+      )
+    ).agentPerson;
 
     expect(membership.person.firstName).toBe("No");
     createdPersonIds.push(membership.personId);

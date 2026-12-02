@@ -44,13 +44,22 @@ import { isIssuedBeforeCutoff } from "../../utils/credentials-cutoff";
 import { listOrganizations } from "../../utils/data/list-organizations";
 import { notifyMembershipRequests } from "../../utils/data/notify-membership-requests";
 
-async function authByVerifyToken(
+async function findUserBySession(
   fastify: FastifyInstance,
   request: FastifyRequest,
-  _reply: FastifyReply,
+  reply: FastifyReply,
 ) {
-  const { token } = request.query as { token?: string };
+  await fastify.tryAuthenticate().call(fastify, request, reply, () => {});
+  if (!request.authUser) {
+    throw new UnauthenticatedError("Registration token or login required.");
+  }
+  return fastify.db.userRepository.findOne({
+    where: { id: request.authUser.id },
+    relations: ["person"],
+  });
+}
 
+async function findUserByVerifyToken(fastify: FastifyInstance, token: string) {
   const payload = await verifyTokenOfType<{
     id: number;
     email: string;
@@ -68,7 +77,21 @@ async function authByVerifyToken(
     relations: ["person"],
   });
 
-  if (!user || !user.isActive || isIssuedBeforeCutoff(user, payload.iat)) {
+  return user && !isIssuedBeforeCutoff(user, payload.iat) ? user : null;
+}
+
+async function authByVerifyToken(
+  fastify: FastifyInstance,
+  request: FastifyRequest,
+  reply: FastifyReply,
+) {
+  const { token } = request.query as { token?: string };
+
+  const user = token
+    ? await findUserByVerifyToken(fastify, token)
+    : await findUserBySession(fastify, request, reply);
+
+  if (!user || !user.isActive) {
     throw new UnauthenticatedError("Account not found or not verified.");
   }
 
@@ -92,7 +115,7 @@ export default async function agentRegisterRoutes(
   fastify: FastifyInstance,
   _options: FastifyPluginOptions,
 ) {
-  fastify.get<{ Querystring: { token: string } }>(
+  fastify.get<{ Querystring: { token?: string } }>(
     "/status",
     {
       config: { public: true } as FastifyContextConfig,
@@ -116,7 +139,7 @@ export default async function agentRegisterRoutes(
   );
 
   fastify.get<{
-    Querystring: { token: string };
+    Querystring: { token?: string };
     Reply: ReplyData<ApiOrganizationGetList[]>;
   }>(
     "/organizations",
@@ -140,7 +163,7 @@ export default async function agentRegisterRoutes(
   );
 
   fastify.get<{
-    Querystring: { token: string; street?: string };
+    Querystring: { token?: string; street?: string };
   }>(
     "/search",
     {
@@ -187,7 +210,7 @@ export default async function agentRegisterRoutes(
     },
   );
 
-  fastify.post<{ Body: ApiAgentRegister; Querystring: { token: string } }>(
+  fastify.post<{ Body: ApiAgentRegister; Querystring: { token?: string } }>(
     "/",
     {
       config: { public: true } as FastifyContextConfig,
