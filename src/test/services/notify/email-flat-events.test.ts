@@ -548,6 +548,12 @@ describe("sendEmailIntroduction location", () => {
     );
   });
 
+  it("leaves out the skills sentence when the volunteer has no skills", async () => {
+    const text = await sendWith({ type: "regular", address: null });
+
+    expect(text).not.toContain("Fähigkeiten");
+  });
+
   it("leaves the text as it was without an own address", async () => {
     const text = await sendWith({ type: "regular", address: null });
 
