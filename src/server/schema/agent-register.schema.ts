@@ -169,3 +169,44 @@ export const createAgentResponseSchema = {
     },
   },
 };
+
+export const registerDomainResponseSchema = {
+  type: "object",
+  required: ["message", "data"],
+  properties: {
+    message: { type: "string" },
+    data: {
+      type: "object",
+      required: ["domain", "organizations", "agents"],
+      additionalProperties: false,
+      properties: {
+        domain: { type: "string" },
+        organizations: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["id", "title"],
+            additionalProperties: false,
+            properties: {
+              id: { type: "integer", minimum: 1 },
+              title: { type: "string" },
+            },
+          },
+        },
+        agents: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["id", "title"],
+            additionalProperties: false,
+            properties: {
+              id: { type: "integer", minimum: 1 },
+              title: { type: "string" },
+              address: { type: "string" },
+            },
+          },
+        },
+      },
+    },
+  },
+};
