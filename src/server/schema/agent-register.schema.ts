@@ -203,6 +203,7 @@ export const registerDomainResponseSchema = {
               id: { type: "integer", minimum: 1 },
               title: { type: "string" },
               address: { type: "string" },
+              organizationId: { type: "integer", minimum: 1 },
             },
           },
         },

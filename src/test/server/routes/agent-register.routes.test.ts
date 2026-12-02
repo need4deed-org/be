@@ -1,4 +1,3 @@
-import { AgentPersonSource } from "../../../data/types/enums";
 import { FastifyInstance } from "fastify";
 import {
   AgentEngagementStatusType,
@@ -15,6 +14,7 @@ import Agent from "../../../data/entity/opportunity/agent.entity";
 import Person from "../../../data/entity/person.entity";
 import TrustedDomain from "../../../data/entity/trusted-domain.entity";
 import User from "../../../data/entity/user.entity";
+import { AgentPersonSource } from "../../../data/types/enums";
 import { hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
 import { lockRegistration } from "../../../server/utils/data/write-agent-registration";
@@ -529,7 +529,11 @@ describe("/agent/register", () => {
       const onDomain = await makeAgent({ title: `On Domain ${domain}` });
       await addMember(onDomain.id, `lead@${domain}`);
       const viaForm = await makeAgent({ title: `Form Only ${domain}` });
-      await addMember(viaForm.id, `form@${domain}`, AgentPersonSource.PUBLIC_FORM);
+      await addMember(
+        viaForm.id,
+        `form@${domain}`,
+        AgentPersonSource.PUBLIC_FORM,
+      );
       const elsewhere = await makeAgent({ title: `Elsewhere ${domain}` });
       await addMember(elsewhere.id, `lead@other-${domain}`);
       const { token } = await makeRegistrant(domain);
@@ -542,7 +546,10 @@ describe("/agent/register", () => {
       const { data } = res.json();
       expect(data.domain).toBe(domain);
       expect(data.agents).toEqual([
-        { id: onDomain.id, title: `On Domain ${domain}` },
+        expect.objectContaining({
+          id: onDomain.id,
+          title: `On Domain ${domain}`,
+        }),
       ]);
     });
 

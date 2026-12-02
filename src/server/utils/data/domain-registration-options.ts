@@ -1,4 +1,7 @@
-import { AgentEngagementStatusType, AgentMembershipStatus } from "need4deed-sdk";
+import {
+  AgentEngagementStatusType,
+  AgentMembershipStatus,
+} from "need4deed-sdk";
 import { Brackets } from "typeorm";
 import { dataSource } from "../../../data/data-source";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
@@ -13,7 +16,12 @@ import { isFreeEmailDomain } from "./free-email-domains";
 export interface DomainRegistrationOptions {
   domain: string;
   organizations: { id: number; title: string }[];
-  agents: { id: number; title: string; address?: string }[];
+  agents: {
+    id: number;
+    title: string;
+    address?: string;
+    organizationId?: number;
+  }[];
 }
 
 async function findDomainOrganizations(domain: string) {
@@ -111,6 +119,9 @@ export async function findDomainRegistrationOptions(
         id: agent.id,
         title: agent.title,
         ...(address ? { address } : {}),
+        ...(agent.organizationId
+          ? { organizationId: agent.organizationId }
+          : {}),
       };
     }),
   };
