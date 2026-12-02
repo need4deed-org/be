@@ -162,7 +162,7 @@ export default async function agentRegisterRoutes(
       }),
   );
 
-  fastify.get<{ Querystring: { token?: string } }>(
+  fastify.get<{ Querystring: { token: string } }>(
     "/domain",
     {
       config: {

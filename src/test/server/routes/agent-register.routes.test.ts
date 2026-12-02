@@ -597,9 +597,9 @@ describe("/agent/register", () => {
       expect(res.json().data).toMatchObject({ organizations: [], agents: [] });
     });
 
-    it("401s with no token and no login", async () => {
+    it("400s with no token", async () => {
       const res = await fastify.inject({ url: "/agent/register/domain" });
-      expect(res.statusCode).toBe(401);
+      expect(res.statusCode).toBe(400);
     });
   });
 
