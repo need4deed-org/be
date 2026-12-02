@@ -1,11 +1,14 @@
-import { FastifyInstance, FastifyPluginOptions } from "fastify";
+import { FastifyInstance, FastifyPluginOptions, FastifyRequest } from "fastify";
 import {
   AgentMembershipStatus,
+  ApiAgentContactGet,
   ApiAgentContactPatch,
   ApiAgentContactPost,
   UserRole,
 } from "need4deed-sdk";
 import { NotFoundError, UnauthorizedError } from "../../../config";
+import Agent from "../../../data/entity/opportunity/agent.entity";
+import logger from "../../../logger";
 import { dtoSerializeAgentMembership } from "../../../services";
 import {
   agentContactMembershipParamSchema,
@@ -23,7 +26,43 @@ import {
   isStaffRole,
   updateAgentContact,
 } from "../../utils";
+import { AgentContactResult } from "../../utils/data/create-agent-contact";
 import { maskForCaller } from "../../utils/pii/pre-serialization";
+
+function notifyAgentAccess(
+  fastify: FastifyInstance,
+  { agentPerson, accessGranted }: AgentContactResult,
+  agent: Agent,
+): void {
+  const user = agentPerson.person?.users?.find(
+    ({ role, isActive }) => role === UserRole.AGENT && isActive,
+  );
+  if (!accessGranted || !user?.email) {
+    return;
+  }
+  fastify.notify
+    .emailAgentAccess({
+      recipient: {
+        email: user.email,
+        name: agentPerson.person.name,
+        language: user.language,
+      },
+      agentTitle: agent.title,
+    })
+    .catch((error) =>
+      logger.warn(`Agent access email failed (agent ${agent.id}): ${error}`),
+    );
+}
+
+async function serializeContactResult(
+  request: FastifyRequest,
+  { agentPerson, linkedExistingUser }: AgentContactResult,
+  agent: Agent,
+): Promise<ApiAgentContactGet> {
+  agentPerson.agent = agent;
+  await maskForCaller(request, agentPerson);
+  return { ...dtoSerializeAgentMembership(agentPerson), linkedExistingUser };
+}
 
 export default function agentContactRoutes(
   fastify: FastifyInstance,
@@ -57,17 +96,16 @@ export default function agentContactRoutes(
         "Only active members of this agent can manage its contacts.",
       );
 
-      const agentPerson = await createAgentContact(
+      const result = await createAgentContact(
         agentId,
         request.body,
         request.authUser?.role as UserRole,
       );
-      agentPerson.agent = agent;
-      await maskForCaller(request, agentPerson);
+      notifyAgentAccess(fastify, result, agent);
 
       return reply.status(201).send({
         message: `Contact added to agent (id:${agentId}).`,
-        data: dtoSerializeAgentMembership(agentPerson),
+        data: await serializeContactResult(request, result, agent),
       });
     },
   );
@@ -123,13 +161,16 @@ export default function agentContactRoutes(
         );
       }
 
-      const updated = await updateAgentContact(membership, request.body);
-      updated.agent = agent;
-      await maskForCaller(request, updated);
+      const result = await updateAgentContact(
+        membership,
+        request.body,
+        request.authUser?.role,
+      );
+      notifyAgentAccess(fastify, result, agent);
 
       return reply.status(200).send({
         message: `Contact (membershipId:${membershipId}) updated.`,
-        data: dtoSerializeAgentMembership(updated),
+        data: await serializeContactResult(request, result, agent),
       });
     },
   );
