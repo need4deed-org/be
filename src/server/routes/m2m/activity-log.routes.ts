@@ -11,6 +11,7 @@ import { ParamsId } from "../../types";
 import { assertAgentOwnsOpportunity } from "../../utils/data/assert-agent-owns-opportunity";
 import { isStaffRole } from "../../utils/data/is-staff-role";
 import { assertVolunteerVisible } from "../../utils/pii/volunteer-visibility";
+import { validateActivityLogEntry } from "../../utils/data/validate-activity-log-entry";
 
 async function assertCanAccessMatchLog(
   fastify: FastifyInstance,
@@ -109,6 +110,7 @@ export default async function activityLogCollectionRoutes(
     async (request, reply) => {
       const { id } = request.params;
       await assertCanAccessMatchLog(fastify, request, id, "write");
+      validateActivityLogEntry(request.body);
 
       const log = await fastify.db.activityLogRepository.save(
         new ActivityLog({

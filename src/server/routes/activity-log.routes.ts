@@ -5,6 +5,7 @@ import { dtoActivityLogEntry } from "../../services/dto/dto-activity-log";
 import { idParamSchema } from "../schema";
 import { ParamsId } from "../types";
 import { assertVolunteerVisible } from "../utils/pii/volunteer-visibility";
+import { validateActivityLogEntry } from "../utils/data/validate-activity-log-entry";
 
 export default async function activityLogRoutes(
   fastify: FastifyInstance,
@@ -47,6 +48,7 @@ export default async function activityLogRoutes(
       );
 
       const { date, hours } = request.body;
+      validateActivityLogEntry(request.body);
       const updated = await fastify.db.activityLogRepository.save({
         ...log,
         ...(date !== undefined ? { date } : {}),
