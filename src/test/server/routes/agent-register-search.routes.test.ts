@@ -134,12 +134,12 @@ describe("GET /agent/register/search", () => {
     await fastify.close();
   });
 
-  it("400s with no token", async () => {
+  it("401s with no token and no login", async () => {
     const res = await fastify.inject({
       method: "GET",
       url: `/agent/register/search?street=${encodeURIComponent("Findable")}`,
     });
-    expect(res.statusCode).toBe(400);
+    expect(res.statusCode).toBe(401);
   });
 
   it("401s with an invalid token", async () => {
