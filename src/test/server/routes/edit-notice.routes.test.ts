@@ -293,19 +293,22 @@ describe("#new-volunteers-opportunities notice on profile edits by volunteers an
     expect(editNotice).not.toHaveBeenCalled();
   });
 
-  it("alerts when a volunteer's edit was saved before a later step failed", async () => {
+  it("rolls back a volunteer's edit and sends no alert when a later step fails", async () => {
+    const where = { id: volunteer.id };
+    const before = await fastify.db.volunteerRepository.findOneByOrFail(where);
     const res = await fastify.inject({
       method: "PATCH",
       url: `/volunteer/${volunteer.id}?language=en`,
       cookies: { [accessCookieName]: volunteerCookie },
       payload: {
-        infoAbout: "Saved before the failure",
+        infoAbout: "This change should roll back",
         activities: [{ id: 999999999, title: "Missing activity" }],
       },
     });
     expect(res.statusCode).toBe(400);
-
-    await vi.waitFor(() => expect(editNotice).toHaveBeenCalledTimes(1));
+    const after = await fastify.db.volunteerRepository.findOneByOrFail(where);
+    expect(after.infoAbout).toBe(before.infoAbout);
+    expect(editNotice).not.toHaveBeenCalled();
   });
 
   it("alerts when an agent edits the title in a language other than the original", async () => {

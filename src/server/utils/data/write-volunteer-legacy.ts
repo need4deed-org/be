@@ -98,14 +98,15 @@ export async function writeVolunteerLegacy(
           }
         });
       } catch (error) {
+        const driverError =
+          error instanceof QueryFailedError ? error.driverError : undefined;
         logger.warn(
           {
             volunteerId: volunteer.id,
             errorName: error instanceof Error ? error.name : undefined,
-            databaseCode:
-              error instanceof QueryFailedError
-                ? error.driverError.code
-                : undefined,
+            databaseCode: driverError?.code,
+            databaseConstraint: driverError?.constraint,
+            databaseTable: driverError?.table,
           },
           "Registration saved without lead-source answers or statistics.",
         );

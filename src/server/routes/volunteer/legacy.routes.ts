@@ -46,6 +46,7 @@ export default async function volunteerLegacyRoutes(
         leadFromParser,
       );
 
+      volunteer.isLeadFromStatisticsEligible = true;
       const id = await writeVolunteerLegacy(
         volunteer,
         undefined,

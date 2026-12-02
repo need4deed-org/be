@@ -77,6 +77,13 @@ describe("POST /volunteer/legacy", () => {
 
     expect(res.statusCode).toBe(200);
     volunteerId = res.json().data.id;
+    expect(
+      (
+        await fastify.db.volunteerRepository.findOneByOrFail({
+          id: volunteerId,
+        })
+      ).isLeadFromStatisticsEligible,
+    ).toBe(true);
     const answers = await dataSource.manager.findBy(VolunteerLeadFrom, {
       volunteerId,
     });

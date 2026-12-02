@@ -172,6 +172,7 @@ describe("POST /volunteer/register", () => {
     });
     createdDealIds.push(volunteer.dealId);
     expect(volunteer.personId).toBe(person.id);
+    expect(volunteer.isLeadFromStatisticsEligible).toBe(true);
     expect(volunteer.infoAbout).toBe("test comment");
   });
 
@@ -249,26 +250,31 @@ describe("POST /volunteer/register", () => {
     expect(
       await dataSource.manager.findBy(VolunteerLeadFrom, { volunteerId }),
     ).toHaveLength(2);
-    vi.stubEnv("VOLUNTEER_LEAD_FROM_LAUNCH_AT", "");
-    try {
-      const unavailable = await fastify.inject({
-        method: "PATCH",
-        url,
-        cookies: staffCookies,
-        payload: {
-          leadFromChanges: [
-            ...payload.leadFromChanges,
-            { action: "add", optionId: first.id },
-          ],
-        },
-      });
-      expect(unavailable.statusCode).toBe(503);
-      expect(
-        await dataSource.manager.findBy(VolunteerLeadFrom, { volunteerId }),
-      ).toHaveLength(2);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    const emptySelfEdit = await fastify.inject({
+      method: "PATCH",
+      url,
+      cookies: volunteerCookies,
+      payload: { leadFromChanges: [] },
+    });
+    expect(emptySelfEdit.statusCode).toBe(200);
+
+    const invalidProfileOnlyEdit = await fastify.inject({
+      method: "PATCH",
+      url,
+      cookies: staffCookies,
+      payload: {
+        infoAbout: "This change should roll back",
+        activities: [{ id: 2147483647, title: "Missing activity" }],
+      },
+    });
+    expect(invalidProfileOnlyEdit.statusCode).toBe(400);
+    expect(
+      (
+        await fastify.db.volunteerRepository.findOneByOrFail({
+          id: volunteerId,
+        })
+      ).infoAbout,
+    ).toBe(volunteer.infoAbout);
     const removed = await fastify.inject({
       method: "PATCH",
       url,

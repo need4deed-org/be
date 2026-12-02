@@ -39,6 +39,9 @@ export default class Volunteer {
   @PrimaryGeneratedColumn()
   id: number;
 
+  @Column({ default: false })
+  isLeadFromStatisticsEligible: boolean;
+
   @Column({ nullable: true })
   @IsOptional()
   @IsString()

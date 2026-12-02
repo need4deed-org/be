@@ -385,7 +385,7 @@ export default async function volunteerRoutes(
         throw new UnauthorizedError();
       }
       const { leadFromChanges } = request.body;
-      if (leadFromChanges !== undefined && !isStaffRole(role)) {
+      if (leadFromChanges?.length && !isStaffRole(role)) {
         throw new UnauthorizedError();
       }
 
@@ -726,11 +726,7 @@ export default async function volunteerRoutes(
       };
 
       try {
-        if (leadFromChanges?.length) {
-          await dataSource.transaction(applyProfilePatch);
-        } else {
-          await applyProfilePatch(dataSource.manager);
-        }
+        await dataSource.transaction(applyProfilePatch);
       } catch (error) {
         logger.error(`Error patching volunteer data (id=${dealId}): ${error}`);
         throw error;

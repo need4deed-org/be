@@ -206,11 +206,6 @@ export const isTest = process.env.NODE_ENV === "test";
 export const isProd = process.env.NODE_ENV === "production";
 export const shouldTruncateAll = TRUTHY.has(process.env.TRUNCATE_ALL || "");
 export const shouldRunMigrations = TRUTHY.has(process.env.RUN_MIGRATIONS || "");
-
-export function getVolunteerLeadFromLaunchAt(): number | undefined {
-  const timestamp = Date.parse(process.env.VOLUNTEER_LEAD_FROM_LAUNCH_AT ?? "");
-  return Number.isFinite(timestamp) ? timestamp : undefined;
-}
 export const nidsToken = process.env.NIDS_TOKEN || "";
 
 export const authAccessTokenCookieName = "access";

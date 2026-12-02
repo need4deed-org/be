@@ -4,8 +4,7 @@ import {
   VolunteerLeadFromChange,
 } from "need4deed-sdk";
 import { EntityManager, In } from "typeorm";
-import { BadRequestError, BaseError } from "../../../config";
-import { getVolunteerLeadFromLaunchAt } from "../../../config/constants";
+import { BadRequestError } from "../../../config";
 import { dataSource } from "../../../data/data-source";
 import LeadFrom from "../../../data/entity/lead.entity";
 import StatisticsEvent, {
@@ -81,24 +80,17 @@ export async function changeVolunteerLeadFrom(
     const optionTitles = new Map(options.map(({ id, title }) => [id, title]));
     const optionLabel = (id: number) => `"${optionTitles.get(id)}" (#${id})`;
 
-    const launchAt = getVolunteerLeadFromLaunchAt();
     for (const change of changes) {
       const { optionId, action } = change;
       if (action !== "remove" && answers.has(optionId)) {
         throw new BadRequestError("Lead source is already saved.");
       }
       if (action === "add") {
-        if (launchAt === undefined) {
-          throw new BaseError(
-            "Adding lead-source answers is temporarily unavailable.",
-            503,
-          );
-        }
         const answer = await saveVolunteerLeadFrom(
           manager,
           volunteer,
           optionId,
-          volunteer.createdAt.getTime() >= launchAt,
+          volunteer.isLeadFromStatisticsEligible,
         );
         answers.set(optionId, answer);
         continue;

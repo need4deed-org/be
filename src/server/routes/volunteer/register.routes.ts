@@ -135,6 +135,7 @@ export default async function volunteerRegisterRoutes(
         volunteer.ownerAgentId = owner.id;
       }
 
+      volunteer.isLeadFromStatisticsEligible = true;
       let id: number;
       try {
         id = await writeVolunteerLegacy(
