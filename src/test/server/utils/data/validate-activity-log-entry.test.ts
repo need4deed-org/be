@@ -16,6 +16,15 @@ describe("validateActivityLogEntry", () => {
     ).toThrow("future date");
   });
 
+  it("reads an ISO timestamp as its Berlin day", () => {
+    expect(() =>
+      validateActivityLogEntry({ date: "2026-12-02T23:00:00.000Z" }, now),
+    ).toThrow("future date");
+    expect(() =>
+      validateActivityLogEntry({ date: "2026-12-01T23:00:00.000Z" }, now),
+    ).not.toThrow();
+  });
+
   it("rejects more than 24 hours", () => {
     expect(() =>
       validateActivityLogEntry({ date: "2026-12-01", hours: 24.5 }, now),

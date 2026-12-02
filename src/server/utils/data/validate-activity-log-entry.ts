@@ -6,7 +6,9 @@ const berlinToday = (now: Date) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(now);
 
 const dayOf = (date: Date | string) =>
-  typeof date === "string" ? date.slice(0, 10) : berlinToday(date);
+  typeof date === "string" && date.length === 10
+    ? date
+    : berlinToday(new Date(date));
 
 export function validateActivityLogEntry(
   { date, hours }: { date?: Date | string; hours?: number },
