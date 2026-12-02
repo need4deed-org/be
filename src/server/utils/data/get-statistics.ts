@@ -18,6 +18,7 @@ import { BadRequestError, berlinTimeZone } from "../../../config";
 import { dataSource } from "../../../data/data-source";
 import { LEAD_FROM_METRIC } from "../../../data/entity/statistics-event.entity";
 import { getTranslationFkColumn } from "../../../services/translation/registry";
+import { resolveNeed4deedAgentId } from "./need4deed-agent";
 import { MATCHED_VOLUNTEER_STATUSES } from "./no-match-found";
 import {
   atBerlin,
@@ -73,6 +74,7 @@ const MATCHED_STATUSES_SQL = `(${MATCHED_VOLUNTEER_STATUSES.map(
 const OPPORTUNITY_KEYS: MetricSource["keys"] = {
   [StatisticsGroupBy.NONE]: TOTAL_KEY_SQL,
   [StatisticsGroupBy.OPPORTUNITY_TYPE]: { key: "r.type::text" },
+  [StatisticsGroupBy.AGENT]: { key: "r.agent_id::text" },
   [StatisticsGroupBy.DISTRICT]: {
     join: `LEFT JOIN agent a ON a.id = r.agent_id
            LEFT JOIN district d ON d.id = COALESCE(
@@ -122,7 +124,52 @@ const REQUESTS_SOURCE: MetricSource = {
   keys: OPPORTUNITY_KEYS,
 };
 
-const METRICS: Record<StatisticsMetric, MetricSource> = {
+type MetricContext = { need4deedAgentId: number | null };
+
+const ownedByAnotherNgo = (
+  ownerColumn: string,
+  { need4deedAgentId }: MetricContext,
+) =>
+  need4deedAgentId === null
+    ? `${ownerColumn} IS NOT NULL`
+    : `${ownerColumn} IS NOT NULL AND ${ownerColumn} <> ${Number(need4deedAgentId)}`;
+
+const ownedVolunteers = (context: MetricContext): MetricSource => ({
+  from: "volunteer r",
+  at: "r.created_at",
+  filter: ownedByAnotherNgo("r.owner_agent_id", context),
+  keys: {
+    [StatisticsGroupBy.NONE]: TOTAL_KEY_SQL,
+    [StatisticsGroupBy.AGENT]: { key: "r.owner_agent_id::text" },
+    [StatisticsGroupBy.VOLUNTEER_TYPE]: { key: "r.status_type::text" },
+  },
+});
+
+const ownedVolunteerMatches = (context: MetricContext): MetricSource => ({
+  from: `(
+    SELECT ov.volunteer_id AS id, ov.opportunity_id, ov.status, ov.created_at,
+      v.owner_agent_id
+    FROM opportunity_volunteer ov
+    JOIN volunteer v ON v.id = ov.volunteer_id
+  ) r`,
+  at: "r.created_at",
+  filter: `r.status IN ${MATCHED_STATUSES_SQL} AND ${ownedByAnotherNgo("r.owner_agent_id", context)}`,
+  keys: {
+    [StatisticsGroupBy.NONE]: TOTAL_KEY_SQL,
+    [StatisticsGroupBy.AGENT]: { key: "r.owner_agent_id::text" },
+    [StatisticsGroupBy.OPPORTUNITY_TYPE]: {
+      join: "JOIN opportunity o ON o.id = r.opportunity_id",
+      key: "o.type::text",
+    },
+  },
+});
+
+const METRICS: Record<
+  StatisticsMetric,
+  MetricSource | ((context: MetricContext) => MetricSource)
+> = {
+  [StatisticsMetric.OWNED_VOLUNTEERS]: ownedVolunteers,
+  [StatisticsMetric.OWNED_VOLUNTEER_MATCHES]: ownedVolunteerMatches,
   [StatisticsMetric.NEW_VOLUNTEERS]: {
     from: "volunteer r",
     counted: `(
@@ -231,10 +278,28 @@ async function getLeadFromGroups(): Promise<ApiStatisticsGroup[]> {
   return [...groups.values()];
 }
 
+async function getAgentGroups(keys: string[]): Promise<ApiStatisticsGroup[]> {
+  const ids = [...new Set(keys)].map(Number).filter(Number.isInteger);
+  if (ids.length === 0) {
+    return [];
+  }
+  const agents: { id: number; title: string }[] = await dataSource.query(
+    "SELECT id, title FROM agent WHERE id = ANY($1) ORDER BY title, id",
+    [ids],
+  );
+  return agents.map(({ id, title }) => ({
+    key: String(id),
+    title: { en: title, de: title },
+  }));
+}
+
 async function getGroups(
   groupBy: StatisticsGroupBy,
+  keys: string[],
 ): Promise<ApiStatisticsGroup[]> {
   switch (groupBy) {
+    case StatisticsGroupBy.AGENT:
+      return getAgentGroups(keys);
     case StatisticsGroupBy.NONE:
       return [{ key: STATISTICS_TOTAL_KEY, title: TOTAL_TITLE }];
     case StatisticsGroupBy.VOLUNTEER_TYPE:
@@ -281,7 +346,13 @@ export async function getStatistics(
     groupBy = StatisticsGroupBy.NONE,
   }: ApiStatisticsQuery,
 ): Promise<ApiStatisticsGet> {
-  const source = METRICS[metric];
+  const entry = METRICS[metric];
+  const source =
+    typeof entry === "function"
+      ? entry({
+          need4deedAgentId: await resolveNeed4deedAgentId(dataSource.manager),
+        })
+      : entry;
   const allowedGroupBy = Object.keys(source.keys) as StatisticsGroupBy[];
   const groupKey = source.keys[groupBy];
   if (!groupKey) {
@@ -364,13 +435,16 @@ export async function getStatistics(
       PERIOD_FORMAT[granularity],
     ],
   );
-  const [rows, groups, totalsBeforeTracking] = await Promise.all([
+  const [rows, totalsBeforeTracking] = await Promise.all([
     rowsQuery,
-    getGroups(groupBy),
     groupBy === StatisticsGroupBy.LEAD_FROM
       ? getTotalsBeforeTracking()
       : undefined,
   ]);
+  const groups = await getGroups(
+    groupBy,
+    rows.flatMap(({ key, isTotal }) => (key && !isTotal ? [key] : [])),
+  );
 
   const periods = new Map<string, ApiStatisticsPeriod>();
   for (const { period, start, key, isTotal, count } of rows) {
