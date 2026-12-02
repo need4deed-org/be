@@ -1,4 +1,9 @@
-import { ApiAgentContactPatch } from "need4deed-sdk";
+import {
+  AgentMembershipStatus,
+  AgentRoleType,
+  ApiAgentContactPatch,
+  UserRole,
+} from "need4deed-sdk";
 import { EntityManager } from "typeorm";
 import { BadRequestError } from "../../../config";
 import { dataSource } from "../../../data/data-source";
@@ -7,11 +12,17 @@ import AgentPerson from "../../../data/entity/m2m/agent-person";
 import Person from "../../../data/entity/person.entity";
 import { getRepository } from "../../../data/utils";
 import {
+  AgentContactResult,
+  findExistingAgentUserPerson,
+  linkExistingAgentUser,
+} from "./create-agent-contact";
+import {
   createAddress,
   deleteAddressIfUnshared,
   patchOrReplaceAddress,
   resolveAddressPostcode,
 } from "./for-routes";
+import { isStaffRole } from "./is-staff-role";
 
 const PERSON_FIELDS = [
   "firstName",
@@ -54,11 +65,50 @@ async function upsertContactAddress(
   );
 }
 
+const sameEmail = (
+  a: string | null | undefined,
+  b: string | null | undefined,
+) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
+
+async function linkToExistingUser(
+  manager: EntityManager,
+  membership: AgentPerson,
+  existingPerson: Person,
+  role: AgentRoleType,
+): Promise<AgentContactResult> {
+  const agentPersonRepository = getRepository(manager, AgentPerson);
+  const alreadyMember = await agentPersonRepository.exists({
+    where: { agentId: membership.agentId, personId: existingPerson.id, role },
+  });
+  if (alreadyMember) {
+    await agentPersonRepository.delete({ id: membership.id });
+  } else {
+    await agentPersonRepository.update(
+      { id: membership.id },
+      {
+        personId: existingPerson.id,
+        role,
+        status: AgentMembershipStatus.PENDING,
+        source: null,
+      },
+    );
+  }
+  const linked = await linkExistingAgentUser(
+    manager,
+    membership.agentId,
+    existingPerson,
+    role,
+  );
+  return { ...linked, linkedExistingUser: true };
+}
+
 export async function updateAgentContact(
   membership: AgentPerson,
   input: ApiAgentContactPatch,
-): Promise<AgentPerson> {
+  callerRole?: UserRole,
+): Promise<AgentContactResult> {
   const personId = membership.person.id;
+  let linked: AgentContactResult | undefined;
 
   await dataSource.manager.transaction(async (manager) => {
     const personRepository = getRepository(manager, Person);
@@ -67,6 +117,22 @@ export async function updateAgentContact(
       where: { id: personId },
       lock: { mode: "pessimistic_write" },
     });
+
+    const existingPerson =
+      isStaffRole(callerRole) &&
+      input.email &&
+      !sameEmail(input.email, person.email)
+        ? await findExistingAgentUserPerson(manager, input.email)
+        : null;
+    if (existingPerson && existingPerson.id !== personId) {
+      linked = await linkToExistingUser(
+        manager,
+        membership,
+        existingPerson,
+        input.role ?? membership.role,
+      );
+      return;
+    }
 
     const street = input.addressStreet === "" ? undefined : input.addressStreet;
     const postcode =
@@ -110,6 +176,14 @@ export async function updateAgentContact(
   });
 
   const personRepository = getRepository(dataSource, Person);
+  if (linked) {
+    linked.agentPerson.person =
+      (await personRepository.findOne({
+        where: { id: linked.agentPerson.personId },
+        relations: ["address.postcode", "users"],
+      })) ?? linked.agentPerson.person;
+    return linked;
+  }
   const refreshedPerson = await personRepository.findOne({
     where: { id: personId },
     relations: ["address.postcode"],
@@ -118,5 +192,9 @@ export async function updateAgentContact(
     membership.person = refreshedPerson;
   }
 
-  return membership;
+  return {
+    agentPerson: membership,
+    linkedExistingUser: false,
+    accessGranted: false,
+  };
 }

@@ -1,5 +1,6 @@
 import {
   AgentMembershipStatus,
+  AgentRoleType,
   ApiAgentContactPost,
   UserRole,
 } from "need4deed-sdk";
@@ -12,7 +13,13 @@ import { claimAgent } from "./claim-agent";
 import { createAddress, resolveAddressPostcode } from "./for-routes";
 import { isStaffRole } from "./is-staff-role";
 
-async function findExistingAgentUserPerson(
+export type AgentContactResult = {
+  agentPerson: AgentPerson;
+  linkedExistingUser: boolean;
+  accessGranted: boolean;
+};
+
+export async function findExistingAgentUserPerson(
   manager: EntityManager,
   email: string,
 ): Promise<Person | null> {
@@ -31,12 +38,49 @@ async function findExistingAgentUserPerson(
     .getOne();
 }
 
+export async function linkExistingAgentUser(
+  manager: EntityManager,
+  agentId: number,
+  person: Person,
+  role: AgentRoleType,
+): Promise<{ agentPerson: AgentPerson; accessGranted: boolean }> {
+  const agentPersonRepository = getRepository(manager, AgentPerson);
+  let agentPerson = await agentPersonRepository.findOne({
+    where: { agentId, personId: person.id, role },
+  });
+  let accessGranted = false;
+  if (!agentPerson) {
+    agentPerson = await agentPersonRepository.save(
+      new AgentPerson({
+        agentId,
+        personId: person.id,
+        role,
+        status: AgentMembershipStatus.ACTIVE,
+      }),
+    );
+    accessGranted = true;
+  } else if (
+    agentPerson.status === AgentMembershipStatus.PENDING ||
+    agentPerson.source
+  ) {
+    accessGranted = agentPerson.status !== AgentMembershipStatus.ACTIVE;
+    agentPerson.status = AgentMembershipStatus.ACTIVE;
+    agentPerson.source = null;
+    agentPerson = await agentPersonRepository.save(agentPerson);
+  }
+  if (agentPerson.status === AgentMembershipStatus.ACTIVE) {
+    await claimAgent(agentId, manager);
+  }
+  agentPerson.person = person;
+  return { agentPerson, accessGranted };
+}
+
 export async function createAgentContact(
   agentId: number,
   input: ApiAgentContactPost,
   callerRole: UserRole,
-): Promise<AgentPerson> {
-  let result!: AgentPerson;
+): Promise<AgentContactResult> {
+  let result!: AgentContactResult;
   const canLinkExisting = isStaffRole(callerRole);
 
   await dataSource.manager.transaction(async (manager) => {
@@ -49,31 +93,15 @@ export async function createAgentContact(
         : null;
 
     if (existingPerson) {
-      let agentPerson = await agentPersonRepository.findOne({
-        where: { agentId, personId: existingPerson.id, role: input.role },
-      });
-      if (!agentPerson) {
-        agentPerson = await agentPersonRepository.save(
-          new AgentPerson({
-            agentId,
-            personId: existingPerson.id,
-            role: input.role,
-            status: AgentMembershipStatus.ACTIVE,
-          }),
-        );
-      } else if (
-        agentPerson.status === AgentMembershipStatus.PENDING ||
-        agentPerson.source
-      ) {
-        agentPerson.status = AgentMembershipStatus.ACTIVE;
-        agentPerson.source = null;
-        agentPerson = await agentPersonRepository.save(agentPerson);
-      }
-      if (agentPerson.status === AgentMembershipStatus.ACTIVE) {
-        await claimAgent(agentId, manager);
-      }
-      agentPerson.person = existingPerson;
-      result = agentPerson;
+      result = {
+        ...(await linkExistingAgentUser(
+          manager,
+          agentId,
+          existingPerson,
+          input.role,
+        )),
+        linkedExistingUser: true,
+      };
       return;
     }
 
@@ -108,7 +136,7 @@ export async function createAgentContact(
     );
     agentPerson.person = person;
 
-    result = agentPerson;
+    result = { agentPerson, linkedExistingUser: false, accessGranted: false };
   });
 
   return result;
