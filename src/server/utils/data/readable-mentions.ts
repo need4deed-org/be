@@ -1,8 +1,8 @@
 import { AgentMembershipStatus } from "need4deed-sdk";
 import { In } from "typeorm";
 import { dataSource } from "../../../data/data-source";
-import Agent from "../../../data/entity/opportunity/agent.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
+import Agent from "../../../data/entity/opportunity/agent.entity";
 import User from "../../../data/entity/user.entity";
 import { getRepository } from "../../../data/utils";
 

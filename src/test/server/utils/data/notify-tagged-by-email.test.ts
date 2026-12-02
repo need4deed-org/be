@@ -1,5 +1,9 @@
 import type { FastifyInstance } from "fastify";
-import { EntityTableName, UserRole } from "need4deed-sdk";
+import {
+  AgentMembershipStatus,
+  EntityTableName,
+  UserRole,
+} from "need4deed-sdk";
 import {
   afterAll,
   beforeAll,
@@ -10,7 +14,6 @@ import {
   vi,
 } from "vitest";
 import { dataSource } from "../../../../data/data-source";
-import { AgentMembershipStatus } from "need4deed-sdk";
 import AgentPerson from "../../../../data/entity/m2m/agent-person";
 import Agent from "../../../../data/entity/opportunity/agent.entity";
 import Person from "../../../../data/entity/person.entity";
