@@ -14,17 +14,20 @@ import {
 } from "need4deed-sdk";
 import {
   BaseError,
+  ConflictError,
   UnauthenticatedError,
   UnauthorizedError,
 } from "../../../config";
 import logger from "../../../logger";
 import { dtoAgentRegisterStatus } from "../../../services/dto/dto-agent-register-status";
 import {
+  membershipMessageResponseSchema,
   registerAgentBodySchema,
   registerAgentConflictSchema,
   registerAgentQuerySchema,
   registerAgentResponseSchema,
   registerAgentStatusResponseSchema,
+  registerDomainResponseSchema,
   registerSearchQuerySchema,
   registerSearchResponseSchema,
   responseErrors,
@@ -41,25 +44,17 @@ import {
   verifyTokenOfType,
 } from "../../utils";
 import { isIssuedBeforeCutoff } from "../../utils/credentials-cutoff";
+import { findDomainRegistrationOptions } from "../../utils/data/domain-registration-options";
 import { listOrganizations } from "../../utils/data/list-organizations";
 import { notifyMembershipRequests } from "../../utils/data/notify-membership-requests";
 
-async function findUserBySession(
+async function authByVerifyToken(
   fastify: FastifyInstance,
   request: FastifyRequest,
-  reply: FastifyReply,
+  _reply: FastifyReply,
 ) {
-  await fastify.tryAuthenticate().call(fastify, request, reply, () => {});
-  if (!request.authUser) {
-    throw new UnauthenticatedError("Registration token or login required.");
-  }
-  return fastify.db.userRepository.findOne({
-    where: { id: request.authUser.id },
-    relations: ["person"],
-  });
-}
+  const { token } = request.query as { token?: string };
 
-async function findUserByVerifyToken(fastify: FastifyInstance, token: string) {
   const payload = await verifyTokenOfType<{
     id: number;
     email: string;
@@ -77,21 +72,7 @@ async function findUserByVerifyToken(fastify: FastifyInstance, token: string) {
     relations: ["person"],
   });
 
-  return user && !isIssuedBeforeCutoff(user, payload.iat) ? user : null;
-}
-
-async function authByVerifyToken(
-  fastify: FastifyInstance,
-  request: FastifyRequest,
-  reply: FastifyReply,
-) {
-  const { token } = request.query as { token?: string };
-
-  const user = token
-    ? await findUserByVerifyToken(fastify, token)
-    : await findUserBySession(fastify, request, reply);
-
-  if (!user || !user.isActive) {
+  if (!user || !user.isActive || isIssuedBeforeCutoff(user, payload.iat)) {
     throw new UnauthenticatedError("Account not found or not verified.");
   }
 
@@ -115,7 +96,26 @@ export default async function agentRegisterRoutes(
   fastify: FastifyInstance,
   _options: FastifyPluginOptions,
 ) {
-  fastify.get<{ Querystring: { token?: string } }>(
+  fastify.post(
+    "/link",
+    {
+      onRequest: fastify.authenticate({ role: UserRole.AGENT }),
+      config: { rateLimit: { max: 3, timeWindow: "1 hour" } },
+      schema: {
+        response: { 200: membershipMessageResponseSchema, ...responseErrors },
+      },
+    },
+    async (request, reply) => {
+      const user = request.authUser!;
+      if (user.personId && (await findRegistrationMembership(user.personId))) {
+        throw new ConflictError("Agent registration already completed.");
+      }
+      await fastify.notify.emailVerification(user);
+      return reply.status(200).send({ message: "Setup link sent." });
+    },
+  );
+
+  fastify.get<{ Querystring: { token: string } }>(
     "/status",
     {
       config: { public: true } as FastifyContextConfig,
@@ -139,7 +139,7 @@ export default async function agentRegisterRoutes(
   );
 
   fastify.get<{
-    Querystring: { token?: string };
+    Querystring: { token: string };
     Reply: ReplyData<ApiOrganizationGetList[]>;
   }>(
     "/organizations",
@@ -162,8 +162,33 @@ export default async function agentRegisterRoutes(
       }),
   );
 
+  fastify.get<{ Querystring: { token: string } }>(
+    "/domain",
+    {
+      config: {
+        public: true,
+        rateLimit: { max: 30, timeWindow: "1 minute" },
+      } as FastifyContextConfig,
+      schema: {
+        querystring: registerAgentQuerySchema,
+        response: { 200: registerDomainResponseSchema, ...responseErrors },
+      },
+      preHandler: (request, reply) =>
+        authByVerifyToken(fastify, request, reply),
+    },
+    async (request, reply) => {
+      const data = await findDomainRegistrationOptions(
+        request.registrant?.email ?? "",
+      );
+      return reply.status(200).send({
+        message: `${data.agents.length} organisations on ${data.domain}.`,
+        data,
+      });
+    },
+  );
+
   fastify.get<{
-    Querystring: { token?: string; street?: string };
+    Querystring: { token: string; street?: string };
   }>(
     "/search",
     {
@@ -210,7 +235,7 @@ export default async function agentRegisterRoutes(
     },
   );
 
-  fastify.post<{ Body: ApiAgentRegister; Querystring: { token?: string } }>(
+  fastify.post<{ Body: ApiAgentRegister; Querystring: { token: string } }>(
     "/",
     {
       config: { public: true } as FastifyContextConfig,

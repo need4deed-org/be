@@ -6,6 +6,7 @@ import User from "../../../data/entity/user.entity";
 import { getRepository } from "../../../data/utils";
 import logger from "../../../logger";
 import type { TaggedWhere } from "../../../services/notify/events/email-tagged";
+import { authorWithAgents, readableMentions } from "./readable-mentions";
 
 export interface NotifyTaggedByEmailProps {
   personIds: number[];
@@ -40,6 +41,17 @@ export async function notifyTaggedByEmail(
     return;
   }
 
+  let readableText = text;
+  let authorName = author.name;
+  try {
+    [readableText, authorName] = await Promise.all([
+      readableMentions(text),
+      authorWithAgents(author.name, author.personId),
+    ]);
+  } catch (error) {
+    logger.warn(`notifyTaggedByEmail: mention lookup failed: ${error}`);
+  }
+
   const results = await Promise.allSettled(
     users
       .filter((user) => user.id !== author.userId)
@@ -51,8 +63,8 @@ export async function notifyTaggedByEmail(
               name: user.person?.name,
               language: user.language,
             },
-            authorName: author.name,
-            text,
+            authorName,
+            text: readableText,
             where,
           }),
         ),

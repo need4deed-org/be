@@ -1,5 +1,6 @@
 export const registerAgentQuerySchema = {
   type: "object",
+  required: ["token"],
   additionalProperties: false,
   properties: {
     token: { type: "string", minLength: 1 },
@@ -8,6 +9,7 @@ export const registerAgentQuerySchema = {
 
 export const registerSearchQuerySchema = {
   type: "object",
+  required: ["token"],
   additionalProperties: false,
   properties: {
     token: { type: "string", minLength: 1 },
@@ -163,6 +165,48 @@ export const createAgentResponseSchema = {
       required: ["agentId"],
       properties: {
         agentId: { type: "integer", minimum: 1 },
+      },
+    },
+  },
+};
+
+export const registerDomainResponseSchema = {
+  type: "object",
+  required: ["message", "data"],
+  properties: {
+    message: { type: "string" },
+    data: {
+      type: "object",
+      required: ["domain", "organizations", "agents"],
+      additionalProperties: false,
+      properties: {
+        domain: { type: "string" },
+        organizations: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["id", "title"],
+            additionalProperties: false,
+            properties: {
+              id: { type: "integer", minimum: 1 },
+              title: { type: "string" },
+            },
+          },
+        },
+        agents: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["id", "title"],
+            additionalProperties: false,
+            properties: {
+              id: { type: "integer", minimum: 1 },
+              title: { type: "string" },
+              address: { type: "string" },
+              organizationId: { type: "integer", minimum: 1 },
+            },
+          },
+        },
       },
     },
   },

@@ -162,6 +162,9 @@ export async function sendEmailIntroduction(
       volunteerName,
       volunteeringopportunityName,
       volunteerSkills,
+      volunteerSkillsSentence: volunteerSkills
+        ? ` Fähigkeiten, die für diese ehrenamtliche Tätigkeit nützlich sein können: ${volunteerSkills}.`
+        : "",
       volSchedule,
       volunteerLanguage,
       volunteerEmail,
