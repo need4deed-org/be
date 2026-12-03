@@ -134,7 +134,12 @@ export default function volunteerOpportunityVolunteerRoutes(
         where: { id: m2mId },
         relations:
           groupScope !== null
-            ? ["opportunity", "opportunity.agent", "volunteer"]
+            ? [
+                "opportunity",
+                "opportunity.agent",
+                "volunteer",
+                "volunteer.ownerAgent",
+              ]
             : ["opportunity"],
       });
 
@@ -155,6 +160,9 @@ export default function volunteerOpportunityVolunteerRoutes(
           opportunity.opportunity?.agentId,
           opportunity.volunteer?.ownerAgentId,
         );
+        if (inSameGroup && isInactive(opportunity.volunteer?.ownerAgent)) {
+          throw new UnauthorizedError("This NGO is inactive.");
+        }
         if (
           !inSameGroup &&
           (!AGENT_SETTABLE_STATUSES.has(request.body.status) ||
@@ -218,7 +226,12 @@ export default function volunteerOpportunityVolunteerRoutes(
         where: { id: m2mId },
         relations:
           groupScope !== null
-            ? ["opportunity", "opportunity.agent", "volunteer"]
+            ? [
+                "opportunity",
+                "opportunity.agent",
+                "volunteer",
+                "volunteer.ownerAgent",
+              ]
             : [],
       });
 
@@ -239,6 +252,9 @@ export default function volunteerOpportunityVolunteerRoutes(
           opportunity.opportunity?.agentId,
           opportunity.volunteer?.ownerAgentId,
         );
+        if (inSameGroup && isInactive(opportunity.volunteer?.ownerAgent)) {
+          throw new UnauthorizedError("This NGO is inactive.");
+        }
         if (!inSameGroup && !AGENT_REMOVABLE_STATUSES.has(opportunity.status)) {
           throw new UnauthorizedError("Permission denied");
         }

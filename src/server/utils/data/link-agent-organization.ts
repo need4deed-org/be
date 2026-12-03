@@ -5,7 +5,11 @@ import logger from "../../../logger";
 import { websiteDomainSql } from "./ensure-domain-organization";
 import { isFreeEmailDomain } from "./free-email-domains";
 
-type Queryable = Pick<EntityManager, "query">;
+type Queryable = Pick<EntityManager, "query"> & {
+  transaction?: EntityManager["transaction"];
+};
+
+export const VOLUNTEER_GROUP_LOCK_KEY = "volunteer_group_create";
 
 // Staff join Einrichtungen as members; their own Träger mustn't rub off on them.
 const STAFF_EMAIL_DOMAINS: ReadonlySet<string> = new Set(["need4deed.org"]);
@@ -99,23 +103,26 @@ export async function linkAgentToDomainOrganization(
     `SELECT to_regclass('volunteer_group') IS NOT NULL AS "exists"`,
   );
   if (hasGroupTable) {
-    // Skip automatic linking into an organization that has a volunteer group so
-    // unreviewed registrants cannot gain group-wide access and agent groups
-    // cannot silently overlap an org group.
-    const [, linked]: [unknown, number] = await db.query(
-      `WITH _lock AS MATERIALIZED (
-         SELECT pg_advisory_xact_lock(hashtext('volunteer_group_create'))
-       )
-       UPDATE "agent" SET "organization_id" = $1
-        WHERE "id" = $2
-          AND "organization_id" IS NULL
-          AND EXISTS (SELECT 1 FROM _lock)
-          AND NOT EXISTS (
-            SELECT 1 FROM "volunteer_group" WHERE "organization_id" = $1
-          )`,
-      [organizationId, agentId],
-    );
-    return linked > 0;
+    const linkLocked = async (
+      tx: Pick<EntityManager, "query">,
+    ): Promise<boolean> => {
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+        VOLUNTEER_GROUP_LOCK_KEY,
+      ]);
+      const [, linked]: [unknown, number] = await tx.query(
+        `UPDATE "agent" SET "organization_id" = $1
+          WHERE "id" = $2
+            AND "organization_id" IS NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM "volunteer_group" WHERE "organization_id" = $1
+            )`,
+        [organizationId, agentId],
+      );
+      return linked > 0;
+    };
+    return typeof db.transaction === "function"
+      ? db.transaction((manager) => linkLocked(manager))
+      : linkLocked(db);
   }
   const [, linked]: [unknown, number] = await db.query(
     `UPDATE "agent" SET "organization_id" = $1

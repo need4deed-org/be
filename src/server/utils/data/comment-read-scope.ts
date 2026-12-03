@@ -84,8 +84,6 @@ export async function isCommentTargetVisible(
   return !(await findHiddenFromStaff(request, [entityId])).has(entityId);
 }
 
-// NGO members (including group members) read their team's comments and comments
-// tagging them on their own volunteers, plus their own: Need4Deed's notes stay staff-only.
 export function commentReadWhere(
   base: FindOptionsWhere<Comment>,
   scope: AgentReadScope,

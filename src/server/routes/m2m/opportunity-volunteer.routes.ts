@@ -313,7 +313,12 @@ async function assertCanChangeMatch(
   }
   if (groupScope !== null) {
     const volunteer = await fastify.db.volunteerRepository.findOne({
-      select: { id: true, ownerAgentId: true },
+      relations: { ownerAgent: true },
+      select: {
+        id: true,
+        ownerAgentId: true,
+        ownerAgent: { id: true, engagementStatus: true },
+      },
       where: { id: ov.volunteerId },
     });
     if (
@@ -324,6 +329,9 @@ async function assertCanChangeMatch(
         volunteer.ownerAgentId,
       )
     ) {
+      if (isInactive(volunteer.ownerAgent)) {
+        throw new UnauthorizedError("This NGO is inactive.");
+      }
       return;
     }
   }

@@ -5,11 +5,12 @@ import {
   UserRole,
 } from "need4deed-sdk";
 import { FindOptionsWhere } from "typeorm";
-import { NotFoundError, UnauthorizedError } from "../../../config";
+import { UnauthorizedError } from "../../../config";
 import Appreciation from "../../../data/entity/volunteer/appreciation.entity";
 import { dtoAppreciation } from "../../../services/dto/dto-appreciation";
 import { idParamSchema, responseErrors } from "../../schema";
 import {
+  areAgentsInSameGroup,
   isAgentInGroup,
   isInactive,
   resolveGroupCoordinatorScope,
@@ -130,7 +131,7 @@ export default function volunteerAppreciationRoutes(
       const { title, status, dateDue, dateDelivery, opportunityId } =
         request.body;
       const groupScope = await resolveGroupCoordinatorScope(request);
-      let isGroupVolunteer = false;
+      let canAppreciateAsGroup = false;
       if (groupScope !== null) {
         const volunteer = await fastify.db.volunteerRepository.findOne({
           relations: { ownerAgent: true },
@@ -142,10 +143,12 @@ export default function volunteerAppreciationRoutes(
           where: { id: volunteerId },
         });
         if (isAgentInGroup(groupScope, volunteer?.ownerAgentId)) {
-          if (isInactive(volunteer?.ownerAgent)) {
-            throw new UnauthorizedError("This NGO is inactive.");
-          }
-          if (opportunityId !== null && opportunityId !== undefined) {
+          if (opportunityId === null || opportunityId === undefined) {
+            if (isInactive(volunteer?.ownerAgent)) {
+              throw new UnauthorizedError("This NGO is inactive.");
+            }
+            canAppreciateAsGroup = true;
+          } else {
             const opportunity = await fastify.db.opportunityRepository.findOne({
               relations: { agent: true },
               select: {
@@ -156,21 +159,25 @@ export default function volunteerAppreciationRoutes(
               where: { id: opportunityId },
             });
             if (
-              !opportunity ||
-              !isAgentInGroup(groupScope, opportunity.agentId)
+              opportunity &&
+              areAgentsInSameGroup(
+                groupScope,
+                volunteer?.ownerAgentId,
+                opportunity.agentId,
+              )
             ) {
-              throw new NotFoundError(
-                `Opportunity (id:${opportunityId}) not found.`,
-              );
-            }
-            if (isInactive(opportunity.agent)) {
-              throw new UnauthorizedError("This NGO is inactive.");
+              if (
+                isInactive(volunteer?.ownerAgent) ||
+                isInactive(opportunity.agent)
+              ) {
+                throw new UnauthorizedError("This NGO is inactive.");
+              }
+              canAppreciateAsGroup = true;
             }
           }
-          isGroupVolunteer = true;
         }
       }
-      if (request.authUser?.role === UserRole.AGENT && !isGroupVolunteer) {
+      if (request.authUser?.role === UserRole.AGENT && !canAppreciateAsGroup) {
         await assertAgentCanAppreciate(request, volunteerId, opportunityId);
       }
 

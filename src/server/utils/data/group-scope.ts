@@ -157,6 +157,16 @@ export function isAgentInGroup(
   );
 }
 
+export function getGroupAgentIdsForAgent(
+  scope: GroupCoordinatorScope,
+  agentId: number | null | undefined,
+): number[] | null {
+  if (agentId === null || agentId === undefined) {
+    return null;
+  }
+  return scope.groupAgentSets.find((ids) => ids.includes(agentId)) ?? null;
+}
+
 export function areAgentsInSameGroup(
   scope: GroupCoordinatorScope,
   firstAgentId: number | null | undefined,

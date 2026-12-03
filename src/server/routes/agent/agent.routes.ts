@@ -12,9 +12,11 @@ import {
   BadRequestError,
   ConflictError,
   NotFoundError,
+  titleOrphanageAgent,
   UnauthorizedError,
 } from "../../../config";
 import Agent from "../../../data/entity/opportunity/agent.entity";
+import VolunteerGroup from "../../../data/entity/volunteer-group.entity";
 import { getDistrictCentroids } from "../../../data/utils/get-district";
 import logger from "../../../logger";
 import {
@@ -59,8 +61,10 @@ import {
   updateBackfilledColumn,
 } from "../../utils";
 import { getAgentTagCandidates } from "../../utils/data/get-agent-tag-candidates";
+import { VOLUNTEER_GROUP_LOCK_KEY } from "../../utils/data/link-agent-organization";
 import {
   assertNotNeed4deedWebsite,
+  findNeed4deedAgentId,
   isNeed4deedWebsite,
 } from "../../utils/data/need4deed-agent";
 import { canTagAgents } from "../../utils/data/tag-agents";
@@ -351,6 +355,24 @@ export default async function agentRoutes(
         "Only active members of this agent can edit its organization details.",
       );
 
+      const orgChanged =
+        request.body.organizationId !== undefined &&
+        request.body.organizationId !== agent.organizationId;
+      const engagementChanged =
+        request.body.statusEngagement !== undefined &&
+        request.body.statusEngagement !== agent.engagementStatus;
+      const trustChanged =
+        request.body.trustLevel !== undefined &&
+        request.body.trustLevel !== agent.trustLevel;
+      if (
+        !isStaffRole(request.authUser?.role) &&
+        (orgChanged || engagementChanged || trustChanged)
+      ) {
+        throw new UnauthorizedError(
+          "Only staff can change organization, engagement status, or trust level.",
+        );
+      }
+
       if (!isNeed4deedWebsite(agent.website)) {
         assertNotNeed4deedWebsite(request.body.website);
       }
@@ -359,6 +381,31 @@ export default async function agentRoutes(
         request.body;
 
       await agentRepository.manager.transaction(async (manager) => {
+        if (orgChanged && request.body.organizationId !== null) {
+          await manager.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+            VOLUNTEER_GROUP_LOCK_KEY,
+          ]);
+          const targetOrgHasGroup = await manager.existsBy(VolunteerGroup, {
+            organizationId: request.body.organizationId,
+          });
+          if (targetOrgHasGroup) {
+            if (await manager.existsBy(VolunteerGroup, { agentId: id })) {
+              throw new ConflictError(
+                `Agent (id:${id}) already belongs to a group and cannot join a grouped organization.`,
+              );
+            }
+            const need4deedAgentId = await findNeed4deedAgentId(manager);
+            if (
+              agent.title === titleOrphanageAgent ||
+              (need4deedAgentId !== null && id === need4deedAgentId) ||
+              isNeed4deedWebsite(agent.website)
+            ) {
+              throw new BadRequestError(
+                "Need4deed's own agent cannot join a grouped organization.",
+              );
+            }
+          }
+        }
         const postcodeData = await resolveAddressPostcode(
           addressPostcode,
           manager,

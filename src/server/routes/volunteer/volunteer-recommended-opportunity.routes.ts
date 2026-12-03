@@ -19,7 +19,7 @@ import {
   andIntoWhere,
   assertCoordinatorOrGroupCoordinator,
   commuteOf,
-  isAgentInGroup,
+  getGroupAgentIdsForAgent,
   loadCommuteRangesForCaller,
 } from "../../utils";
 import { closedForVolunteersIdWhere } from "../../utils/data/no-match-found";
@@ -66,16 +66,17 @@ export default function volunteerRecommendedOpportunityRoutes(
       if (!volunteer) {
         throw new NotFoundError(`Volunteer (id:${id}) not found.`);
       }
-      if (
-        groupScope !== null &&
-        !isAgentInGroup(groupScope, volunteer.ownerAgentId)
-      ) {
+      const volunteerGroupAgentIds =
+        groupScope !== null
+          ? getGroupAgentIdsForAgent(groupScope, volunteer.ownerAgentId)
+          : null;
+      if (groupScope !== null && volunteerGroupAgentIds === null) {
         throw new UnauthorizedError("Permission denied");
       }
       const message = `Recommended opportunities for volunteer (id:${id}).`;
       if (
         volunteer.statusEngagement !== VolunteerStateEngagementType.AVAILABLE ||
-        (groupScope !== null && groupScope.groupAgentIds.length === 0)
+        (volunteerGroupAgentIds !== null && volunteerGroupAgentIds.length === 0)
       ) {
         return reply.status(200).send({ message, data: [] });
       }
@@ -84,8 +85,8 @@ export default function volunteerRecommendedOpportunityRoutes(
       const where: FindOptionsWhere<Opportunity> = {
         status: OpportunityStatusType.SEARCHING,
         type: In(types),
-        ...(groupScope !== null
-          ? { agentId: In(groupScope.groupAgentIds) }
+        ...(volunteerGroupAgentIds !== null
+          ? { agentId: In(volunteerGroupAgentIds) }
           : {}),
         id: Raw(
           (column) =>

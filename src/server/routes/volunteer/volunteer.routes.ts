@@ -64,6 +64,7 @@ import {
   getVolunteerWhere,
   isAgentAdminInGroupScope,
   isAgentInGroup,
+  isInactive,
   isStaffRole,
   normalizeVolunteerStatusFilter,
   patchEntity,
@@ -375,7 +376,10 @@ export default async function volunteerRoutes(
       }
 
       const volunteerRepository = fastify.db.volunteerRepository;
-      const volunteer = await volunteerRepository.findOneByOrFail({ id });
+      const volunteer = await volunteerRepository.findOneOrFail({
+        where: { id },
+        relations: { ownerAgent: true },
+      });
       const dealId = volunteer.dealId;
 
       const role = request.authUser?.role;
@@ -390,6 +394,9 @@ export default async function volunteerRoutes(
         isAgentInGroup(groupScope, volunteer.ownerAgentId);
       if (!isStaffRole(role) && !canEditAsGroup && !isSelf) {
         throw new UnauthorizedError();
+      }
+      if (canEditAsGroup && isInactive(volunteer.ownerAgent)) {
+        throw new UnauthorizedError("This NGO is inactive.");
       }
 
       const {
@@ -780,16 +787,28 @@ export default async function volunteerRoutes(
       const groupScope = await assertCoordinatorOrGroupCoordinator(request);
       const { id } = request.params;
       const volunteerRepository = fastify.db.volunteerRepository;
-      const volunteer = await volunteerRepository.findOneBy({ id });
+      const volunteer = await volunteerRepository.findOne({
+        where: { id },
+        relations: { ownerAgent: true },
+        select: {
+          id: true,
+          dealId: true,
+          personId: true,
+          ownerAgentId: true,
+          ownerAgent: { id: true, engagementStatus: true },
+        },
+      });
 
       if (!volunteer) {
         throw new NotFoundError(`Volunteer (id:${id}) not found.`);
       }
-      if (
-        groupScope !== null &&
-        !isAgentAdminInGroupScope(groupScope, volunteer.ownerAgentId)
-      ) {
-        throw new UnauthorizedError("Permission denied");
+      if (groupScope !== null) {
+        if (!isAgentAdminInGroupScope(groupScope, volunteer.ownerAgentId)) {
+          throw new UnauthorizedError("Permission denied");
+        }
+        if (isInactive(volunteer.ownerAgent)) {
+          throw new UnauthorizedError("This NGO is inactive.");
+        }
       }
 
       const { dealId, personId } = volunteer;

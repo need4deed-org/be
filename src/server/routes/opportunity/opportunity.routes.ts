@@ -112,6 +112,7 @@ import {
   isAgentAdminInGroupScope,
   isAgentInGroup,
   isAgentInGroupScope,
+  isInactive,
   isStaffRole,
   parseAgentIdsFilter,
   patchEntity,
@@ -1388,7 +1389,19 @@ export default async function opportunityRoutes(
       const groupScope = await assertCoordinatorOrGroupCoordinator(request);
       const { id } = request.params;
       const opportunityRepository = fastify.db.opportunityRepository;
-      const opportunity = await opportunityRepository.findOneBy({ id });
+      const opportunity = await opportunityRepository.findOne({
+        where: { id },
+        relations: { agent: true },
+        select: {
+          id: true,
+          agentId: true,
+          dealId: true,
+          accompanyingId: true,
+          onetimerId: true,
+          addressId: true,
+          agent: { id: true, engagementStatus: true },
+        },
+      });
 
       if (!opportunity) {
         throw new NotFoundError(`Opportunity (id:${id}) not found.`);
@@ -1406,6 +1419,9 @@ export default async function opportunityRoutes(
         }
         if (!isAgentAdminInGroupScope(groupScope, opportunity.agentId)) {
           throw new UnauthorizedError("Permission denied");
+        }
+        if (isInactive(opportunity.agent)) {
+          throw new UnauthorizedError("This NGO is inactive.");
         }
       }
 

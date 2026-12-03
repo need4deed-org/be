@@ -16,7 +16,10 @@ import Comment from "../../../data/entity/comment.entity";
 import User from "../../../data/entity/user.entity";
 import logger from "../../../logger";
 import { getCallerAgentIds } from "./get-caller-agent-ids";
-import { resolveGroupCoordinatorScope } from "./group-scope";
+import {
+  areAgentsInSameGroup,
+  resolveGroupCoordinatorScope,
+} from "./group-scope";
 import { getNeed4deedAgentId } from "./need4deed-agent";
 import { OPEN_OPPORTUNITY_STATUSES } from "./open-opportunity-statuses";
 import { ngoOwnerId } from "./platform-pool";
@@ -71,9 +74,10 @@ export async function requestVolunteerSuggestion(
       where: { id: opportunityId },
     }),
   ]);
-  const callerAgentIds = groupScope
-    ? groupScope.agentIds
+  const ownAgentIds = groupScope
+    ? groupScope.ownAgentIds
     : await getCallerAgentIds(request, authUser.personId);
+  const callerAgentIds = groupScope ? groupScope.agentIds : ownAgentIds;
   if (!opportunity?.agentId || !callerAgentIds.includes(opportunity.agentId)) {
     throw new NotFoundError(`Opportunity (id:${opportunityId}) not found.`);
   }
@@ -109,7 +113,13 @@ export async function requestVolunteerSuggestion(
       "This volunteer isn't owned by an NGO: ask need4deed for a suggestion.",
     );
   }
-  if (callerAgentIds.includes(ownerAgentId)) {
+  const isSameGroup =
+    groupScope !== null &&
+    areAgentsInSameGroup(groupScope, ownerAgentId, opportunity.agentId);
+  const isBothDirect =
+    ownAgentIds.includes(ownerAgentId) &&
+    ownAgentIds.includes(opportunity.agentId);
+  if (isSameGroup || isBothDirect) {
     throw new BadRequestError(
       "This volunteer is your NGO's own: suggest them directly.",
     );

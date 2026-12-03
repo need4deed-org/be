@@ -3,6 +3,7 @@ import {
   AgentEngagementStatusType,
   AgentMembershipStatus,
   AgentRoleType,
+  AgentTrustType,
   AppreciationStatusType,
   EntityTableName,
   OpportunityStatusType,
@@ -11,6 +12,7 @@ import {
   UserRole,
   VolunteerStateAppreciationType,
   VolunteerStateEngagementType,
+  VolunteerStateTypeType,
 } from "need4deed-sdk";
 import { In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -36,7 +38,11 @@ import { createServer } from "../../../server";
 import { renameDomainOrganization } from "../../../server/utils/data/ensure-domain-organization";
 import { erasedEmailFor } from "../../../server/utils/data/erase-person-pii";
 import { linkAgentToDomainOrganization } from "../../../server/utils/data/link-agent-organization";
-import { createAgentForPerson } from "../../../server/utils/data/write-agent-registration";
+import { createVolunteerGroup } from "../../../server/utils/data/volunteer-group";
+import {
+  createAgentForPerson,
+  joinAgent,
+} from "../../../server/utils/data/write-agent-registration";
 import { ensureNeed4deedAgent } from "../../data/need4deed-agent-fixture";
 import { randomNumericSuffix } from "../../random";
 
@@ -483,7 +489,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
           .statusCode,
       ).toBe(409);
 
-      // Cannot create a group for need4deed's own agent or an org containing it (#16)
+      // Cannot create a group for need4deed's own agent or an org containing it
       const need4deedAgentId = await ensureNeed4deedAgent();
       expect(
         (
@@ -520,7 +526,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
         );
       }
 
-      // renameDomainOrganization does not crash with FK RESTRICT when a stale org has a group (#8)
+      // renameDomainOrganization does not crash with FK RESTRICT when a stale org has a group
       const staleDomain = `stale-grp-${randomNumericSuffix()}.de`;
       const staleOrg = await fastify.db.organizationRepository.save(
         new Organization({ title: staleDomain, website: staleDomain }),
@@ -542,7 +548,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
         await fastify.db.organizationRepository.existsBy({ id: staleOrg.id }),
       ).toBe(true);
 
-      // Automatic domain linking skips organizations that already have a group (#14 & #15)
+      // Automatic domain linking skips organizations that already have a group
       const groupedDomain = `grouped-traeger-${randomNumericSuffix()}.de`;
       const groupedOrg = await fastify.db.organizationRepository.save(
         new Organization({
@@ -578,7 +584,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
           status: AgentMembershipStatus.ACTIVE,
         }),
       );
-      // Even without an agent group (#14) or with its own agent group (#15), auto-link skips
+      // Auto-link skips organizations with a group
       expect(
         await linkAgentToDomainOrganization(
           fastify.db.agentRepository.manager,
@@ -593,7 +599,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
         ).organizationId,
       ).toBeNull();
 
-      // Explicit organizationId on public registration into a grouped org stays PENDING (#14)
+      // Explicit organizationId on public registration into a grouped org stays PENDING
       const explicitRegPerson = await createPerson("ExplicitReg");
       const explicitRegResult = await createAgentForPerson(
         explicitRegPerson.id,
@@ -746,7 +752,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
         );
         expect(volIds).not.toContain(outsideVol.id);
 
-        // GET /volunteer/:id unmasked for own group, 200 masked for platform (#13), 404 for non-sharing outside
+        // GET /volunteer/:id unmasked for own group, 200 masked for platform, 404 for non-sharing outside
         const ownVolRes = await inject(
           "GET",
           `/volunteer/${groupVol1.id}`,
@@ -857,7 +863,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
         ).toBe(400);
       }
 
-      // Non-manager cannot self-promote to MANAGER via PATCH /agent/:id/contact/:membershipId (#12)
+      // Non-manager cannot self-promote to MANAGER via PATCH /agent/:id/contact/:membershipId
       expect(
         (
           await inject(
@@ -1087,8 +1093,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
         ).statusCode,
       ).toBe(204);
 
-      // Member active at BOTH a grouped agent and a non-grouped agent keeps access to the non-grouped agent,
-      // but independent agents do NOT get group-level powers (#4 & #17)
+      // Member active at BOTH a grouped agent and a non-grouped agent keeps access to the non-grouped agent
       const { user: dualAgentUser, person: dualAgentPerson } =
         await createAccount(UserRole.AGENT, "DualAgentMember");
       await fastify.db.agentPersonRepository.save([
@@ -1244,7 +1249,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
           .statusCode,
       ).toBe(404);
 
-      // GET /opportunity/other works for group members and excludes own group's opportunities (#13)
+      // GET /opportunity/other works for group members and excludes own group's opportunities
       const otherOppsForGroup = await inject(
         "GET",
         "/opportunity/other?limit=100",
@@ -1257,7 +1262,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
       expect(otherOppIds).toContain(otherOpp.id);
       expect(otherOppIds).not.toContain(groupOpp.id);
 
-      // Regular non-group NGO member & group member keep "Vorschlag anfragen" and live-sharing PENDING flow unchanged (#13)
+      // Regular non-group NGO member & group member keep suggestion-request and live-sharing PENDING flow unchanged
       const { user: regularNgo, person: regularNgoPerson } =
         await createAccount(UserRole.AGENT, "RegularNgo");
       await fastify.db.agentPersonRepository.save(
@@ -1285,7 +1290,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
         { sharesVolunteers: true },
       );
 
-      // Group member can request a suggestion ("Vorschlag anfragen") for a sharing-peer volunteer (#13)
+      // Group member can request a suggestion for a sharing-peer volunteer
       const groupSuggestionRes = await inject(
         "POST",
         `/volunteer/${thirdVol.id}/suggestion-request`,
@@ -1294,7 +1299,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
       );
       expect(groupSuggestionRes.statusCode).toBe(201);
 
-      // Group member can create a live-sharing PENDING match (but not MATCHED) to a sharing-peer opportunity (#13)
+      // Group member can create a live-sharing PENDING match (but not MATCHED) to a sharing-peer opportunity
       expect(
         (
           await inject("POST", "/opportunity-volunteer", singleGroupCookie, {
@@ -1487,7 +1492,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
       expect(erasedCoordUser.deactivatedAt).not.toBeNull();
       expect(erasedCoordUser.email).toBe(erasedEmailFor(groupCoordUser.id));
 
-      // Handed-back volunteer keeps their person row and login intact (N2)
+      // Handed-back volunteer keeps their person row and login intact
       const keptVolPerson = await fastify.db.personRepository.findOneByOrFail({
         id: groupVolPerson.id,
       });
@@ -1593,7 +1598,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
           agentId: soloAgent.id,
         }),
       ).toBe(0);
-      // Handed-back volunteer keeps their person row (N2); group member person is erased
+      // Handed-back volunteer keeps their person row; group member person is erased
       expect(
         (
           await fastify.db.personRepository.findOneByOrFail({
@@ -1615,6 +1620,520 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
           })
         ).email,
       ).toBe(erasedEmailFor(soloCoord.id));
+    });
+  });
+
+  describe("group security guards and multi-group edge cases", () => {
+    it("restricts organizationId, statusEngagement, and trustLevel on PATCH /agent/:id to staff and prevents group overlap", async () => {
+      const groupedOrg = await createOrg("PatchGuardOrg");
+      const groupRes = await inject("POST", "/group", adminCookie, {
+        title: "Patch Guard Org Group",
+        organizationId: groupedOrg.id,
+      });
+      expect(groupRes.statusCode).toBe(201);
+      createdGroupIds.push(groupRes.json().data.id);
+
+      const ungroupedAgent = await createAgent("UngroupedPatchAgent");
+      const { user: memberUser, person: memberPerson } = await createAccount(
+        UserRole.AGENT,
+        "UngroupedPatchMember",
+      );
+      await fastify.db.agentPersonRepository.save(
+        new AgentPerson({
+          agentId: ungroupedAgent.id,
+          personId: memberPerson.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+      );
+      const memberCookie = await login(memberUser);
+
+      expect(
+        (
+          await inject("PATCH", `/agent/${ungroupedAgent.id}`, memberCookie, {
+            organizationId: groupedOrg.id,
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject("PATCH", `/agent/${ungroupedAgent.id}`, memberCookie, {
+            statusEngagement: AgentEngagementStatusType.INACTIVE,
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject("PATCH", `/agent/${ungroupedAgent.id}`, memberCookie, {
+            trustLevel: AgentTrustType.HIGH,
+          })
+        ).statusCode,
+      ).toBe(403);
+
+      const soloAgent = await createAgent("SoloAgentOverlap");
+      const soloGroupRes = await inject("POST", "/group", adminCookie, {
+        title: "Solo Overlap Group",
+        agentId: soloAgent.id,
+      });
+      expect(soloGroupRes.statusCode).toBe(201);
+      createdGroupIds.push(soloGroupRes.json().data.id);
+
+      expect(
+        (
+          await inject("PATCH", `/agent/${soloAgent.id}`, adminCookie, {
+            organizationId: groupedOrg.id,
+          })
+        ).statusCode,
+      ).toBe(409);
+    });
+
+    it("blocks non-managers from adding manager contacts or changing a manager contact's email", async () => {
+      const agent = await createAgent("ContactRoleGuardAgent");
+      const { user: coordUser, person: coordPerson } = await createAccount(
+        UserRole.AGENT,
+        "ContactCoord",
+      );
+      const { user: mgrUser, person: mgrPerson } = await createAccount(
+        UserRole.AGENT,
+        "ContactMgr",
+      );
+      await fastify.db.agentPersonRepository.save(
+        new AgentPerson({
+          agentId: agent.id,
+          personId: coordPerson.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+      );
+      const mgrMembership = await fastify.db.agentPersonRepository.save(
+        new AgentPerson({
+          agentId: agent.id,
+          personId: mgrPerson.id,
+          role: AgentRoleType.MANAGER,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+      );
+      const coordCookie = await login(coordUser);
+      const mgrCookie = await login(mgrUser);
+
+      expect(
+        (
+          await inject("POST", `/agent/${agent.id}/contact`, coordCookie, {
+            firstName: "Fake",
+            lastName: "Manager",
+            email: `fake-mgr-${randomNumericSuffix()}@group-test.need4deed.org`,
+            role: AgentRoleType.MANAGER,
+          })
+        ).statusCode,
+      ).toBe(403);
+
+      const addByMgr = await inject(
+        "POST",
+        `/agent/${agent.id}/contact`,
+        mgrCookie,
+        {
+          firstName: "Real",
+          lastName: "Manager",
+          email: `real-mgr-${randomNumericSuffix()}@group-test.need4deed.org`,
+          role: AgentRoleType.MANAGER,
+        },
+      );
+      expect(addByMgr.statusCode).toBe(201);
+      createdPersonIds.push(addByMgr.json().data.person.id);
+
+      expect(
+        (
+          await inject(
+            "PATCH",
+            `/agent/${agent.id}/contact/${mgrMembership.id}`,
+            coordCookie,
+            {
+              email: `hijack-${randomNumericSuffix()}@group-test.need4deed.org`,
+            },
+          )
+        ).statusCode,
+      ).toBe(403);
+
+      expect(
+        (
+          await inject(
+            "PATCH",
+            `/agent/${agent.id}/contact/${mgrMembership.id}`,
+            mgrCookie,
+            {
+              email: `updated-mgr-${randomNumericSuffix()}@group-test.need4deed.org`,
+            },
+          )
+        ).statusCode,
+      ).toBe(200);
+    });
+
+    it("keeps own and group agents separate in suggestion requests and appreciation fallback", async () => {
+      const org = await createOrg("DualAccessOrg");
+      const groupAgent1 = await createAgent("DualGroupA1", org.id);
+      const groupAgent2 = await createAgent("DualGroupA2", org.id);
+      const directAgent = await createAgent("DualDirectA");
+      const groupRes = await inject("POST", "/group", adminCookie, {
+        title: "Dual Access Org Group",
+        organizationId: org.id,
+      });
+      expect(groupRes.statusCode).toBe(201);
+      createdGroupIds.push(groupRes.json().data.id);
+
+      const { user: dualUser, person: dualPerson } = await createAccount(
+        UserRole.AGENT,
+        "DualSuggestMember",
+      );
+      const { person: groupAgent2Member } = await createAccount(
+        UserRole.AGENT,
+        "DualGroupA2Member",
+      );
+      const { person: directAgentMember } = await createAccount(
+        UserRole.AGENT,
+        "DualDirectOther",
+      );
+      await fastify.db.agentPersonRepository.save([
+        new AgentPerson({
+          agentId: groupAgent1.id,
+          personId: dualPerson.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+        new AgentPerson({
+          agentId: directAgent.id,
+          personId: dualPerson.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+        new AgentPerson({
+          agentId: groupAgent2.id,
+          personId: groupAgent2Member.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+        new AgentPerson({
+          agentId: directAgent.id,
+          personId: directAgentMember.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+      ]);
+      const dualCookie = await login(dualUser);
+
+      const { volunteer: groupVol2 } = await createVolunteer(
+        "DualGroupVol2",
+        groupAgent2.id,
+      );
+      const { volunteer: directVol } = await createVolunteer(
+        "DualDirectVol",
+        directAgent.id,
+      );
+      const groupOpp2 = await createOpportunity(
+        "DualGroupOpp2",
+        groupAgent2.id,
+      );
+      const directOpp = await createOpportunity(
+        "DualDirectOpp",
+        directAgent.id,
+      );
+
+      expect(
+        (
+          await inject(
+            "POST",
+            `/volunteer/${groupVol2.id}/suggestion-request`,
+            dualCookie,
+            { opportunityId: directOpp.id },
+          )
+        ).statusCode,
+      ).toBe(201);
+      expect(
+        (
+          await inject(
+            "POST",
+            `/volunteer/${directVol.id}/suggestion-request`,
+            dualCookie,
+            { opportunityId: groupOpp2.id },
+          )
+        ).statusCode,
+      ).toBe(201);
+
+      await fastify.db.opportunityVolunteerRepository.save(
+        new OpportunityVolunteer({
+          opportunityId: directOpp.id,
+          volunteerId: groupVol2.id,
+          status: OpportunityVolunteerStatusType.MATCHED,
+        }),
+      );
+      const appreciationRes = await inject(
+        "POST",
+        `/volunteer/${groupVol2.id}/appreciation`,
+        dualCookie,
+        {
+          title: VolunteerStateAppreciationType.T_SHIRT,
+          status: AppreciationStatusType.PENDING,
+          dateDue: "2026-12-24T00:00:00.000Z",
+          opportunityId: directOpp.id,
+        },
+      );
+      expect(appreciationRes.statusCode).toBe(201);
+      await fastify.db.appreciationRepository.delete({
+        id: appreciationRes.json().data.id,
+      });
+    });
+
+    it("serializes concurrent group creation and domain auto-link under READ COMMITTED and keeps joins into grouped agents PENDING", async () => {
+      const raceDomain = `race-group-${randomNumericSuffix()}.de`;
+      const raceOrg = await fastify.db.organizationRepository.save(
+        new Organization({
+          title: `RaceOrg-${randomNumericSuffix()}`,
+          website: `https://${raceDomain}`,
+        }),
+      );
+      createdOrgIds.push(raceOrg.id);
+
+      const candidateAgent = await createAgent("RaceCandidateAgent");
+      const candidatePerson = await createPerson("RaceCandidateMember");
+      const candidateUser = await fastify.db.userRepository.save(
+        new User({
+          email: `staff-${randomNumericSuffix()}@${raceDomain}`,
+          password: await hashPassword(PASSWORD),
+          role: UserRole.AGENT,
+          isActive: true,
+          personId: candidatePerson.id,
+        }),
+      );
+      createdUserIds.push(candidateUser.id);
+      await fastify.db.agentPersonRepository.save(
+        new AgentPerson({
+          agentId: candidateAgent.id,
+          personId: candidatePerson.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+      );
+
+      let releaseGroupTx!: () => void;
+      const groupInserted = new Promise<void>((resolve) => {
+        const txPromise = fastify.db.agentRepository.manager.transaction(
+          async (manager) => {
+            const created = await createVolunteerGroup(manager, {
+              title: "Concurrent Race Group",
+              organizationId: raceOrg.id,
+            });
+            createdGroupIds.push(created.id);
+            resolve();
+            await new Promise<void>((r) => {
+              releaseGroupTx = r;
+            });
+          },
+        );
+        void txPromise;
+      });
+
+      await groupInserted;
+      const linkPromise = linkAgentToDomainOrganization(
+        fastify.db.agentRepository.manager,
+        candidateAgent.id,
+      );
+      await new Promise((r) => setTimeout(r, 100));
+      releaseGroupTx();
+      expect(await linkPromise).toBe(false);
+      expect(
+        (
+          await fastify.db.agentRepository.findOneByOrFail({
+            id: candidateAgent.id,
+          })
+        ).organizationId,
+      ).toBeNull();
+
+      const groupedExistingAgent = await createAgent(
+        "GroupedJoinTarget",
+        raceOrg.id,
+      );
+      const existingMemberPerson = await createPerson("GroupedExistingMember");
+      const existingDomain = `grouped-join-${randomNumericSuffix()}.de`;
+      await fastify.db.personRepository.update(
+        { id: existingMemberPerson.id },
+        { email: `lead@${existingDomain}` },
+      );
+      await fastify.db.agentPersonRepository.save(
+        new AgentPerson({
+          agentId: groupedExistingAgent.id,
+          personId: existingMemberPerson.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+      );
+      const joinerPerson = await createPerson("GroupedJoiner");
+      const joinResult = await joinAgent(
+        joinerPerson.id,
+        groupedExistingAgent.id,
+        `newcomer@${existingDomain}`,
+      );
+      expect(joinResult.membershipStatus).toBe(AgentMembershipStatus.PENDING);
+    });
+
+    it("enforces inactive NGO checks on group volunteer PATCH/DELETE, opportunity DELETE, and same-group match PATCH", async () => {
+      const org = await createOrg("InactiveCheckOrg");
+      const activeAgent = await createAgent("InactiveCheckActive", org.id);
+      const inactiveAgent = await createAgent("InactiveCheckTarget", org.id);
+      const groupRes = await inject("POST", "/group", adminCookie, {
+        title: "Inactive Check Group",
+        organizationId: org.id,
+      });
+      expect(groupRes.statusCode).toBe(201);
+      createdGroupIds.push(groupRes.json().data.id);
+
+      const { user: mgrUser, person: mgrPerson } = await createAccount(
+        UserRole.AGENT,
+        "InactiveCheckMgr",
+      );
+      await fastify.db.agentPersonRepository.save(
+        new AgentPerson({
+          agentId: activeAgent.id,
+          personId: mgrPerson.id,
+          role: AgentRoleType.MANAGER,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+      );
+      const mgrCookie = await login(mgrUser);
+
+      const { volunteer: targetVol } = await createVolunteer(
+        "InactiveTargetVol",
+        inactiveAgent.id,
+      );
+      const activeOpp = await createOpportunity(
+        "InactiveActiveOpp",
+        activeAgent.id,
+      );
+      const targetOpp = await createOpportunity(
+        "InactiveTargetOpp",
+        inactiveAgent.id,
+      );
+      const match = await fastify.db.opportunityVolunteerRepository.save(
+        new OpportunityVolunteer({
+          opportunityId: activeOpp.id,
+          volunteerId: targetVol.id,
+          status: OpportunityVolunteerStatusType.PENDING,
+        }),
+      );
+
+      await fastify.db.agentRepository.update(
+        { id: inactiveAgent.id },
+        { engagementStatus: AgentEngagementStatusType.INACTIVE },
+      );
+
+      expect(
+        (
+          await inject("PATCH", `/volunteer/${targetVol.id}`, mgrCookie, {
+            infoAbout: "Blocked on inactive NGO",
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (await inject("DELETE", `/volunteer/${targetVol.id}`, mgrCookie))
+          .statusCode,
+      ).toBe(403);
+      expect(
+        (await inject("DELETE", `/opportunity/${targetOpp.id}`, mgrCookie))
+          .statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "PATCH",
+            `/opportunity-volunteer/${match.id}`,
+            mgrCookie,
+            {
+              status: OpportunityVolunteerStatusType.MATCHED,
+            },
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "PATCH",
+            `/volunteer/${targetVol.id}/opportunity-linked/${match.id}`,
+            mgrCookie,
+            { status: OpportunityVolunteerStatusType.MATCHED },
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "DELETE",
+            `/volunteer/${targetVol.id}/opportunity-linked/${match.id}`,
+            mgrCookie,
+          )
+        ).statusCode,
+      ).toBe(403);
+
+      await fastify.db.agentRepository.update(
+        { id: inactiveAgent.id },
+        { engagementStatus: AgentEngagementStatusType.ACTIVE },
+      );
+    });
+
+    it("scopes volunteer recommended opportunities to the volunteer's own group when caller is in multiple groups", async () => {
+      const agentG1 = await createAgent("MultiGroupG1Agent");
+      const agentG2 = await createAgent("MultiGroupG2Agent");
+      const g1Res = await inject("POST", "/group", adminCookie, {
+        title: "Multi Group G1",
+        agentId: agentG1.id,
+      });
+      const g2Res = await inject("POST", "/group", adminCookie, {
+        title: "Multi Group G2",
+        agentId: agentG2.id,
+      });
+      expect(g1Res.statusCode).toBe(201);
+      expect(g2Res.statusCode).toBe(201);
+      createdGroupIds.push(g1Res.json().data.id, g2Res.json().data.id);
+
+      const { user: multiUser, person: multiPerson } = await createAccount(
+        UserRole.AGENT,
+        "MultiGroupCoord",
+      );
+      await fastify.db.agentPersonRepository.save([
+        new AgentPerson({
+          agentId: agentG1.id,
+          personId: multiPerson.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+        new AgentPerson({
+          agentId: agentG2.id,
+          personId: multiPerson.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+      ]);
+      const multiCookie = await login(multiUser);
+
+      const { volunteer: volG1 } = await createVolunteer(
+        "MultiGroupVolG1",
+        agentG1.id,
+      );
+      await fastify.db.volunteerRepository.update(
+        { id: volG1.id },
+        { statusType: VolunteerStateTypeType.REGULAR },
+      );
+      const oppG1 = await createOpportunity("MultiGroupOppG1", agentG1.id);
+      const oppG2 = await createOpportunity("MultiGroupOppG2", agentG2.id);
+
+      const recRes = await inject(
+        "GET",
+        `/volunteer/${volG1.id}/recommended-opportunities?limit=10`,
+        multiCookie,
+      );
+      expect(recRes.statusCode).toBe(200);
+      const recIds = recRes
+        .json()
+        .data.map((o: { id: number | string }) => Number(o.id));
+      expect(recIds).toContain(oppG1.id);
+      expect(recIds).not.toContain(oppG2.id);
     });
   });
 });

@@ -23,6 +23,7 @@ import { dtoGroupGet } from "../../../services/dto/dto-group";
 import { lockActiveAdminIds, revokeApiKeys } from "./admin-account";
 import { erasedEmailFor, erasePersonPii } from "./erase-person-pii";
 import { isStaffRole } from "./is-staff-role";
+import { VOLUNTEER_GROUP_LOCK_KEY } from "./link-agent-organization";
 import { findNeed4deedAgentId, isNeed4deedWebsite } from "./need4deed-agent";
 import { revokeUserRefreshSessions } from "./refresh-session";
 
@@ -147,10 +148,9 @@ export async function createVolunteerGroup(
     );
   }
 
-  // Serialize concurrent group creation so org-vs-agent overlap checks cannot race.
-  await manager.query(
-    "SELECT pg_advisory_xact_lock(hashtext('volunteer_group_create'))",
-  );
+  await manager.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+    VOLUNTEER_GROUP_LOCK_KEY,
+  ]);
 
   const need4deedAgentId = await findNeed4deedAgentId(manager);
 
@@ -361,8 +361,6 @@ export async function deleteVolunteerGroup(
     await manager.delete(AgentPerson, { agentId: In(scopeAgentIds) });
   }
 
-  // Only group members (agent_person) are candidates for erasure; volunteers
-  // handed back to need4deed keep their person row intact.
   const candidatePersonIds = [...new Set(memberPersonIds)];
 
   let erasedPersons = 0;
@@ -382,8 +380,6 @@ export async function deleteVolunteerGroup(
       }),
     ]);
 
-    // Never erase need4deed staff, plain users, volunteers, or people still
-    // belonging to another NGO.
     const protectedPersonIds = new Set<number>();
     for (const user of allUsers) {
       if (
