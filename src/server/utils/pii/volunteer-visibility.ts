@@ -51,6 +51,7 @@ export async function resolveVolunteerVisibility(
     !visibility ||
     visibility.role !== UserRole.AGENT ||
     visibility.agentIds.size === 0 ||
+    visibility.excludePlatformPool ||
     withSharingOwners.has(visibility)
   ) {
     return visibility;
@@ -155,12 +156,19 @@ export function isVolunteerVisible(
   volunteer: VolunteerOwnership,
   visibility: CallerVisibility | null,
 ): boolean {
+  if (!visibility) {
+    return true;
+  }
   const ownerAgentId = ngoOwnerId(
     volunteer.ownerAgentId,
-    visibility?.need4deedAgentId,
+    visibility.need4deedAgentId,
   );
-  if (!visibility || !ownerAgentId) {
-    return true;
+  if (!ownerAgentId) {
+    return (
+      !visibility.excludePlatformPool ||
+      (volunteer.personId !== null &&
+        visibility.personIds.has(volunteer.personId))
+    );
   }
   return (
     visibility.ownerAgentIds.has(ownerAgentId) ||

@@ -8,6 +8,7 @@ import {
   ApiCoordinatorInvitePost,
   ApiCoordinatorInviteResponse,
   ApiCoordinatorRegisterWithInvite,
+  ApiOrganizationMembershipSummary,
   ApiUserGet,
   ApiUserPost,
   ApiUserPostReply,
@@ -81,6 +82,7 @@ import {
 import { deactivateVolunteerProfile } from "../utils/data/deactivate-volunteer-profile";
 import { getActiveAgentMemberships } from "../utils/data/get-agent-memberships";
 import { pickRepresentativeMembership } from "../utils/data/get-agent-person-representative";
+import { getActiveOrganizationMemberships } from "../utils/data/get-organization-memberships";
 import { getVolunteerIdByPersonId } from "../utils/data/get-volunteer-id-by-person-id";
 import { isAgentDomainAllowed } from "../utils/data/is-agent-domain-allowed";
 import { resolveNgoRegistrationOwner } from "../utils/data/ngo-registration-token";
@@ -298,8 +300,14 @@ export default async function userRoutes(
 
         let agentId: number | undefined;
         let agentMemberships: ApiAgentMembershipSummary[] | undefined;
+        let organizationMemberships:
+          | ApiOrganizationMembershipSummary[]
+          | undefined;
         if (user.role === UserRole.AGENT && user.personId) {
-          const memberships = await getActiveAgentMemberships(user.personId);
+          const [memberships, orgMemberships] = await Promise.all([
+            getActiveAgentMemberships(user.personId),
+            getActiveOrganizationMemberships(user.personId),
+          ]);
           agentId = pickRepresentativeMembership(memberships)?.agentId;
 
           const membershipsByAgentId = new Map(
@@ -309,6 +317,11 @@ export default async function userRoutes(
             ]),
           );
           agentMemberships = Array.from(membershipsByAgentId.values());
+          organizationMemberships = orgMemberships.map((m) => ({
+            organizationId: m.organizationId,
+            organizationTitle: m.organization?.title ?? "",
+            role: m.role,
+          }));
         }
 
         let volunteerId: number | undefined;
@@ -321,6 +334,7 @@ export default async function userRoutes(
           agentId,
           agentMemberships,
           volunteerId,
+          organizationMemberships,
         );
         return reply
           .status(200)

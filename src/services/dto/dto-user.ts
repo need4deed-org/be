@@ -1,5 +1,6 @@
 import {
   ApiAgentMembershipSummary,
+  ApiOrganizationMembershipSummary,
   ApiUserGet,
   ApiUserPostReply,
 } from "need4deed-sdk";
@@ -10,6 +11,7 @@ export function serializeUserToMeDTO(
   agentId?: number,
   agentMemberships?: ApiAgentMembershipSummary[],
   volunteerId?: number,
+  organizationMemberships?: ApiOrganizationMembershipSummary[],
 ): ApiUserGet {
   return {
     id: user.id,
@@ -24,6 +26,7 @@ export function serializeUserToMeDTO(
     timezone: user.timezone || "CET",
     agentId,
     agentMemberships,
+    organizationMemberships,
     volunteerId,
     deactivatedAt: user.deactivatedAt ?? null,
   };
