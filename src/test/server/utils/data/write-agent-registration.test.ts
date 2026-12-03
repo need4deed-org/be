@@ -36,6 +36,7 @@ vi.mock("../../../../data/utils/get-district", () => ({
 
 vi.mock("../../../../server/utils/data/link-agent-organization", () => ({
   linkAgentToDomainOrganizationSafely: vi.fn(),
+  VOLUNTEER_GROUP_LOCK_KEY: "volunteer_group_create",
 }));
 
 const isEmailDomainTrustedMock = vi.fn();
@@ -131,6 +132,21 @@ beforeEach(() => {
 });
 
 describe("createAgentForPerson", () => {
+  it("returns PENDING and acquires the volunteer-group lock when creating an agent in a grouped organization", async () => {
+    volunteerGroupExistsBy.mockResolvedValueOnce(true);
+
+    const result = await createAgentForPerson(11, {
+      title: "Grouped Centre",
+      organizationId: 9,
+    });
+
+    expect(result.membershipStatus).toBe(AgentMembershipStatus.PENDING);
+    expect(txnManager.query).toHaveBeenCalledWith(
+      "SELECT pg_advisory_xact_lock(hashtext($1))",
+      ["volunteer_group_create"],
+    );
+  });
+
   it("persists Agent + ACTIVE AgentPerson in one transaction and returns the id", async () => {
     const result = await createAgentForPerson(11, { title: "Centre HERO" });
 

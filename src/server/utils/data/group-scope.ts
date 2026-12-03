@@ -1,5 +1,10 @@
 import { FastifyRequest } from "fastify";
-import { AgentMembershipStatus, AgentRoleType, UserRole } from "need4deed-sdk";
+import {
+  AgentEngagementStatusType,
+  AgentMembershipStatus,
+  AgentRoleType,
+  UserRole,
+} from "need4deed-sdk";
 import { UnauthorizedError } from "../../../config";
 import { getCallerAgentIds } from "./get-caller-agent-ids";
 import { isStaffRole } from "./is-staff-role";
@@ -46,8 +51,14 @@ export async function resolveGroupCoordinatorScope(
          ON vg.agent_id = a.id
          OR (vg.organization_id IS NOT NULL AND vg.organization_id = a.organization_id)
        JOIN agent_person ap ON ap.agent_id = a.id
-      WHERE ap.person_id = $1 AND ap.status::text = $2`,
-    [user.personId, AgentMembershipStatus.ACTIVE],
+      WHERE ap.person_id = $1
+        AND ap.status::text = $2
+        AND a.engagement_status::text != $3`,
+    [
+      user.personId,
+      AgentMembershipStatus.ACTIVE,
+      AgentEngagementStatusType.INACTIVE,
+    ],
   );
 
   if (rows.length === 0) {

@@ -2070,6 +2070,50 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
           )
         ).statusCode,
       ).toBe(403);
+      expect(
+        (
+          await inject("PATCH", `/opportunity/${targetOpp.id}`, mgrCookie, {
+            agent: { id: activeAgent.id },
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject("PATCH", `/opportunity/${activeOpp.id}`, mgrCookie, {
+            agent: { id: inactiveAgent.id },
+          })
+        ).statusCode,
+      ).toBe(403);
+
+      const { user: inactiveOnlyUser, person: inactiveOnlyPerson } =
+        await createAccount(UserRole.AGENT, "InactiveOnlyMgr");
+      await fastify.db.agentPersonRepository.save(
+        new AgentPerson({
+          agentId: inactiveAgent.id,
+          personId: inactiveOnlyPerson.id,
+          role: AgentRoleType.MANAGER,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+      );
+      const inactiveOnlyCookie = await login(inactiveOnlyUser);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/opportunity/${activeOpp.id}`,
+            inactiveOnlyCookie,
+          )
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await inject(
+            "DELETE",
+            `/opportunity/${activeOpp.id}`,
+            inactiveOnlyCookie,
+          )
+        ).statusCode,
+      ).toBe(403);
 
       await fastify.db.agentRepository.update(
         { id: inactiveAgent.id },

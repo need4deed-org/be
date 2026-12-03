@@ -627,6 +627,12 @@ export default async function opportunityRoutes(
         agentId,
         "Agents can only create opportunities for their own agent.",
       );
+      if (
+        (await resolveGroupCoordinatorScope(request)) !== null &&
+        isInactive(agent)
+      ) {
+        throw new UnauthorizedError("This NGO is inactive.");
+      }
 
       const legacyBody = body as unknown as OpportunityLegacyFormData;
       const opportunity = await parseOpportunityLegacy(legacyBody);
@@ -767,6 +773,7 @@ export default async function opportunityRoutes(
       const opportunityRepository = fastify.db.opportunityRepository;
       const opportunity = await opportunityRepository.findOne({
         where: { id },
+        relations: { agent: true },
       });
 
       if (!opportunity) {
@@ -778,13 +785,16 @@ export default async function opportunityRoutes(
         if (!isAgentInGroupScope(groupScope, opportunity.agentId)) {
           throw new NotFoundError(`Opportunity (id:${id}) not found.`);
         }
+        const isGroupOpp = isAgentInGroup(groupScope, opportunity.agentId);
+        if (isGroupOpp && isInactive(opportunity.agent)) {
+          throw new UnauthorizedError("This NGO is inactive.");
+        }
         const body = request.body as Record<string, unknown>;
         const agentBody = body.agent as { id?: number } | undefined;
         if (
           agentBody?.id !== undefined &&
           agentBody.id !== opportunity.agentId
         ) {
-          const isGroupOpp = isAgentInGroup(groupScope, opportunity.agentId);
           const canMove = isGroupOpp
             ? areAgentsInSameGroup(
                 groupScope,
@@ -798,6 +808,15 @@ export default async function opportunityRoutes(
                 ? "Group coordinators can only move an opportunity within their group."
                 : "Agents can only move an opportunity to another NGO they belong to.",
             );
+          }
+          if (isGroupOpp || isAgentInGroup(groupScope, agentBody.id)) {
+            const targetAgent = await fastify.db.agentRepository.findOne({
+              select: { id: true, engagementStatus: true },
+              where: { id: agentBody.id },
+            });
+            if (isInactive(targetAgent)) {
+              throw new UnauthorizedError("This NGO is inactive.");
+            }
           }
         }
       } else if (role === UserRole.AGENT) {

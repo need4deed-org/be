@@ -26,7 +26,10 @@ import { isFreeEmailDomain } from "./free-email-domains";
 import { getAgentByAddress } from "./get-agent-by-postcode";
 import { isAgentDomainAllowed } from "./is-agent-domain-allowed";
 import { isEmailDomainTrusted } from "./is-trusted-domain";
-import { linkAgentToDomainOrganizationSafely } from "./link-agent-organization";
+import {
+  linkAgentToDomainOrganizationSafely,
+  VOLUNTEER_GROUP_LOCK_KEY,
+} from "./link-agent-organization";
 import { assertNotNeed4deedWebsite } from "./need4deed-agent";
 
 export interface RegisterAgentResult {
@@ -231,6 +234,11 @@ export async function createAgentForPerson(
       await assertNotRegistered(personId, manager);
       await assertNoAddressConflict(input, manager, registrantEmail);
       const agent = await createBareAgent(input, manager);
+      if (input.organizationId !== undefined) {
+        await manager.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+          VOLUNTEER_GROUP_LOCK_KEY,
+        ]);
+      }
       const joinsGroupedOrg =
         input.organizationId !== undefined &&
         (await manager
@@ -447,6 +455,9 @@ export async function joinAgent(
     if (!agent) {
       throw new NotFoundError(`Agent (id:${agentId}) not found.`);
     }
+    await manager.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+      VOLUNTEER_GROUP_LOCK_KEY,
+    ]);
     status = await resolveJoinStatus(agentId, registrantEmail, manager);
     await manager.getRepository(AgentPerson).save(
       new AgentPerson({
