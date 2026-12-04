@@ -1,6 +1,8 @@
+import { QueryFailedError } from "typeorm";
 import { DatabaseError } from "../../../config";
 import { dataSource } from "../../../data/data-source";
 import Deal from "../../../data/entity/deal.entity";
+import LeadFrom from "../../../data/entity/lead.entity";
 import Address from "../../../data/entity/location/address.entity";
 import DealActivity from "../../../data/entity/m2m/deal-activity";
 import DealDistrict from "../../../data/entity/m2m/deal-district";
@@ -10,12 +12,15 @@ import DealTimeslot from "../../../data/entity/m2m/deal-timeslot";
 import Person from "../../../data/entity/person.entity";
 import VolunteerAuditLog from "../../../data/entity/volunteer/volunteer-audit-log.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
+import logger from "../../../logger";
 import { updatePersonAddress } from "./update-person-address";
+import { saveVolunteerLeadFrom } from "./volunteer-lead-from";
 
 export async function writeVolunteerLegacy(
   volunteer: Volunteer,
   addressPostcodeId?: number,
   auditEntry?: Pick<VolunteerAuditLog, "type" | "detail" | "actorUserId">,
+  leads: LeadFrom[] = [],
 ): Promise<number> {
   await dataSource.manager.transaction(async (transactionalEntityManager) => {
     const addressRepository = transactionalEntityManager.getRepository(Address);
@@ -82,6 +87,31 @@ export async function writeVolunteerLegacy(
     await dealDistrictRepository.save(volunteer.deal.dealDistrict);
 
     await volunteerRepository.save(volunteer);
+    const leadIds = [...new Set(leads.map(({ id }) => id))].sort(
+      (a, b) => a - b,
+    );
+    if (leadIds.length) {
+      try {
+        await transactionalEntityManager.transaction(async (leadManager) => {
+          for (const leadId of leadIds) {
+            await saveVolunteerLeadFrom(leadManager, volunteer, leadId, true);
+          }
+        });
+      } catch (error) {
+        const driverError =
+          error instanceof QueryFailedError ? error.driverError : undefined;
+        logger.warn(
+          {
+            volunteerId: volunteer.id,
+            errorName: error instanceof Error ? error.name : undefined,
+            databaseCode: driverError?.code,
+            databaseConstraint: driverError?.constraint,
+            databaseTable: driverError?.table,
+          },
+          "Registration saved without lead-source answers or statistics.",
+        );
+      }
+    }
     if (auditEntry) {
       await transactionalEntityManager.save(
         new VolunteerAuditLog({

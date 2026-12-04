@@ -2,9 +2,11 @@ import { DocumentStatusType } from "need4deed-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dataSource } from "../../../data/data-source";
 import Deal from "../../../data/entity/deal.entity";
+import LeadFrom from "../../../data/entity/lead.entity";
 import Address from "../../../data/entity/location/address.entity";
 import Postcode from "../../../data/entity/location/postcode.entity";
 import Person from "../../../data/entity/person.entity";
+import VolunteerLeadFrom from "../../../data/entity/volunteer/volunteer-lead-from.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { getRepository } from "../../../data/utils";
 import { writeVolunteerLegacy } from "../../../server/utils";
@@ -61,7 +63,7 @@ describe("parserVolunteerSelfRegister + writeVolunteerLegacy address handling (b
     }
   });
 
-  it("does not clobber a concurrent street edit while still applying the postcode change this flow asked for", async () => {
+  it("preserves the registration and concurrent street edit when lead-source recording fails", async () => {
     const suffix = randomNumericSuffix();
     const originalPostcode = await getRepository(dataSource, Postcode).save(
       new Postcode({ value: `9${randomNumericSuffix()}` }),
@@ -93,9 +95,17 @@ describe("parserVolunteerSelfRegister + writeVolunteerLegacy address handling (b
     const volunteerId = await writeVolunteerLegacy(
       volunteer,
       addressPostcodeId,
+      undefined,
+      [new LeadFrom({ id: 2147483647 })],
     );
     createdVolunteerIds.push(volunteerId);
     createdDealIds.push(volunteer.dealId);
+    expect(
+      await dataSource.manager.existsBy(Volunteer, { id: volunteerId }),
+    ).toBe(true);
+    expect(
+      await dataSource.manager.findBy(VolunteerLeadFrom, { volunteerId }),
+    ).toEqual([]);
 
     const updatedAddress = await getRepository(
       dataSource,

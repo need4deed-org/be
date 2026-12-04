@@ -19,7 +19,6 @@ import {
   getVolunteerNotificationText,
   writeVolunteerLegacy,
 } from "../../utils";
-import { updateLeads } from "../../utils/data/update-leads";
 import { publicFormRateLimit } from "../../utils/login-rate-limit";
 
 export default async function volunteerLegacyRoutes(
@@ -47,10 +46,14 @@ export default async function volunteerLegacyRoutes(
         leadFromParser,
       );
 
-      const id = await writeVolunteerLegacy(volunteer);
+      volunteer.isLeadFromStatisticsEligible = true;
+      const id = await writeVolunteerLegacy(
+        volunteer,
+        undefined,
+        undefined,
+        leads,
+      );
       if (id) {
-        await updateLeads(leads);
-
         if (request.body.origin_opportunity) {
           const opportunityVolunteerRepository =
             fastify.db.opportunityVolunteerRepository;
