@@ -1101,7 +1101,7 @@ describe("coordinator's email note on suggest / match", () => {
     },
   );
 
-  it("sends the accompanying match note only to the agent", async () => {
+  it("sends the accompanying match note to the agent and the volunteer", async () => {
     const accompanyingOpportunity = await fastify.db.opportunityRepository.save(
       new Opportunity({
         title: `Test Accompanying (email note) ${Date.now()}`,
@@ -1141,8 +1141,10 @@ describe("coordinator's email note on suggest / match", () => {
         expect.objectContaining({ id: ov.id }),
         "Agent note",
       );
-      expect(volunteerEmail).toHaveBeenCalledTimes(1);
-      expect(volunteerEmail.mock.calls[0]).toHaveLength(1);
+      expect(volunteerEmail).toHaveBeenCalledWith(
+        expect.objectContaining({ id: ov.id }),
+        "Agent note",
+      );
     } finally {
       await fastify.db.communicationRepository.delete({
         opportunityId: accompanyingOpportunity.id,

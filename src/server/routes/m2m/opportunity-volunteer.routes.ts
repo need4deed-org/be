@@ -217,7 +217,7 @@ async function sendMatchedEmails(
   }
   if (isAccompany) {
     try {
-      await fastify.notify.emailAccompanyMatchVolunteer(ov);
+      await fastify.notify.emailAccompanyMatchVolunteer(ov, emailNote);
     } catch (volunteerSendErr) {
       logger.error(
         `emailAccompanyMatchVolunteer failed (ov ${id}): ${volunteerSendErr}`,
