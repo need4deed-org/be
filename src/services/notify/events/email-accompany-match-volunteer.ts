@@ -7,7 +7,7 @@ import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer
 import { getOpportunityRepresentativePerson } from "../../../data/utils";
 import { formatOnetimerDate, formatOnetimerTime } from "../../dto/utils";
 import { ACCOMPANY_MATCH_VOLUNTEER_BUILTIN as BUILTIN } from "../builtin-content";
-import { renderEmail } from "../email-template";
+import { renderEmailWithNote } from "../email-template";
 import { EMAIL_TEMPLATES, EmailTemplateVars } from "../email-templates";
 import { need4deedCc } from "../need4deed-cc";
 import { localizedOpportunityTitle } from "../opportunity-title";
@@ -24,6 +24,7 @@ export async function sendEmailAccompanyMatchVolunteer(
   email: EmailTransport,
   ov: OpportunityVolunteer,
   errorTransport: EmailTransport = email,
+  emailNote?: string,
 ): Promise<void> {
   const volunteerEmail = ov.volunteer?.person?.email;
   if (!volunteerEmail) {
@@ -56,21 +57,26 @@ export async function sendEmailAccompanyMatchVolunteer(
   const contactpersonEmail = contactPerson?.email ?? "";
   const contactpersonPhone = contactPerson?.phone ?? "";
 
-  const { subject, text, html } = renderEmail(await loader.load(), BUILTIN, {
-    volunteerName,
-    appointmentTitle,
-    appointmentAddress,
-    appointmentPlz,
-    appointmentDate,
-    appointmentTime,
-    accompaniedpersonName,
-    accompaniedpersonPhone,
-    accompaniedpersonLanguage,
-    appointmentComment,
-    contactpersonName,
-    contactpersonEmail,
-    contactpersonPhone,
-  } satisfies EmailTemplateVars<EmailTemplateName.ACCOMPANY_MATCH_VOLUNTEER>);
+  const { subject, text, html } = renderEmailWithNote(
+    await loader.load(),
+    BUILTIN,
+    {
+      volunteerName,
+      appointmentTitle,
+      appointmentAddress,
+      appointmentPlz,
+      appointmentDate,
+      appointmentTime,
+      accompaniedpersonName,
+      accompaniedpersonPhone,
+      accompaniedpersonLanguage,
+      appointmentComment,
+      contactpersonName,
+      contactpersonEmail,
+      contactpersonPhone,
+    } satisfies EmailTemplateVars<EmailTemplateName.ACCOMPANY_MATCH_VOLUNTEER>,
+    emailNote,
+  );
 
   await email.send({
     to: volunteerEmail,

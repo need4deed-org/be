@@ -64,7 +64,7 @@ interface NotifyService {
   emailSuggestionAccompanying: MatchEmail;
   emailIntroduction: MatchEmail;
   emailAccompanyMatch: MatchEmail;
-  emailAccompanyMatchVolunteer(ov: OpportunityVolunteer): Promise<void>;
+  emailAccompanyMatchVolunteer: MatchEmail;
   emailNewRegular(opportunity: Opportunity): Promise<void>;
   emailNewAccompanying(opportunity: Opportunity): Promise<void>;
   emailRegistration(volunteer: RegistrationEmailRecipient): Promise<void>;
@@ -259,8 +259,7 @@ async function notifyPlugin(fastify: FastifyInstance) {
     emailSuggestionAccompanying: matchEmail(sendEmailSuggestionAccompanying),
     emailIntroduction: matchEmail(sendEmailIntroduction),
     emailAccompanyMatch: matchEmail(sendEmailAccompanyMatch),
-    emailAccompanyMatchVolunteer: (ov: OpportunityVolunteer) =>
-      sendEmailAccompanyMatchVolunteer(emailNotify, ov, emailNotifyRaw),
+    emailAccompanyMatchVolunteer: matchEmail(sendEmailAccompanyMatchVolunteer),
     emailNewRegular: (opportunity: Opportunity) =>
       sendEmailNewRegular(emailNotify, opportunity),
     emailNewAccompanying: (opportunity: Opportunity) =>

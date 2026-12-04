@@ -235,6 +235,7 @@ export const EMAIL_NOTE_PLACEHOLDER = "emailNote";
 
 const WITH_EMAIL_NOTE = new Set<EmailTemplateName>([
   EmailTemplateName.ACCOMPANY_MATCH,
+  EmailTemplateName.ACCOMPANY_MATCH_VOLUNTEER,
   EmailTemplateName.INTRODUCTION,
   EmailTemplateName.SUGGESTION,
   EmailTemplateName.SUGGESTION_ACCOMPANYING,

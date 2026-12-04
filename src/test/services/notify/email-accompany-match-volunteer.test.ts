@@ -92,4 +92,29 @@ describe("sendEmailAccompanyMatchVolunteer", () => {
 
     expect(send.mock.calls[0][0].text).toContain("Legacy details");
   });
+
+  it("adds the coordinator's note once, before the German signature", async () => {
+    await sendEmailAccompanyMatchVolunteer(
+      email,
+      buildOv(),
+      email,
+      "Bitte 10 Minuten früher da sein.",
+    );
+
+    const text: string = send.mock.calls[0][0].text;
+    expect(text.split("Bitte 10 Minuten früher da sein.")).toHaveLength(2);
+    expect(text).toMatch(
+      /Bitte 10 Minuten früher da sein\.\n\nDas Need4Deed-Team :\)$/,
+    );
+    expect(text).not.toContain("{{");
+  });
+
+  it("leaves no gap where the note would go when there is none", async () => {
+    await sendEmailAccompanyMatchVolunteer(email, buildOv());
+
+    const text: string = send.mock.calls[0][0].text;
+    expect(text).toMatch(
+      /Vielen Dank für dein Engagement\.\n\nDas Need4Deed-Team :\)$/,
+    );
+  });
 });
