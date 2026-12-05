@@ -28,6 +28,7 @@ export function getVolunteerWhere(
   visibility: CallerVisibility | null = null,
   availabilityDealIds: number[] | null = null,
   need4deedAgentId: number | null = visibility?.need4deedAgentId ?? null,
+  groupScopeAgentIds: number[] | null = null,
 ): FindOptionsWhere<Volunteer> {
   const requested = filter?.ownerAgent ? [filter.ownerAgent].flat() : null;
   const requestedIds = (requested ?? []).map(Number).filter(Number.isInteger);
@@ -71,7 +72,17 @@ export function getVolunteerWhere(
       Raw((column) => `${column} IN (${sql})`, params),
     );
   }
-  if (visibility && isSelfOnlyRole(visibility.role)) {
+  if (groupScopeAgentIds !== null) {
+    andIntoWhere(
+      where,
+      "id",
+      Raw(
+        (column) =>
+          `${column} IN (SELECT id FROM volunteer WHERE owner_agent_id = ANY(:groupScopeAgentIds))`,
+        { groupScopeAgentIds },
+      ),
+    );
+  } else if (visibility && isSelfOnlyRole(visibility.role)) {
     andIntoWhere(
       where,
       "id",

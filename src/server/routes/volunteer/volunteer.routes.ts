@@ -49,6 +49,7 @@ import {
   alertOnChange,
   andIntoWhere,
   assertCommuteFilterAccess,
+  assertCoordinatorOrGroupCoordinator,
   buildEraseSummaryMessage,
   createAddress,
   erasePersonPii,
@@ -62,12 +63,16 @@ import {
   getVolunteerPatchData,
   getVolunteerSelfEditNotificationText,
   getVolunteerWhere,
+  isAgentAdminInGroupScope,
+  isAgentInGroup,
+  isInactive,
   isStaffRole,
   normalizeVolunteerStatusFilter,
   patchEntity,
   patchOrReplaceAddress,
   resolveAddressPostcode,
   resolveCommuteFilter,
+  resolveGroupCoordinatorScope,
   updateOptionList,
   volunteerCommuteIdWhere,
 } from "../../utils";
@@ -272,16 +277,18 @@ export default async function volunteerRoutes(
       assertCommuteFilterAccess(filter, request.authUser?.role);
       const [skip, take] = getSkipTake({ page, limit });
 
-      const [visibility, availabilityDealIds, commute] = await Promise.all([
-        resolveVolunteerVisibility(request),
-        findAvailabilityDealIds(filter?.availability),
-        resolveCommuteFilter(filter, QueryParamsKeys.COMMUTE_OPPORTUNITY_ID),
-      ]);
+      const [visibility, availabilityDealIds, commute, need4deedAgentId] =
+        await Promise.all([
+          resolveVolunteerVisibility(request),
+          findAvailabilityDealIds(filter?.availability),
+          resolveCommuteFilter(filter, QueryParamsKeys.COMMUTE_OPPORTUNITY_ID),
+          getNeed4deedAgentId(request),
+        ]);
       const where = getVolunteerWhere(
         filter,
         visibility,
         availabilityDealIds,
-        await getNeed4deedAgentId(request),
+        need4deedAgentId,
       );
       await applyStaffVolunteerScope(request, where);
       if (commute) {
@@ -372,7 +379,10 @@ export default async function volunteerRoutes(
       }
 
       const volunteerRepository = fastify.db.volunteerRepository;
-      const volunteer = await volunteerRepository.findOneByOrFail({ id });
+      const volunteer = await volunteerRepository.findOneOrFail({
+        where: { id },
+        relations: { ownerAgent: true },
+      });
       const dealId = volunteer.dealId;
 
       const role = request.authUser?.role;
@@ -381,8 +391,15 @@ export default async function volunteerRoutes(
         request.authUser?.personId !== undefined &&
         request.authUser?.personId !== null &&
         request.authUser.personId === volunteer.personId;
-      if (!isStaffRole(role) && !isSelf) {
+      const groupScope = await resolveGroupCoordinatorScope(request);
+      const canEditAsGroup =
+        groupScope !== null &&
+        isAgentInGroup(groupScope, volunteer.ownerAgentId);
+      if (!isStaffRole(role) && !canEditAsGroup && !isSelf) {
         throw new UnauthorizedError();
+      }
+      if (canEditAsGroup && isInactive(volunteer.ownerAgent)) {
+        throw new UnauthorizedError("This NGO is inactive.");
       }
       const { leadFromChanges } = request.body;
       if (leadFromChanges?.length && !isStaffRole(role)) {
@@ -802,19 +819,37 @@ export default async function volunteerRoutes(
   fastify.delete<{ Params: ParamsId; Reply: ReplyMessage }>(
     "/:id",
     {
-      onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }),
       schema: {
         params: idParamSchema,
         response: responseSchema(""),
       },
     },
     async (request, reply) => {
+      const groupScope = await assertCoordinatorOrGroupCoordinator(request);
       const { id } = request.params;
       const volunteerRepository = fastify.db.volunteerRepository;
-      const volunteer = await volunteerRepository.findOneBy({ id });
+      const volunteer = await volunteerRepository.findOne({
+        where: { id },
+        relations: { ownerAgent: true },
+        select: {
+          id: true,
+          dealId: true,
+          personId: true,
+          ownerAgentId: true,
+          ownerAgent: { id: true, engagementStatus: true },
+        },
+      });
 
       if (!volunteer) {
         throw new NotFoundError(`Volunteer (id:${id}) not found.`);
+      }
+      if (groupScope !== null) {
+        if (!isAgentAdminInGroupScope(groupScope, volunteer.ownerAgentId)) {
+          throw new UnauthorizedError("Permission denied");
+        }
+        if (isInactive(volunteer.ownerAgent)) {
+          throw new UnauthorizedError("This NGO is inactive.");
+        }
       }
 
       const { dealId, personId } = volunteer;

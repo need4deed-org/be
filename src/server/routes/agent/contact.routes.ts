@@ -1,6 +1,7 @@
 import { FastifyInstance, FastifyPluginOptions, FastifyRequest } from "fastify";
 import {
   AgentMembershipStatus,
+  AgentRoleType,
   ApiAgentContactGet,
   ApiAgentContactPatch,
   ApiAgentContactPost,
@@ -23,6 +24,7 @@ import {
   assertAgentVisible,
   assertRoleIn,
   createAgentContact,
+  isAgentManager,
   isStaffRole,
   updateAgentContact,
 } from "../../utils";
@@ -98,6 +100,16 @@ export default function agentContactRoutes(
         "Only active members of this agent can manage its contacts.",
       );
 
+      if (
+        request.body.role === AgentRoleType.MANAGER &&
+        !isStaffRole(request.authUser?.role) &&
+        !(await isAgentManager(request, agentId))
+      ) {
+        throw new UnauthorizedError(
+          "Only managers or staff can add a manager contact.",
+        );
+      }
+
       const result = await createAgentContact(
         agentId,
         request.body,
@@ -160,6 +172,32 @@ export default function agentContactRoutes(
       ) {
         throw new UnauthorizedError(
           "Only active contacts of this agent can be edited.",
+        );
+      }
+
+      const roleChanged =
+        request.body.role !== undefined &&
+        request.body.role !== membership.role;
+      const emailChanged =
+        request.body.email !== undefined &&
+        (request.body.email?.trim().toLowerCase() || null) !==
+          (membership.person?.email?.trim().toLowerCase() || null);
+      const managerEmailChanged =
+        emailChanged &&
+        (membership.role === AgentRoleType.MANAGER ||
+          (await fastify.db.agentPersonRepository.existsBy({
+            personId: membership.personId,
+            role: AgentRoleType.MANAGER,
+          })));
+      if (
+        (roleChanged || managerEmailChanged) &&
+        !isStaffRole(request.authUser?.role) &&
+        !(await isAgentManager(request, agentId))
+      ) {
+        throw new UnauthorizedError(
+          roleChanged
+            ? "Only managers or staff can change a contact's role."
+            : "Only managers or staff can change a manager contact's email.",
         );
       }
 

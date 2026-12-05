@@ -22,7 +22,9 @@ import {
   assertRoleIn,
   commuteOf,
   getVolunteerWhere,
+  isAgentInGroup,
   loadCommuteRangesForCaller,
+  resolveGroupCoordinatorScope,
 } from "../../utils";
 import { closedForVolunteersIdWhere } from "../../utils/data/no-match-found";
 import { orderByIds } from "../../utils/data/order-by-ids";
@@ -83,17 +85,27 @@ export default function opportunityRecommendedVolunteerRoutes(
         return reply.status(200).send({ message, data: [] });
       }
 
-      const visibility = await resolveVolunteerVisibility(request);
-      const where = getVolunteerWhere(undefined, visibility);
+      const [visibility, groupScope] = await Promise.all([
+        resolveVolunteerVisibility(request),
+        resolveGroupCoordinatorScope(request),
+      ]);
+      const where = getVolunteerWhere(
+        undefined,
+        visibility,
+        null,
+        visibility?.need4deedAgentId ?? null,
+      );
       await applyStaffVolunteerScope(request, where);
       Object.assign(where, {
         statusEngagement: VolunteerStateEngagementType.AVAILABLE,
         statusType: In(volunteerStatusTypesFor(opportunity.type)),
       });
+      const isGroupOpportunity =
+        groupScope !== null && isAgentInGroup(groupScope, opportunity.agentId);
       andIntoWhere(
         where,
         "id",
-        request.authUser?.role === UserRole.AGENT
+        request.authUser?.role === UserRole.AGENT && !isGroupOpportunity
           ? Raw(
               (column) =>
                 `${column} NOT IN (SELECT volunteer_id FROM opportunity_volunteer)`,

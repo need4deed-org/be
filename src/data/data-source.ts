@@ -55,6 +55,7 @@ import Timeslot from "./entity/time/timeslot.entity";
 import Timeline from "./entity/timeline.entity";
 import TrustedDomain from "./entity/trusted-domain.entity";
 import User from "./entity/user.entity";
+import VolunteerGroup from "./entity/volunteer-group.entity";
 import Appreciation from "./entity/volunteer/appreciation.entity";
 import VolunteerAgentLink from "./entity/volunteer/volunteer-agent-link.entity";
 import VolunteerAuditLog from "./entity/volunteer/volunteer-audit-log.entity";
@@ -129,6 +130,7 @@ export const dataSource = new DataSource({
     TrustedDomain,
     User,
     Volunteer,
+    VolunteerGroup,
     VolunteerAuditLog,
     VolunteerLeadFrom,
     VolunteerAgentLink,

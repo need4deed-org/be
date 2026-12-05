@@ -10,6 +10,7 @@ import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import { dtoOpportunityOtherGetList } from "../../../services/dto/dto-opportunity-other";
 import { getCallerAgentIds } from "./get-caller-agent-ids";
 import { getSearchBranches } from "./get-opportunity-where";
+import { resolveGroupCoordinatorScope } from "./group-scope";
 import { escapeLikePattern } from "./person-name-ilike";
 import { languageIdOf } from "./request-language";
 import { translateOpportunities } from "./translate-opportunities";
@@ -28,10 +29,10 @@ export async function getOtherOpportunities(
     language,
   }: { skip: number; take: number; search?: string; language: Lang },
 ): Promise<{ data: ApiOpportunityOtherGetList[]; count: number }> {
-  const ownAgentIds = await getCallerAgentIds(
-    request,
-    request.authUser?.personId,
-  );
+  const groupScope = await resolveGroupCoordinatorScope(request);
+  const ownAgentIds = groupScope
+    ? groupScope.agentIds
+    : await getCallerAgentIds(request, request.authUser?.personId);
   if (ownAgentIds.length === 0) {
     return { data: [], count: 0 };
   }

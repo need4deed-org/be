@@ -2,6 +2,7 @@ import { EntityManager, In, IsNull } from "typeorm";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Organization from "../../../data/entity/organization.entity";
 import TrustedDomain from "../../../data/entity/trusted-domain.entity";
+import VolunteerGroup from "../../../data/entity/volunteer-group.entity";
 import { domainOrganizationTitles } from "../../../data/utils/organization-titles";
 
 export const websiteDomainSql = (column: string) =>
@@ -68,7 +69,12 @@ async function findStaleOrganization(
   });
   if (
     !stale ||
-    (await manager.getRepository(Agent).existsBy({ organizationId: stale.id }))
+    (await manager
+      .getRepository(Agent)
+      .existsBy({ organizationId: stale.id })) ||
+    (await manager
+      .getRepository(VolunteerGroup)
+      .existsBy({ organizationId: stale.id }))
   ) {
     return null;
   }

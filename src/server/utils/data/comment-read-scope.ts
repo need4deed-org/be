@@ -11,12 +11,14 @@ import {
   resolveStaffVolunteerScope,
 } from "../pii/volunteer-visibility";
 import { getCallerAgentIds } from "./get-caller-agent-ids";
+import { resolveGroupCoordinatorScope } from "./group-scope";
 import { isStaffRole } from "./is-staff-role";
 import { andIntoWhere } from "./merge-into-where";
 import { getNeed4deedAgentId } from "./need4deed-agent";
 import { withoutPlatformAgent } from "./platform-pool";
 
 type AgentReadScope = {
+  kind: "agent";
   userId: number;
   personId: number | null;
   ownerAgentIds: number[];
@@ -33,13 +35,18 @@ export async function resolveCommentReadScope(
   if (!authUser || authUser.role !== UserRole.AGENT) {
     return "none";
   }
+  const [groupScope, need4deedAgentId] = await Promise.all([
+    resolveGroupCoordinatorScope(request),
+    getNeed4deedAgentId(request),
+  ]);
+  const callerAgentIds = groupScope
+    ? groupScope.agentIds
+    : await getCallerAgentIds(request, authUser.personId);
   return {
+    kind: "agent",
     userId: authUser.id,
     personId: authUser.personId ?? null,
-    ownerAgentIds: withoutPlatformAgent(
-      await getCallerAgentIds(request, authUser.personId),
-      await getNeed4deedAgentId(request),
-    ),
+    ownerAgentIds: withoutPlatformAgent(callerAgentIds, need4deedAgentId),
   };
 }
 
@@ -77,13 +84,14 @@ export async function isCommentTargetVisible(
   return !(await findHiddenFromStaff(request, [entityId])).has(entityId);
 }
 
-// NGO members read their team's comments and comments tagging them on their own volunteers, plus their own: Need4Deed's notes stay staff-only.
 export function commentReadWhere(
   base: FindOptionsWhere<Comment>,
-  { userId, personId, ownerAgentIds }: AgentReadScope,
+  scope: AgentReadScope,
 ): FindOptionsWhere<Comment>[] {
   const authored = { ...base };
-  andIntoWhere(authored, "userId", Equal(userId));
+  andIntoWhere(authored, "userId", Equal(scope.userId));
+
+  const { personId, ownerAgentIds } = scope;
   if (!personId || ownerAgentIds.length === 0) {
     return [authored];
   }

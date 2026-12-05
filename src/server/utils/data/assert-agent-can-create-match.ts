@@ -11,6 +11,11 @@ import {
 } from "../../../config";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import { getCallerAgentIds } from "./get-caller-agent-ids";
+import {
+  areAgentsInSameGroup,
+  GroupCoordinatorScope,
+  resolveGroupCoordinatorScope,
+} from "./group-scope";
 import { getLiveSharingAgentIds } from "./live-sharing-agents";
 import { getNeed4deedAgentId } from "./need4deed-agent";
 import { OPEN_OPPORTUNITY_STATUSES } from "./open-opportunity-statuses";
@@ -20,9 +25,24 @@ type Suggestion = Pick<
   ApiOpportunityVolunteerPost,
   "opportunityId" | "volunteerId" | "status" | "emailNote"
 >;
-type OwnedVolunteer = { callerAgentIds: number[]; ownerAgentId: number };
+type OwnedVolunteer = {
+  directAgentIds: number[];
+  groupScope: GroupCoordinatorScope | null;
+  ownerAgentId: number;
+};
 
 export const AGENT_MATCH_STATUSES = new Set([
+  OpportunityVolunteerStatusType.MATCHED,
+  OpportunityVolunteerStatusType.ACTIVE,
+]);
+
+export const AGENT_SETTABLE_STATUSES = new Set([
+  OpportunityVolunteerStatusType.ACTIVE,
+  OpportunityVolunteerStatusType.PAST,
+]);
+
+export const AGENT_REMOVABLE_STATUSES = new Set([
+  OpportunityVolunteerStatusType.PENDING,
   OpportunityVolunteerStatusType.MATCHED,
   OpportunityVolunteerStatusType.ACTIVE,
 ]);
@@ -35,27 +55,34 @@ async function findOwnedVolunteer(
   request: FastifyRequest,
   volunteerId: number,
 ): Promise<OwnedVolunteer | null> {
-  const [callerAgentIds, volunteer, need4deedAgentId] = await Promise.all([
-    getCallerAgentIds(request, request.authUser?.personId),
-    request.server.db.volunteerRepository.findOne({
-      relations: { ownerAgent: true },
-      select: {
-        id: true,
-        ownerAgentId: true,
-        ownerAgent: { id: true, engagementStatus: true },
-      },
-      where: { id: volunteerId },
-    }),
-    getNeed4deedAgentId(request),
-  ]);
+  const [directAgentIds, groupScope, volunteer, need4deedAgentId] =
+    await Promise.all([
+      getCallerAgentIds(request, request.authUser?.personId),
+      resolveGroupCoordinatorScope(request),
+      request.server.db.volunteerRepository.findOne({
+        relations: { ownerAgent: true },
+        select: {
+          id: true,
+          ownerAgentId: true,
+          ownerAgent: { id: true, engagementStatus: true },
+        },
+        where: { id: volunteerId },
+      }),
+      getNeed4deedAgentId(request),
+    ]);
+  const accessibleAgentIds = groupScope ? groupScope.agentIds : directAgentIds;
   const ownerAgentId = ngoOwnerId(volunteer?.ownerAgentId, need4deedAgentId);
-  if (!volunteer || !ownerAgentId || !callerAgentIds.includes(ownerAgentId)) {
+  if (
+    !volunteer ||
+    !ownerAgentId ||
+    !accessibleAgentIds.includes(ownerAgentId)
+  ) {
     return null;
   }
   if (isInactive(volunteer.ownerAgent)) {
     throw new UnauthorizedError("This NGO is inactive.");
   }
-  return { callerAgentIds, ownerAgentId };
+  return { directAgentIds, groupScope, ownerAgentId };
 }
 
 function findOpportunity(request: FastifyRequest, opportunityId: number) {
@@ -73,14 +100,20 @@ function findOpportunity(request: FastifyRequest, opportunityId: number) {
 
 async function reachesOpportunity(
   request: FastifyRequest,
-  { callerAgentIds, ownerAgentId }: OwnedVolunteer,
+  { directAgentIds, groupScope, ownerAgentId }: OwnedVolunteer,
   opportunity: Awaited<ReturnType<typeof findOpportunity>>,
 ): Promise<boolean> {
   const opportunityAgentId = opportunity?.agentId;
   if (!opportunityAgentId) {
     return false;
   }
-  if (callerAgentIds.includes(opportunityAgentId)) {
+  const sameGroup =
+    groupScope !== null &&
+    areAgentsInSameGroup(groupScope, ownerAgentId, opportunityAgentId);
+  const bothDirect =
+    directAgentIds.includes(ownerAgentId) &&
+    directAgentIds.includes(opportunityAgentId);
+  if (sameGroup || bothDirect) {
     if (isInactive(opportunity.agent)) {
       throw new UnauthorizedError("This NGO is inactive.");
     }
@@ -110,12 +143,17 @@ export async function assertAgentCanCreateMatch(
   ) {
     throw new NotFoundError(`Opportunity (id:${opportunityId}) not found.`);
   }
+  const sameOwnerOrSameGroup =
+    opportunity.agentId === owned.ownerAgentId ||
+    (owned.groupScope !== null &&
+      areAgentsInSameGroup(
+        owned.groupScope,
+        opportunity.agentId,
+        owned.ownerAgentId,
+      ));
   if (
     status !== OpportunityVolunteerStatusType.PENDING &&
-    !(
-      opportunity.agentId === owned.ownerAgentId &&
-      AGENT_MATCH_STATUSES.has(status)
-    )
+    !(sameOwnerOrSameGroup && AGENT_MATCH_STATUSES.has(status))
   ) {
     throw new UnauthorizedError("Permission denied");
   }

@@ -72,6 +72,7 @@ import {
   getVolunteerWhere,
   normalizeVolunteerStatusFilter,
 } from "../utils/data/get-volunteer-where";
+import { resolveGroupCoordinatorScope } from "../utils/data/group-scope";
 import { isStaffRole } from "../utils/data/is-staff-role";
 import { mergeIntoWhere } from "../utils/data/merge-into-where";
 import { getNeed4deedAgentId } from "../utils/data/need4deed-agent";
@@ -632,18 +633,18 @@ export async function opportunityDistrictRoutes(fastify: FastifyInstance) {
       const availabilityDealIds = await findOpportunityAvailabilityDealIds(
         filter.availability,
       );
+      const groupScope = await resolveGroupCoordinatorScope(request);
       const where = getOpportunityWhere(
         filter,
         undefined,
         undefined,
         availabilityDealIds,
-        isStaffRole(request.authUser?.role),
+        isStaffRole(request.authUser?.role) || groupScope !== null,
       );
-      if (request.authUser?.role === UserRole.AGENT) {
-        const agentIds = await getCallerAgentIds(
-          request,
-          request.authUser.personId,
-        );
+      if (groupScope !== null || request.authUser?.role === UserRole.AGENT) {
+        const agentIds = groupScope
+          ? groupScope.agentIds
+          : await getCallerAgentIds(request, request.authUser!.personId);
         if (agentIds.length === 0) {
           return reply.status(200).send({
             message: "Opportunity district aggregates",
@@ -707,18 +708,18 @@ export async function opportunityDistrictRoutes(fastify: FastifyInstance) {
       const availabilityDealIds = await findOpportunityAvailabilityDealIds(
         filter.availability,
       );
+      const groupScope = await resolveGroupCoordinatorScope(request);
       const baseWhere = getOpportunityWhere(
         filter,
         undefined,
         undefined,
         availabilityDealIds,
-        isStaffRole(request.authUser?.role),
+        isStaffRole(request.authUser?.role) || groupScope !== null,
       );
-      if (request.authUser?.role === UserRole.AGENT) {
-        const agentIds = await getCallerAgentIds(
-          request,
-          request.authUser.personId,
-        );
+      if (groupScope !== null || request.authUser?.role === UserRole.AGENT) {
+        const agentIds = groupScope
+          ? groupScope.agentIds
+          : await getCallerAgentIds(request, request.authUser!.personId);
         if (agentIds.length === 0) {
           return reply.status(200).send({
             message: "Opportunity district markers",
@@ -822,15 +823,17 @@ export async function volunteerDistrictRoutes(fastify: FastifyInstance) {
     },
     async (request, reply) => {
       const filter = normalizeVolunteerFilter(request.query.filter);
-      const [visibility, availabilityDealIds] = await Promise.all([
-        resolveVolunteerVisibility(request),
-        findAvailabilityDealIds(filter.availability),
-      ]);
+      const [visibility, availabilityDealIds, need4deedAgentId] =
+        await Promise.all([
+          resolveVolunteerVisibility(request),
+          findAvailabilityDealIds(filter.availability),
+          getNeed4deedAgentId(request),
+        ]);
       const where = getVolunteerWhere(
         filter,
         visibility,
         availabilityDealIds,
-        await getNeed4deedAgentId(request),
+        need4deedAgentId,
       );
       await applyStaffVolunteerScope(request, where);
       const [volunteers, districts] = await Promise.all([
@@ -890,21 +893,25 @@ export async function volunteerDistrictRoutes(fastify: FastifyInstance) {
       },
     },
     async (request, reply) => {
-      if (request.authUser?.role === UserRole.AGENT) {
+      const groupScope = await resolveGroupCoordinatorScope(request);
+      if (request.authUser?.role === UserRole.AGENT && groupScope === null) {
         throw new UnauthorizedError(
           "Agent users cannot access individual volunteer markers.",
         );
       }
       const filter = normalizeVolunteerFilter(request.query.filter);
-      const [visibility, availabilityDealIds] = await Promise.all([
-        resolveVolunteerVisibility(request),
-        findAvailabilityDealIds(filter.availability),
-      ]);
+      const [visibility, availabilityDealIds, need4deedAgentId] =
+        await Promise.all([
+          resolveVolunteerVisibility(request),
+          findAvailabilityDealIds(filter.availability),
+          getNeed4deedAgentId(request),
+        ]);
       const where = getVolunteerWhere(
         filter,
         visibility,
         availabilityDealIds,
-        await getNeed4deedAgentId(request),
+        need4deedAgentId,
+        groupScope?.groupAgentIds ?? null,
       );
       await applyStaffVolunteerScope(request, where);
       const [[volunteers, total], centroids] = await Promise.all([

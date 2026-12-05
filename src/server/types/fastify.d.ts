@@ -33,8 +33,10 @@ import Language from "../../data/entity/profile/language.entity";
 import RefreshSession from "../../data/entity/refresh-session.entity";
 import TrustedDomain from "../../data/entity/trusted-domain.entity";
 import User from "../../data/entity/user.entity";
+import VolunteerGroup from "../../data/entity/volunteer-group.entity";
 import VolunteerAuditLog from "../../data/entity/volunteer/volunteer-audit-log.entity";
 import Volunteer from "../../data/entity/volunteer/volunteer.entity";
+import { GroupCoordinatorScope } from "../utils/data/group-scope";
 import { OwnedVolunteerScope } from "../utils/data/owned-volunteer-scope";
 import { CallerVisibility } from "../utils/pii/visible-persons";
 import { AuthOptions, CoordinatorInvitePerson } from "./auth";
@@ -66,6 +68,7 @@ declare module "fastify" {
       accompanyingRepository: Repository<Accompanying>;
       onetimerRepository: Repository<Onetimer>;
       organizationRepository: Repository<Organization>;
+      volunteerGroupRepository: Repository<VolunteerGroup>;
       postcodeRepository: Repository<Postcode>;
       postRepository: Repository<Post>;
       postReactionRepository: Repository<PostReaction>;
@@ -89,6 +92,7 @@ declare module "fastify" {
     callerVisibility?: CallerVisibility | null;
     ngoOwnerAgentId?: number;
     ownedVolunteerScope?: OwnedVolunteerScope | null;
+    groupCoordinatorScope?: GroupCoordinatorScope | null;
   }
 }
 

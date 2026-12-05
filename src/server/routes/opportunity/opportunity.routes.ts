@@ -88,10 +88,12 @@ import {
   addComments2Entity,
   alertOnChange,
   andIntoWhere,
+  areAgentsInSameGroup,
   assertAgentMemberOrStaffOr403,
   assertAgentOwnsOpportunity,
   assertAppointmentNotTooSoon,
   assertCommuteFilterAccess,
+  assertCoordinatorOrGroupCoordinator,
   assertRoleIn,
   getAgentOpportunityEditNotificationText,
   getCallerAgentIds,
@@ -107,9 +109,14 @@ import {
   impliesAgentSearching,
   intersectAgentIds,
   isActiveAgentMember,
+  isAgentAdminInGroupScope,
+  isAgentInGroup,
+  isAgentInGroupScope,
+  isInactive,
   isStaffRole,
   parseAgentIdsFilter,
   patchEntity,
+  resolveGroupCoordinatorScope,
   setAgentSearching,
   syncOnetimeTimeslot,
   updateBackfilledColumn,
@@ -503,8 +510,10 @@ export default async function opportunityRoutes(
 
       const message = `Opportunities page:${request.query.page}.`;
 
-      const callerAgentIds =
-        request.authUser?.role === UserRole.AGENT
+      const groupScope = await resolveGroupCoordinatorScope(request);
+      const callerAgentIds = groupScope
+        ? groupScope.agentIds
+        : request.authUser?.role === UserRole.AGENT
           ? await getCallerAgentIds(request, request.authUser.personId)
           : null;
       const requestedAgentIds = parseAgentIdsFilter(
@@ -523,7 +532,7 @@ export default async function opportunityRoutes(
         request.query.filter,
         requestLanguage(request.query),
         request.query,
-        isStaffRole(request.authUser?.role),
+        isStaffRole(request.authUser?.role) || groupScope !== null,
       );
       if (agentIds) {
         andIntoWhere(where, "agentId", In(agentIds));
@@ -618,6 +627,12 @@ export default async function opportunityRoutes(
         agentId,
         "Agents can only create opportunities for their own agent.",
       );
+      if (
+        (await resolveGroupCoordinatorScope(request)) !== null &&
+        isInactive(agent)
+      ) {
+        throw new UnauthorizedError("This NGO is inactive.");
+      }
 
       const legacyBody = body as unknown as OpportunityLegacyFormData;
       const opportunity = await parseOpportunityLegacy(legacyBody);
@@ -758,13 +773,53 @@ export default async function opportunityRoutes(
       const opportunityRepository = fastify.db.opportunityRepository;
       const opportunity = await opportunityRepository.findOne({
         where: { id },
+        relations: { agent: true },
       });
 
       if (!opportunity) {
         throw new NotFoundError(`Opportunity (id:${id}) not found.`);
       }
 
-      if (role === UserRole.AGENT) {
+      const groupScope = await resolveGroupCoordinatorScope(request);
+      if (groupScope !== null) {
+        if (!isAgentInGroupScope(groupScope, opportunity.agentId)) {
+          throw new NotFoundError(`Opportunity (id:${id}) not found.`);
+        }
+        const isGroupOpp = isAgentInGroup(groupScope, opportunity.agentId);
+        if (isGroupOpp && isInactive(opportunity.agent)) {
+          throw new UnauthorizedError("This NGO is inactive.");
+        }
+        const body = request.body as Record<string, unknown>;
+        const agentBody = body.agent as { id?: number } | undefined;
+        if (
+          agentBody?.id !== undefined &&
+          agentBody.id !== opportunity.agentId
+        ) {
+          const canMove = isGroupOpp
+            ? areAgentsInSameGroup(
+                groupScope,
+                opportunity.agentId,
+                agentBody.id,
+              )
+            : groupScope.ownAgentIds.includes(agentBody.id);
+          if (!canMove) {
+            throw new UnauthorizedError(
+              isGroupOpp
+                ? "Group coordinators can only move an opportunity within their group."
+                : "Agents can only move an opportunity to another NGO they belong to.",
+            );
+          }
+          if (isGroupOpp || isAgentInGroup(groupScope, agentBody.id)) {
+            const targetAgent = await fastify.db.agentRepository.findOne({
+              select: { id: true, engagementStatus: true },
+              where: { id: agentBody.id },
+            });
+            if (isInactive(targetAgent)) {
+              throw new UnauthorizedError("This NGO is inactive.");
+            }
+          }
+        }
+      } else if (role === UserRole.AGENT) {
         if (!(await isActiveAgentMember(request, opportunity.agentId))) {
           throw new UnauthorizedError(
             "Agents can only update opportunities belonging to their own agent.",
@@ -1344,19 +1399,49 @@ export default async function opportunityRoutes(
   fastify.delete<{ Params: ParamsId; Reply: ReplyMessage }>(
     "/:id",
     {
-      onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }),
       schema: {
         params: idParamSchema,
         response: responseSchema(""),
       },
     },
     async (request, reply) => {
+      const groupScope = await assertCoordinatorOrGroupCoordinator(request);
       const { id } = request.params;
       const opportunityRepository = fastify.db.opportunityRepository;
-      const opportunity = await opportunityRepository.findOneBy({ id });
+      const opportunity = await opportunityRepository.findOne({
+        where: { id },
+        relations: { agent: true },
+        select: {
+          id: true,
+          agentId: true,
+          dealId: true,
+          accompanyingId: true,
+          onetimerId: true,
+          addressId: true,
+          agent: { id: true, engagementStatus: true },
+        },
+      });
 
       if (!opportunity) {
         throw new NotFoundError(`Opportunity (id:${id}) not found.`);
+      }
+      if (groupScope !== null) {
+        if (!isAgentInGroup(groupScope, opportunity.agentId)) {
+          if (
+            opportunity.agentId !== null &&
+            opportunity.agentId !== undefined &&
+            groupScope.ownAgentIds.includes(opportunity.agentId)
+          ) {
+            throw new UnauthorizedError("Permission denied");
+          }
+          throw new NotFoundError(`Opportunity (id:${id}) not found.`);
+        }
+        if (!isAgentAdminInGroupScope(groupScope, opportunity.agentId)) {
+          throw new UnauthorizedError("Permission denied");
+        }
+        if (isInactive(opportunity.agent)) {
+          throw new UnauthorizedError("This NGO is inactive.");
+        }
       }
 
       const { dealId, accompanyingId, onetimerId, addressId } = opportunity;

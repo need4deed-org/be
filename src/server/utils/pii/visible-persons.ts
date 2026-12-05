@@ -7,6 +7,7 @@ import {
 import { In } from "typeorm";
 import User from "../../../data/entity/user.entity";
 import { getCallerAgentIds } from "../data/get-caller-agent-ids";
+import { resolveGroupCoordinatorScope } from "../data/group-scope";
 import { getNeed4deedAgentId } from "../data/need4deed-agent";
 import { resolveOwnedVolunteerScope } from "../data/owned-volunteer-scope";
 import { platformPoolSql, withoutPlatformAgent } from "../data/platform-pool";
@@ -96,11 +97,14 @@ export async function resolveCallerVisibility(
   }
 
   const agentPersonRepository = request.server.db.agentPersonRepository;
-  const [callerAgentIds, need4deedAgentId] = await Promise.all([
-    getCallerAgentIds(request, personId),
+  const [groupScope, need4deedAgentId] = await Promise.all([
+    resolveGroupCoordinatorScope(request),
     getNeed4deedAgentId(request),
   ]);
   visibility.need4deedAgentId = need4deedAgentId;
+  const callerAgentIds = groupScope
+    ? groupScope.agentIds
+    : await getCallerAgentIds(request, personId);
   callerAgentIds.forEach((id) => agentIds.add(id));
 
   if (agentIds.size === 0) {
