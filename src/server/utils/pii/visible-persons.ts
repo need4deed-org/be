@@ -7,6 +7,7 @@ import {
 import { In } from "typeorm";
 import User from "../../../data/entity/user.entity";
 import { getCallerAgentIds } from "../data/get-caller-agent-ids";
+import { getCallerOrganizationScope } from "../data/get-caller-organization-scope";
 import { getNeed4deedAgentId } from "../data/need4deed-agent";
 import { resolveOwnedVolunteerScope } from "../data/owned-volunteer-scope";
 import { platformPoolSql, withoutPlatformAgent } from "../data/platform-pool";
@@ -20,6 +21,7 @@ export interface CallerVisibility {
   matchedAgentIds: Set<number>;
   ownerAgentIds: Set<number>;
   need4deedAgentId?: number | null;
+  excludePlatformPool?: boolean;
 }
 
 export const VISIBLE_MATCH_STATUSES = [
@@ -96,12 +98,20 @@ export async function resolveCallerVisibility(
   }
 
   const agentPersonRepository = request.server.db.agentPersonRepository;
-  const [callerAgentIds, need4deedAgentId] = await Promise.all([
+  const [callerAgentIds, orgScope, need4deedAgentId] = await Promise.all([
     getCallerAgentIds(request, personId),
+    getCallerOrganizationScope(request, personId),
     getNeed4deedAgentId(request),
   ]);
   visibility.need4deedAgentId = need4deedAgentId;
   callerAgentIds.forEach((id) => agentIds.add(id));
+
+  if (orgScope.organizationIds.length > 0) {
+    visibility.excludePlatformPool = true;
+    withoutPlatformAgent(orgScope.agentIds, need4deedAgentId).forEach((id) =>
+      ownerAgentIds.add(id),
+    );
+  }
 
   if (agentIds.size === 0) {
     return visibility;

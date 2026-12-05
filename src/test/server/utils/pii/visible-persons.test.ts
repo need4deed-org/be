@@ -7,6 +7,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type User from "../../../../data/entity/user.entity";
 import { getActiveAgentMemberships } from "../../../../server/utils/data/get-agent-memberships";
+import { getCallerOrganizationScope } from "../../../../server/utils/data/get-caller-organization-scope";
 import { resolveOwnedVolunteerScope } from "../../../../server/utils/data/owned-volunteer-scope";
 import {
   resolveCallerVisibility,
@@ -15,6 +16,10 @@ import {
 
 vi.mock("../../../../server/utils/data/get-agent-memberships", () => ({
   getActiveAgentMemberships: vi.fn(),
+}));
+
+vi.mock("../../../../server/utils/data/get-caller-organization-scope", () => ({
+  getCallerOrganizationScope: vi.fn(),
 }));
 
 const NEED4DEED_AGENT_ID = 106;
@@ -28,6 +33,7 @@ vi.mock("../../../../server/utils/data/owned-volunteer-scope", () => ({
 }));
 
 const mockMemberships = vi.mocked(getActiveAgentMemberships);
+const mockOrgScope = vi.mocked(getCallerOrganizationScope);
 const mockOwnedScope = vi.mocked(resolveOwnedVolunteerScope);
 
 const find = vi.fn();
@@ -46,6 +52,8 @@ const makeUser = (
 beforeEach(() => {
   vi.resetAllMocks();
   request.callerAgentIds = undefined;
+  request.callerOrganizationScope = undefined;
+  mockOrgScope.mockResolvedValue({ organizationIds: [], agentIds: [] });
 });
 
 const sorted = (s: Set<number>) => [...s].sort((a, b) => a - b);
@@ -220,8 +228,46 @@ describe("resolveCallerVisibility", () => {
       expect([...v.agentIds]).toEqual([]);
       expect([...v.opportunityIds]).toEqual([]);
       expect(v.need4deedAgentId).toBe(NEED4DEED_AGENT_ID);
+      expect(v.excludePlatformPool).toBeUndefined();
       expect(find).not.toHaveBeenCalled(); // no member lookup
       expect(query).not.toHaveBeenCalled(); // no opportunity query
+    });
+
+    it("scopes a pure Träger user to their Träger's NGOs without platform pool or PII access", async () => {
+      mockMemberships.mockResolvedValueOnce([]);
+      mockOrgScope.mockResolvedValueOnce({
+        organizationIds: [10],
+        agentIds: [42, 43, NEED4DEED_AGENT_ID],
+      });
+
+      const v = await resolveCallerVisibility(
+        request,
+        makeUser(UserRole.AGENT, 5),
+      );
+
+      expect(v.excludePlatformPool).toBe(true);
+      expect(sorted(v.ownerAgentIds)).toEqual([42, 43]);
+      expect([...v.agentIds]).toEqual([]);
+      expect([...v.opportunityIds]).toEqual([]);
+      expect([...v.personIds]).toEqual([5]);
+      expect(find).not.toHaveBeenCalled();
+      expect(query).not.toHaveBeenCalled();
+    });
+
+    it("still excludes the platform pool when a Träger has no linked NGOs", async () => {
+      mockMemberships.mockResolvedValueOnce([]);
+      mockOrgScope.mockResolvedValueOnce({
+        organizationIds: [10],
+        agentIds: [],
+      });
+
+      const v = await resolveCallerVisibility(
+        request,
+        makeUser(UserRole.AGENT, 5),
+      );
+
+      expect(v.excludePlatformPool).toBe(true);
+      expect([...v.ownerAgentIds]).toEqual([]);
     });
   });
 });

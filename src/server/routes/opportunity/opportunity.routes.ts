@@ -88,13 +88,12 @@ import {
   addComments2Entity,
   alertOnChange,
   andIntoWhere,
+  assertAgentCanReadOpportunity,
   assertAgentMemberOrStaffOr403,
-  assertAgentOwnsOpportunity,
   assertAppointmentNotTooSoon,
   assertCommuteFilterAccess,
   assertRoleIn,
   getAgentOpportunityEditNotificationText,
-  getCallerAgentIds,
   getDistrictToAgentHandler,
   getDistrictToOpportunityHandler,
   getEntitySnapshot,
@@ -124,6 +123,7 @@ import {
   patchAddress,
 } from "../../utils/data/for-routes";
 import { getCallerMatchStatus } from "../../utils/data/get-caller-match-status";
+import { getCallerReadableAgentIds } from "../../utils/data/get-caller-organization-scope";
 import { getOtherOpportunities } from "../../utils/data/get-other-opportunities";
 import { logEmailCommunication } from "../../utils/data/log-email-communication";
 import {
@@ -393,7 +393,7 @@ export default async function opportunityRoutes(
       if (!opportunity) {
         throw new NotFoundError(`Opportunity (id:${id}) not found.`);
       }
-      await assertAgentOwnsOpportunity(request, id, opportunity.agentId);
+      await assertAgentCanReadOpportunity(request, id, opportunity.agentId);
       await assertOwnedVolunteerSeesOpportunity(
         request,
         id,
@@ -460,7 +460,9 @@ export default async function opportunityRoutes(
         ...dtoOpportunityGet(opportunityComments, districtCentroid),
         ...(myMatchStatus !== undefined && { myMatchStatus }),
       };
-      if (!isOwnAddressVisible(await resolveCallerMask(request), id)) {
+      const callerMask = await resolveCallerMask(request);
+      const isOwnOpportunity = isOwnAddressVisible(callerMask, id);
+      if (!isOwnOpportunity) {
         data.address = null;
       }
       if (
@@ -468,6 +470,7 @@ export default async function opportunityRoutes(
           opportunityComments.type,
           request.authUser?.role,
           myMatchStatus,
+          isOwnOpportunity,
         )
       ) {
         data.description = "";
@@ -505,7 +508,7 @@ export default async function opportunityRoutes(
 
       const callerAgentIds =
         request.authUser?.role === UserRole.AGENT
-          ? await getCallerAgentIds(request, request.authUser.personId)
+          ? await getCallerReadableAgentIds(request, request.authUser.personId)
           : null;
       const requestedAgentIds = parseAgentIdsFilter(
         request.query.filter?.agent,

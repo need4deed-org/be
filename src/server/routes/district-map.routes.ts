@@ -66,7 +66,7 @@ import {
   findAvailabilityDealIds,
   findOpportunityAvailabilityDealIds,
 } from "../utils/data/get-availability-deal-ids";
-import { getCallerAgentIds } from "../utils/data/get-caller-agent-ids";
+import { getCallerReadableAgentIds } from "../utils/data/get-caller-organization-scope";
 import { getOpportunityWhere } from "../utils/data/get-opportunity-where";
 import {
   getVolunteerWhere,
@@ -640,7 +640,7 @@ export async function opportunityDistrictRoutes(fastify: FastifyInstance) {
         isStaffRole(request.authUser?.role),
       );
       if (request.authUser?.role === UserRole.AGENT) {
-        const agentIds = await getCallerAgentIds(
+        const agentIds = await getCallerReadableAgentIds(
           request,
           request.authUser.personId,
         );
@@ -715,7 +715,7 @@ export async function opportunityDistrictRoutes(fastify: FastifyInstance) {
         isStaffRole(request.authUser?.role),
       );
       if (request.authUser?.role === UserRole.AGENT) {
-        const agentIds = await getCallerAgentIds(
+        const agentIds = await getCallerReadableAgentIds(
           request,
           request.authUser.personId,
         );
