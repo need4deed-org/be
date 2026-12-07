@@ -551,6 +551,23 @@
             "required": ["agentId", "agentTitle"]
           }
         },
+        "groupMemberships": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "groupId": { "type": "integer", "minimum": 1 },
+              "groupTitle": { "type": "string" },
+              "isManager": { "type": "boolean" },
+              "agentIds": {
+                "type": "array",
+                "items": { "type": "integer", "minimum": 1 }
+              }
+            },
+            "additionalProperties": false,
+            "required": ["groupId", "groupTitle", "isManager", "agentIds"]
+          }
+        },
         "volunteerId": {
           "type": "integer",
           "minimum": 1
