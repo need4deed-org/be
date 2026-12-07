@@ -156,6 +156,49 @@ describe("PATCH /appreciation/:id status reconciliation (be#909)", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().data.status).toBe(AppreciationStatusType.PENDING);
   });
+
+  it.each([{ id: 999999 }, { userId: 1 }])(
+    "400s a PATCH body with %o",
+    async (extra) => {
+      const res = await fastify.inject({
+        method: "PATCH",
+        url: `/appreciation/${appreciation.id}`,
+        cookies: { [accessCookieName]: coordinatorCookie },
+        payload: { status: AppreciationStatusType.POST, ...extra },
+      });
+
+      expect(res.statusCode).toBe(400);
+      expect(
+        await fastify.db.appreciationRepository.findOneByOrFail({
+          id: appreciation.id,
+        }),
+      ).toMatchObject({ status: AppreciationStatusType.PENDING });
+    },
+  );
+
+  it.each([{ id: 999999 }, { userId: 1 }, { volunteerId: 1 }])(
+    "400s a POST body with %o",
+    async (extra) => {
+      const res = await fastify.inject({
+        method: "POST",
+        url: `/volunteer/${volunteer.id}/appreciation`,
+        cookies: { [accessCookieName]: coordinatorCookie },
+        payload: {
+          title: VolunteerStateAppreciationType.CAP,
+          status: AppreciationStatusType.PENDING,
+          dateDue: null,
+          ...extra,
+        },
+      });
+
+      expect(res.statusCode).toBe(400);
+      expect(
+        await fastify.db.appreciationRepository.countBy({
+          volunteerId: volunteer.id,
+        }),
+      ).toBe(1);
+    },
+  );
 });
 
 describe("PATCH/DELETE /appreciation/:id authorize on the DB user", () => {

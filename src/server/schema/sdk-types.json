@@ -789,12 +789,34 @@
     },
     "ApiAppreciationPost": {
       "$id": "ApiAppreciationPost",
-      "$ref": "ApiAppreciation#",
-      "required": ["title", "status", "dateDue"]
+      "type": "object",
+      "properties": {
+        "id": { "not": {} },
+        "userId": { "not": {} },
+        "volunteerId": { "not": {} },
+        "title": { "$ref": "VolunteerStateAppreciationType#" },
+        "status": { "$ref": "AppreciationStatusType#" },
+        "dateDue": { "type": ["string", "null"], "format": "date-time" },
+        "dateDelivery": { "type": ["string", "null"], "format": "date-time" },
+        "opportunityId": { "type": "number", "minimum": 1 }
+      },
+      "required": ["title", "status", "dateDue"],
+      "additionalProperties": false
     },
     "ApiAppreciationPatch": {
       "$id": "ApiAppreciationPatch",
-      "$ref": "ApiAppreciation#"
+      "type": "object",
+      "properties": {
+        "id": { "not": {} },
+        "userId": { "not": {} },
+        "title": { "$ref": "VolunteerStateAppreciationType#" },
+        "status": { "$ref": "AppreciationStatusType#" },
+        "dateDue": { "type": ["string", "null"], "format": "date-time" },
+        "dateDelivery": { "type": ["string", "null"], "format": "date-time" },
+        "opportunityId": { "type": "number", "minimum": 1 },
+        "volunteerId": { "type": "number", "minimum": 1 }
+      },
+      "additionalProperties": false
     },
     "VolunteerOpportunity": {
       "$id": "VolunteerOpportunity",
