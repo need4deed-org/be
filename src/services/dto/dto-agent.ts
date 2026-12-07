@@ -39,6 +39,21 @@ export function dtoSerializeAgentMembership(
   };
 }
 
+export function dtoSerializeAgentMemberSummary(
+  agentPerson: AgentPerson,
+): ApiAgentMembership {
+  const membership = dtoSerializeAgentMembership(agentPerson);
+  return {
+    ...membership,
+    person: {
+      ...membership.person,
+      phone: null,
+      landline: null,
+      preferredComm: undefined,
+    },
+  };
+}
+
 export function getAgentDistrictIdNeedingCentroid(
   agent: Agent,
 ): number | undefined {

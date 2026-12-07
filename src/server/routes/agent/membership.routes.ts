@@ -1,14 +1,18 @@
 import { FastifyInstance, FastifyPluginOptions, FastifyRequest } from "fastify";
 import {
+  AgentEngagementStatusType,
   AgentMembershipStatus,
+  AgentRoleType,
   ApiAgentMembership,
-  UserRole,
 } from "need4deed-sdk";
-import { In } from "typeorm";
+import { In, Not } from "typeorm";
 import { NotFoundError, UnauthorizedError } from "../../../config";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import logger from "../../../logger";
-import { dtoSerializeAgentMembership } from "../../../services";
+import {
+  dtoSerializeAgentMembership,
+  dtoSerializeAgentMemberSummary,
+} from "../../../services";
 import {
   membershipListQuerySchema,
   membershipListResponseSchema,
@@ -28,14 +32,20 @@ async function managedAgentIds(
   if (isStaffRole(request.authUser?.role)) {
     return null;
   }
-  const scope =
-    request.authUser?.role === UserRole.AGENT
-      ? await resolveGroupCoordinatorScope(request)
-      : null;
-  if (!scope?.adminAgentIds.length) {
+  const scope = await resolveGroupCoordinatorScope(request);
+  const activeAgents = scope?.adminAgentIds.length
+    ? await request.server.db.agentRepository.find({
+        select: { id: true },
+        where: {
+          id: In(scope.adminAgentIds),
+          engagementStatus: Not(AgentEngagementStatusType.INACTIVE),
+        },
+      })
+    : [];
+  if (activeAgents.length === 0) {
     throw new UnauthorizedError("Permission denied");
   }
-  return scope.adminAgentIds;
+  return activeAgents.map(({ id }) => id);
 }
 
 async function findManagedMembership(
@@ -50,6 +60,11 @@ async function findManagedMembership(
   }
   if (agentIds && membership.personId === request.authUser?.personId) {
     throw new UnauthorizedError("You can't change your own membership.");
+  }
+  if (agentIds && membership.role === AgentRoleType.MANAGER) {
+    throw new UnauthorizedError(
+      "Only staff can change a manager's membership.",
+    );
   }
   return membership;
 }
@@ -73,16 +88,15 @@ export default async function agentMembershipRoutes(
       const agentIds = await managedAgentIds(request);
       const rows = await fastify.db.agentPersonRepository.find({
         where: agentIds ? { status, agentId: In(agentIds) } : { status },
-        relations: [
-          "agent",
-          "person",
-          "person.address",
-          "person.address.postcode",
-        ],
+        relations: agentIds
+          ? ["agent", "person"]
+          : ["agent", "person", "person.address", "person.address.postcode"],
         order: { id: "DESC" },
       });
 
-      const data: ApiAgentMembership[] = rows.map(dtoSerializeAgentMembership);
+      const data: ApiAgentMembership[] = rows.map(
+        agentIds ? dtoSerializeAgentMemberSummary : dtoSerializeAgentMembership,
+      );
       return reply.status(200).send({
         message: `Memberships (${status}) fetched successfully`,
         data,

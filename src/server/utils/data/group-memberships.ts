@@ -15,10 +15,10 @@ export async function getGroupMemberships(
   personId: number,
 ): Promise<ApiGroupMembershipSummary[]> {
   const rows: {
-    groupId: number;
-    groupTitle: string;
-    isManager: boolean;
-    agentIds: number[];
+    group_id: number;
+    group_title: string;
+    is_manager: boolean;
+    agent_ids: number[];
   }[] = await manager.query(
     `WITH mine AS (
        SELECT vg.id AS group_id, bool_or(ap.role::text = $2) AS is_manager
@@ -30,12 +30,12 @@ export async function getGroupMemberships(
          AND a.engagement_status::text != $4
        GROUP BY vg.id
      )
-     SELECT vg.id AS "groupId", vg.title AS "groupTitle",
-       mine.is_manager AS "isManager",
-       array_agg(a.id ORDER BY a.id) AS "agentIds"
+     SELECT vg.id AS group_id, vg.title AS group_title, mine.is_manager,
+       array_agg(a.id ORDER BY a.id) AS agent_ids
      FROM mine
      JOIN volunteer_group vg ON vg.id = mine.group_id
      JOIN ${GROUP_AGENT_JOIN}
+     WHERE a.engagement_status::text != $4
      GROUP BY vg.id, vg.title, mine.is_manager
      ORDER BY vg.title, vg.id`,
     [
@@ -46,9 +46,9 @@ export async function getGroupMemberships(
     ],
   );
   return rows.map((row) => ({
-    groupId: Number(row.groupId),
-    groupTitle: row.groupTitle,
-    isManager: row.isManager,
-    agentIds: row.agentIds.map(Number),
+    groupId: Number(row.group_id),
+    groupTitle: row.group_title,
+    isManager: row.is_manager,
+    agentIds: row.agent_ids.map(Number),
   }));
 }

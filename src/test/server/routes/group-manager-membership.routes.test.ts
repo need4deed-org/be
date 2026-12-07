@@ -22,14 +22,17 @@ import { randomNumericSuffix } from "../../random";
 const PASSWORD = "test_password";
 const { ACTIVE, PENDING } = AgentMembershipStatus;
 
-type AgentKey = "home" | "sibling" | "outsider";
+type AgentKey = "home" | "sibling" | "outsider" | "inactive";
 type Caller = "manager" | "member" | "coordinator";
 type MembershipKey =
   | "manager"
   | "member"
   | "siblingActive"
   | "siblingPending"
-  | "outsiderPending";
+  | "siblingManager"
+  | "siblingManagerRequest"
+  | "outsiderPending"
+  | "inactivePending";
 
 describe("group managers manage their group's memberships (be#1531)", () => {
   let fastify: FastifyInstance;
@@ -112,11 +115,19 @@ describe("group managers manage their group's memberships (be#1531)", () => {
     organization = await fastify.db.organizationRepository.save(
       new Organization({ title: `Group Träger ${suffix}` }),
     );
-    for (const key of ["home", "sibling", "outsider"] as AgentKey[]) {
+    for (const key of [
+      "home",
+      "sibling",
+      "outsider",
+      "inactive",
+    ] as AgentKey[]) {
       agents[key] = await fastify.db.agentRepository.save(
         new Agent({
           title: `Group ${key} ${suffix}`,
-          engagementStatus: AgentEngagementStatusType.ACTIVE,
+          engagementStatus:
+            key === "inactive"
+              ? AgentEngagementStatusType.INACTIVE
+              : AgentEngagementStatusType.ACTIVE,
           organizationId: key === "outsider" ? undefined : organization.id,
         }),
       );
@@ -153,6 +164,28 @@ describe("group managers manage their group's memberships (be#1531)", () => {
       "sibling",
       AgentRoleType.VOLUNTEER_COORDINATOR,
       PENDING,
+    );
+    await createMembership(
+      "siblingManager",
+      "sibling",
+      AgentRoleType.MANAGER,
+      ACTIVE,
+    );
+    await createMembership(
+      "siblingManagerRequest",
+      "sibling",
+      AgentRoleType.MANAGER,
+      PENDING,
+    );
+    await createMembership(
+      "inactivePending",
+      "inactive",
+      AgentRoleType.VOLUNTEER_COORDINATOR,
+      PENDING,
+    );
+    await fastify.db.personRepository.update(
+      memberships.siblingActive.personId,
+      { phone: "+49 30 1234567", landline: "+49 30 7654321" },
     );
     await createMembership(
       "outsiderPending",
@@ -213,6 +246,7 @@ describe("group managers manage their group's memberships (be#1531)", () => {
       const pending = await listIds("manager");
       expect(pending).toContain(memberships.siblingPending.id);
       expect(pending).not.toContain(memberships.outsiderPending.id);
+      expect(pending).not.toContain(memberships.inactivePending.id);
 
       const active = await listIds("manager", ACTIVE);
       expect(active).toEqual(
@@ -222,6 +256,34 @@ describe("group managers manage their group's memberships (be#1531)", () => {
           memberships.siblingActive.id,
         ]),
       );
+    });
+
+    it("gives managers names and emails, not phone numbers or addresses", async () => {
+      const res = await call(
+        "manager",
+        "GET",
+        `/agent/membership?status=${ACTIVE}`,
+      );
+      const row = (res.json().data as ApiAgentMembership[]).find(
+        ({ id }) => id === memberships.siblingActive.id,
+      );
+      expect(row?.person).toMatchObject({
+        firstName: "siblingActive",
+        phone: null,
+        landline: null,
+      });
+      expect(row?.person.address?.street).toBeUndefined();
+
+      const staff = await call(
+        "coordinator",
+        "GET",
+        `/agent/membership?status=${ACTIVE}`,
+      );
+      expect(
+        (staff.json().data as ApiAgentMembership[]).find(
+          ({ id }) => id === memberships.siblingActive.id,
+        )?.person.phone,
+      ).toBe("+49 30 1234567");
     });
 
     it("keeps listing every NGO for staff", async () => {
@@ -275,6 +337,24 @@ describe("group managers manage their group's memberships (be#1531)", () => {
       expect(
         (await call("manager", "PATCH", url, { status: ACTIVE })).statusCode,
       ).toBe(404);
+      expect((await call("manager", "DELETE", url)).statusCode).toBe(404);
+    });
+
+    it("403s other managers' memberships and manager requests", async () => {
+      for (const key of [
+        "siblingManager",
+        "siblingManagerRequest",
+      ] as MembershipKey[]) {
+        const url = `/agent/membership/${memberships[key].id}`;
+        expect(
+          (await call("manager", "PATCH", url, { status: ACTIVE })).statusCode,
+        ).toBe(403);
+        expect((await call("manager", "DELETE", url)).statusCode).toBe(403);
+      }
+    });
+
+    it("404s memberships of an inactive group NGO", async () => {
+      const url = `/agent/membership/${memberships.inactivePending.id}`;
       expect((await call("manager", "DELETE", url)).statusCode).toBe(404);
     });
 
