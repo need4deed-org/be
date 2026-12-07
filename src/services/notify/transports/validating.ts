@@ -7,7 +7,24 @@ function joinAddresses(addresses: string | string[] | undefined) {
   return Array.isArray(addresses) ? addresses.join(", ") : addresses;
 }
 
+const REDACTED = "(left out: the recipient is an NGO-owned volunteer)";
+
+function formatRedactedReport(msg: EmailMessage, problems: string[]): string {
+  return [
+    "An outbound email was suspended because it failed content validation:",
+    "",
+    ...problems.map((p) => `- ${p}`),
+    "",
+    "--- Original message ---",
+    `From: ${msg.from ?? "(default)"}`,
+    `To, subject and text: ${REDACTED}`,
+  ].join("\n");
+}
+
 function formatReport(msg: EmailMessage, problems: string[]): string {
+  if (msg.redactReport) {
+    return formatRedactedReport(msg, problems);
+  }
   const to = joinAddresses(msg.to);
   const cc = joinAddresses(msg.cc);
   const replyTo = joinAddresses(msg.replyTo);
@@ -57,7 +74,8 @@ export class ValidatingEmailTransport implements EmailTransport {
   async send(msg: EmailMessage): Promise<void> {
     const problems = validateEmailMessage(msg);
     if (problems.length === 0) {
-      await this.deliverable.send(msg);
+      const { redactReport: _redactReport, ...deliverable } = msg;
+      await this.deliverable.send(deliverable);
       return;
     }
 
@@ -69,7 +87,7 @@ export class ValidatingEmailTransport implements EmailTransport {
       await this.errorTransport.send({
         to: this.errorRecipient,
         from: msg.from,
-        subject: `[Suspended invalid email] ${msg.subject || "(no subject)"}`,
+        subject: `[Suspended invalid email] ${msg.redactReport ? "NGO-owned volunteer" : msg.subject || "(no subject)"}`,
         text: formatReport(msg, problems),
       });
     } catch (err) {

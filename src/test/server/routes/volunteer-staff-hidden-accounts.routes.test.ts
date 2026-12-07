@@ -22,7 +22,10 @@ import { DealType } from "../../../data/types";
 import { hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
 import { getVolunteerClones } from "../../../server/utils/data/get-volunteer-clones";
-import { need4deedCc } from "../../../services/notify/need4deed-cc";
+import {
+  need4deedCc,
+  need4deedPrivacy,
+} from "../../../services/notify/need4deed-cc";
 import { ensureNeed4deedAgent } from "../../data/need4deed-agent-fixture";
 import { randomNumericSuffix } from "../../random";
 import { firstSeeded } from "../../seeded";
@@ -286,6 +289,12 @@ describe("NGO-owned volunteers hidden from staff in accounts and notifications (
       const mailbox = "volunteer@test.need4deed.org";
       expect(await need4deedCc(volunteers.hidden, mailbox)).toBeUndefined();
       expect(await need4deedCc(volunteers.platform, mailbox)).toBe(mailbox);
+      expect(await need4deedPrivacy(volunteers.hidden, mailbox)).toEqual({
+        redactReport: true,
+      });
+      expect(await need4deedPrivacy(volunteers.platform, mailbox)).toEqual({
+        cc: mailbox,
+      });
       expect(await need4deedCc(volunteers.need4deedOwned, mailbox)).toBe(
         mailbox,
       );
