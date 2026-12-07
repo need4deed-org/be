@@ -100,6 +100,7 @@ type Lookups = {
   matchedVolunteerIds: Set<number>;
   linkedVolunteerIds: Set<number>;
   postcodeIds: Map<string, number>;
+  postcodeDistrictIds: Map<number, number[]>;
   languages: Map<string, number>;
   activities: Map<string, number>;
   skills: Map<string, number>;
@@ -262,6 +263,30 @@ async function findAgentVolunteerIds(
   return { matchedVolunteerIds: ids(false), linkedVolunteerIds: ids(true) };
 }
 
+async function findPostcodeDistrictIds(
+  manager: EntityManager,
+  postcodeIds: number[],
+): Promise<Map<number, number[]>> {
+  if (postcodeIds.length === 0) {
+    return new Map();
+  }
+  const rows: { postcode_id: number; district_id: number }[] =
+    await manager.query(
+      `SELECT postcode_id, district_id FROM district_postcode
+       WHERE postcode_id = ANY($1) ORDER BY postcode_id, district_id`,
+      [postcodeIds],
+    );
+  const byPostcode = new Map<number, number[]>();
+  for (const { postcode_id, district_id } of rows) {
+    const postcodeId = Number(postcode_id);
+    byPostcode.set(postcodeId, [
+      ...(byPostcode.get(postcodeId) ?? []),
+      Number(district_id),
+    ]);
+  }
+  return byPostcode;
+}
+
 async function findPostcodeIds(
   manager: EntityManager,
   values: string[],
@@ -397,16 +422,16 @@ async function loadLookups(
   const volunteerIds = [...existing.values()]
     .map(({ volunteerId }) => volunteerId)
     .filter((id): id is number => id !== null);
-  const agentVolunteerIds = await findAgentVolunteerIds(
-    manager,
-    agentId,
-    volunteerIds,
-  );
+  const [agentVolunteerIds, postcodeDistrictIds] = await Promise.all([
+    findAgentVolunteerIds(manager, agentId, volunteerIds),
+    findPostcodeDistrictIds(manager, [...postcodeIds.values()]),
+  ]);
   return {
     registered,
     existing,
     ...agentVolunteerIds,
     postcodeIds,
+    postcodeDistrictIds,
     languages,
     activities,
     skills,
@@ -648,6 +673,9 @@ function planRow(
     warnings.push(`postcode "${row.postcode}" is unknown`);
   }
   const profile = resolveProfile(row, lookups, warnings);
+  if (profile.districtIds.length === 0 && postcodeId) {
+    profile.districtIds = lookups.postcodeDistrictIds.get(postcodeId) ?? [];
+  }
   return {
     row,
     email,

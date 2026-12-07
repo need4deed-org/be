@@ -596,6 +596,29 @@ describe("POST /agent/:id/volunteer-import (be#1332, be#1454)", () => {
     expect(report(res)).toMatchObject({ created: 0, invalid: 1 });
   });
 
+  it("gives a volunteer without districts the districts of their postcode", async () => {
+    const [mapped]: { value: string; district_id: number }[] =
+      await fastify.db.postcodeRepository.query(
+        `SELECT p.value, dp.district_id FROM district_postcode dp
+         JOIN postcode p ON p.id = dp.postcode_id
+         ORDER BY dp.postcode_id LIMIT 1`,
+      );
+    const res = await importRows([
+      row("district-from-postcode", { postcode: mapped.value, districts: [] }),
+    ]);
+    expect(report(res).rows[0].outcome).toBe("created");
+    const created = await ownedByEmail("district-from-postcode");
+    const districtIds = await fastify.db.postcodeRepository.query(
+      `SELECT district_id FROM deal_district WHERE deal_id = $1`,
+      [created?.dealId],
+    );
+    expect(
+      districtIds.map(({ district_id }: { district_id: number }) =>
+        Number(district_id),
+      ),
+    ).toContain(Number(mapped.district_id));
+  });
+
   it("never lets an NGO member take over an existing person", async () => {
     await fastify.db.personRepository.save(
       new Person({ firstName: "Solo", email: mail("solo") }),
