@@ -53,6 +53,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   request.callerAgentIds = undefined;
   request.callerOrganizationScope = undefined;
+  request.groupCoordinatorScope = undefined;
   mockOrgScope.mockResolvedValue({ organizationIds: [], agentIds: [] });
 });
 
@@ -268,6 +269,30 @@ describe("resolveCallerVisibility", () => {
 
       expect(v.excludePlatformPool).toBe(true);
       expect([...v.ownerAgentIds]).toEqual([]);
+    });
+
+    it("keeps platform pool access for a mixed NGO + Träger member while adding Träger NGOs to ownerAgentIds", async () => {
+      mockMemberships.mockResolvedValueOnce([
+        { agentId: 42 },
+      ] as unknown as Awaited<ReturnType<typeof getActiveAgentMemberships>>);
+      mockOrgScope.mockResolvedValueOnce({
+        organizationIds: [10],
+        agentIds: [42, 43, NEED4DEED_AGENT_ID],
+      });
+      find.mockResolvedValueOnce([{ personId: 1 }, { personId: 2 }]);
+      query.mockResolvedValueOnce([{ id: 100, person_id: 8 }]);
+      query.mockResolvedValueOnce([{ person_id: 11 }]);
+
+      const v = await resolveCallerVisibility(
+        request,
+        makeUser(UserRole.AGENT, 1),
+      );
+
+      expect(v.excludePlatformPool).toBeUndefined();
+      expect(sorted(v.agentIds)).toEqual([42]);
+      expect(sorted(v.ownerAgentIds)).toEqual([42, 43]);
+      expect(sorted(v.opportunityIds)).toEqual([100]);
+      expect(sorted(v.personIds)).toEqual([1, 2, 8, 11]);
     });
   });
 });

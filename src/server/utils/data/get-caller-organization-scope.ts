@@ -1,5 +1,6 @@
 import { FastifyRequest } from "fastify";
-import { In } from "typeorm";
+import { AgentEngagementStatusType } from "need4deed-sdk";
+import { In, Not } from "typeorm";
 import { dataSource } from "../../../data/data-source";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import { getRepository } from "../../../data/utils";
@@ -45,6 +46,7 @@ export async function getCallerOrganizationScope(
       where: {
         organizationId: In(organizationIds),
         unclaimed: false,
+        engagementStatus: Not(AgentEngagementStatusType.INACTIVE),
       },
     }),
     getNeed4deedAgentId(request),

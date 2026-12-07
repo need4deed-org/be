@@ -8,7 +8,10 @@ import {
 } from "../../../services/dto/dto-activity-log";
 import { idParamSchema } from "../../schema";
 import { ParamsId } from "../../types";
-import { assertAgentOwnsOpportunity } from "../../utils/data/assert-agent-owns-opportunity";
+import {
+  assertAgentCanReadOpportunity,
+  assertAgentOwnsOpportunity,
+} from "../../utils/data/assert-agent-owns-opportunity";
 import { isStaffRole } from "../../utils/data/is-staff-role";
 import { validateActivityLogEntry } from "../../utils/data/validate-activity-log-entry";
 import { assertVolunteerVisible } from "../../utils/pii/volunteer-visibility";
@@ -44,11 +47,19 @@ async function assertCanAccessMatchLog(
     return;
   }
   if (role === UserRole.AGENT) {
-    await assertAgentOwnsOpportunity(
-      request,
-      ov.opportunityId,
-      ov.opportunity?.agentId,
-    );
+    if (access === "read") {
+      await assertAgentCanReadOpportunity(
+        request,
+        ov.opportunityId,
+        ov.opportunity?.agentId,
+      );
+    } else {
+      await assertAgentOwnsOpportunity(
+        request,
+        ov.opportunityId,
+        ov.opportunity?.agentId,
+      );
+    }
     return;
   }
   if (role === UserRole.VOLUNTEER && access === "read") {

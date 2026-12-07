@@ -1,5 +1,6 @@
 import {
   AgentMembershipStatus,
+  AgentRoleType,
   ApiOrganizationMemberPost,
 } from "need4deed-sdk";
 import { EntityManager } from "typeorm";
@@ -60,10 +61,12 @@ export async function removeOrganizationMember(
   manager: EntityManager,
   organizationId: number,
   personId: number,
+  role?: AgentRoleType,
 ): Promise<void> {
   const result = await getRepository(manager, OrganizationPerson).delete({
     organizationId,
     personId,
+    ...(role !== undefined ? { role } : {}),
   });
   if (!result.affected) {
     throw new NotFoundError(

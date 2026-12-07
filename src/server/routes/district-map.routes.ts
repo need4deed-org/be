@@ -769,41 +769,41 @@ export async function opportunityDistrictRoutes(fastify: FastifyInstance) {
       ]);
 
       await translateOpportunities(fastify, result[0], request.query.language);
-      const items = result[0]
-        .filter((opportunity) => {
-          const { districtId, postcode } =
-            getOpportunityPhysicalLocation(opportunity);
-          const location = getDistrictLocationBucket({ districtId, postcode });
-          return (
-            "districtId" in location &&
-            location.districtId === request.query.districtId
-          );
-        })
-        .map((opportunity) => {
-          const { districtId, postcode } =
-            getOpportunityPhysicalLocation(opportunity);
-          const coordinates = getCoordinates(postcode);
-          const centroid = centroids.get(request.query.districtId);
-          const hasCoordinates =
-            coordinates.latitude !== null && coordinates.longitude !== null;
-          const child: ApiDistrictMarkerChild = {
-            id: opportunity.id,
-            title: opportunity.title,
-            languages: getLanguages(opportunity.deal?.dealLanguage ?? []),
-            availability: getAvailability(opportunity.deal?.dealTimeslot ?? []),
-          };
+      const matching = result[0].filter((opportunity) => {
+        const { districtId, postcode } =
+          getOpportunityPhysicalLocation(opportunity);
+        const location = getDistrictLocationBucket({ districtId, postcode });
+        return (
+          "districtId" in location &&
+          location.districtId === request.query.districtId
+        );
+      });
+      await maskForCaller(request, matching);
+      const items = matching.map((opportunity) => {
+        const { districtId, postcode } =
+          getOpportunityPhysicalLocation(opportunity);
+        const coordinates = getCoordinates(postcode);
+        const centroid = centroids.get(request.query.districtId);
+        const hasCoordinates =
+          coordinates.latitude !== null && coordinates.longitude !== null;
+        const child: ApiDistrictMarkerChild = {
+          id: opportunity.id,
+          title: opportunity.title,
+          languages: getLanguages(opportunity.deal?.dealLanguage ?? []),
+          availability: getAvailability(opportunity.deal?.dealTimeslot ?? []),
+        };
 
-          return {
-            child,
-            latitude: hasCoordinates
-              ? coordinates.latitude
-              : (centroid?.latitude ?? null),
-            longitude: hasCoordinates
-              ? coordinates.longitude
-              : (centroid?.longitude ?? null),
-            districtId,
-          };
-        });
+        return {
+          child,
+          latitude: hasCoordinates
+            ? coordinates.latitude
+            : (centroid?.latitude ?? null),
+          longitude: hasCoordinates
+            ? coordinates.longitude
+            : (centroid?.longitude ?? null),
+          districtId,
+        };
+      });
 
       const data: ApiDistrictMarkerGet = {
         markers: groupMarkers(

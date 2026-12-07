@@ -111,7 +111,9 @@ export async function resolveCallerVisibility(
   callerAgentIds.forEach((id) => agentIds.add(id));
 
   if (orgScope.organizationIds.length > 0) {
-    visibility.excludePlatformPool = true;
+    if (callerAgentIds.length === 0) {
+      visibility.excludePlatformPool = true;
+    }
     withoutPlatformAgent(orgScope.agentIds, need4deedAgentId).forEach((id) =>
       ownerAgentIds.add(id),
     );

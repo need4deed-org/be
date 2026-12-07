@@ -1,5 +1,6 @@
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import {
+  AgentRoleType,
   ApiOrganizationGet,
   ApiOrganizationGetList,
   ApiOrganizationMember,
@@ -125,6 +126,7 @@ export default async function organizationRoutes(
 
   fastify.delete<{
     Params: IdPersonIdParam;
+    Querystring: { role?: AgentRoleType };
     Reply: null;
   }>(
     "/:id/member/:personId",
@@ -132,6 +134,13 @@ export default async function organizationRoutes(
       preHandler: fastify.authenticate({ role: UserRole.ADMIN }),
       schema: {
         params: idPersonIdParamSchema,
+        querystring: {
+          type: "object",
+          properties: {
+            role: { $ref: "AgentRoleType#" },
+          },
+          additionalProperties: false,
+        },
         response: responseSchema({ statusCode: 204 }),
       },
     },
@@ -141,6 +150,7 @@ export default async function organizationRoutes(
         fastify.db.organizationPersonRepository.manager,
         id,
         personId,
+        request.query.role,
       );
       return reply.status(204).send();
     },

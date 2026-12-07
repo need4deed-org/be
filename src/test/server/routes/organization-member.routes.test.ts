@@ -1,17 +1,22 @@
 import { FastifyInstance } from "fastify";
 import {
+  AgentEngagementStatusType,
   AgentMembershipStatus,
   AgentRoleType,
   OpportunityStatusType,
   OpportunityType,
   OpportunityVolunteerStatusType,
   UserRole,
+  VolunteerStateEngagementType,
+  VolunteerStateTypeType,
 } from "need4deed-sdk";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accessCookieName } from "../../../config/constants";
 import { dataSource } from "../../../data/data-source";
 import Deal from "../../../data/entity/deal.entity";
 import Address from "../../../data/entity/location/address.entity";
+import Postcode from "../../../data/entity/location/postcode.entity";
+import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import OrganizationPerson from "../../../data/entity/m2m/organization-person";
@@ -25,9 +30,9 @@ import User from "../../../data/entity/user.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
 import { hashPassword } from "../../../data/utils";
+import { getDistrictCentroids } from "../../../data/utils/get-district";
 import { createServer } from "../../../server";
 import { resolveNeed4deedAgentId } from "../../../server/utils/data/need4deed-agent";
-import { firstSeeded } from "../../seeded";
 
 const PASSWORD = "test_password";
 const MASKED = /^[a-z]\*\*\*$/;
@@ -42,6 +47,7 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
   let traegerCookie: string;
   let emptyTraegerCookie: string;
   let multiLocalityCookie: string;
+  let mixedCookie: string;
   let memberTargetCookie: string;
 
   let orgMain: Organization;
@@ -51,18 +57,25 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
   let agentA1: Agent;
   let agentA2: Agent;
   let agentUnclaimed: Agent;
+  let agentInactive: Agent;
   let agentOther: Agent;
   let need4deedAgentId: number | null;
+  let mapDistrictId: number;
+  let mapPostcode: Postcode;
 
   let oppA1: Opportunity;
   let oppA1Accompanying: Opportunity;
   let oppA2: Opportunity;
   let oppUnclaimed: Opportunity;
+  let oppInactive: Opportunity;
   let oppOther: Opportunity;
   let oppPool: Opportunity | null = null;
+  let ovA1: OpportunityVolunteer;
+  let ovOther: OpportunityVolunteer;
 
   let volA1: Volunteer;
   let volA2: Volunteer;
+  let volInactive: Volunteer;
   let volOther: Volunteer;
   let volPoolNull: Volunteer;
   let volPoolPlatform: Volunteer | null = null;
@@ -70,6 +83,7 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
   let traegerPerson: Person;
   let emptyTraegerPerson: Person;
   let multiLocalityPerson: Person;
+  let mixedPerson: Person;
   let memberTargetPerson: Person;
   let memberTargetUser: User;
   let inactiveAgentUser: User;
@@ -160,6 +174,8 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
         personId: person.id,
         dealId: deal.id,
         ownerAgentId,
+        statusEngagement: VolunteerStateEngagementType.AVAILABLE,
+        statusType: VolunteerStateTypeType.REGULAR,
       }),
     );
     createdVolunteerIds.push(volunteer.id);
@@ -229,7 +245,39 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
     fastify = await createServer();
     await fastify.ready();
 
-    const postcode = await firstSeeded(fastify.db.postcodeRepository);
+    const [geocodedRow]: { postcodeId: number; districtId: number }[] =
+      await fastify.db.districtRepository.manager.query(
+        `WITH first_dp AS (
+           SELECT dp.postcode_id, dp.district_id, p.latitude, p.longitude
+             FROM district_postcode dp
+             JOIN postcode p ON p.id = dp.postcode_id
+            WHERE p.latitude IS NOT NULL
+              AND p.longitude IS NOT NULL
+              AND dp.id = (
+                SELECT MIN(m.id)
+                  FROM district_postcode m
+                 WHERE m.postcode_id = dp.postcode_id
+              )
+         ),
+         centroids AS (
+           SELECT district_id,
+                  AVG(latitude) AS avg_lat,
+                  AVG(longitude) AS avg_lon
+             FROM first_dp
+            GROUP BY district_id
+         )
+         SELECT f.postcode_id AS "postcodeId", f.district_id AS "districtId"
+           FROM first_dp f
+           JOIN centroids c ON c.district_id = f.district_id
+          ORDER BY (ABS(f.latitude - c.avg_lat) + ABS(f.longitude - c.avg_lon)) DESC,
+                   f.postcode_id ASC
+          LIMIT 1`,
+      );
+    mapDistrictId = geocodedRow.districtId;
+    mapPostcode = await fastify.db.postcodeRepository.findOneByOrFail({
+      id: geocodedRow.postcodeId,
+    });
+    const postcode = mapPostcode;
     need4deedAgentId = await resolveNeed4deedAgentId(dataSource.manager);
 
     const [org1, org2, org3] = await fastify.db.organizationRepository.save([
@@ -242,24 +290,35 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
     orgOther = org3;
     createdOrgIds.push(orgMain.id, orgEmpty.id, orgOther.id);
 
-    const [a1, a2, aUnclaimed, aOther] = await fastify.db.agentRepository.save([
-      new Agent({ title: `NGO A1 ${suffix}`, organizationId: orgMain.id }),
-      new Agent({ title: `NGO A2 ${suffix}`, organizationId: orgMain.id }),
-      new Agent({
-        title: `NGO Unclaimed ${suffix}`,
-        organizationId: orgMain.id,
-        unclaimed: true,
-      }),
-      new Agent({ title: `NGO Other ${suffix}`, organizationId: orgOther.id }),
-    ]);
+    const [a1, a2, aUnclaimed, aInactive, aOther] =
+      await fastify.db.agentRepository.save([
+        new Agent({ title: `NGO A1 ${suffix}`, organizationId: orgMain.id }),
+        new Agent({ title: `NGO A2 ${suffix}`, organizationId: orgMain.id }),
+        new Agent({
+          title: `NGO Unclaimed ${suffix}`,
+          organizationId: orgMain.id,
+          unclaimed: true,
+        }),
+        new Agent({
+          title: `NGO Inactive ${suffix}`,
+          organizationId: orgMain.id,
+          engagementStatus: AgentEngagementStatusType.INACTIVE,
+        }),
+        new Agent({
+          title: `NGO Other ${suffix}`,
+          organizationId: orgOther.id,
+        }),
+      ]);
     agentA1 = a1;
     agentA2 = a2;
     agentUnclaimed = aUnclaimed;
+    agentInactive = aInactive;
     agentOther = aOther;
     createdAgentIds.push(
       agentA1.id,
       agentA2.id,
       agentUnclaimed.id,
+      agentInactive.id,
       agentOther.id,
     );
 
@@ -282,6 +341,10 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
     const multi = await makeUser("multi-loc", UserRole.AGENT);
     multiLocalityPerson = multi.person;
     multiLocalityCookie = multi.cookie;
+
+    const mixed = await makeUser("mixed", UserRole.AGENT);
+    mixedPerson = mixed.person;
+    mixedCookie = mixed.cookie;
 
     const target = await makeUser("member-target", UserRole.AGENT);
     memberTargetPerson = target.person;
@@ -312,6 +375,12 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
         role: AgentRoleType.MANAGER,
         status: AgentMembershipStatus.ACTIVE,
       }),
+      new OrganizationPerson({
+        organizationId: orgMain.id,
+        personId: mixedPerson.id,
+        role: AgentRoleType.MANAGER,
+        status: AgentMembershipStatus.ACTIVE,
+      }),
     ]);
 
     await fastify.db.agentPersonRepository.save([
@@ -325,6 +394,12 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
         agentId: agentA2.id,
         personId: multiLocalityPerson.id,
         role: AgentRoleType.SOCIAL_WORKER,
+        status: AgentMembershipStatus.ACTIVE,
+      }),
+      new AgentPerson({
+        agentId: agentA1.id,
+        personId: mixedPerson.id,
+        role: AgentRoleType.VOLUNTEER_COORDINATOR,
         status: AgentMembershipStatus.ACTIVE,
       }),
     ]);
@@ -357,6 +432,11 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       agentUnclaimed.id,
       postcode.id,
     );
+    oppInactive = await makeOpportunity(
+      "Inactive",
+      agentInactive.id,
+      postcode.id,
+    );
     oppOther = await makeOpportunity("Other", agentOther.id, postcode.id);
     if (need4deedAgentId) {
       oppPool = await makeOpportunity("Pool", need4deedAgentId, postcode.id);
@@ -364,6 +444,11 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
 
     volA1 = await makeVolunteer("A1", agentA1.id, postcode.id);
     volA2 = await makeVolunteer("A2", agentA2.id, postcode.id);
+    volInactive = await makeVolunteer(
+      "Inactive",
+      agentInactive.id,
+      postcode.id,
+    );
     volOther = await makeVolunteer("Other", agentOther.id, postcode.id);
     volPoolNull = await makeVolunteer("PoolNull", null, postcode.id);
     if (need4deedAgentId) {
@@ -374,11 +459,24 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       );
     }
 
-    await fastify.db.opportunityVolunteerRepository.save(
+    [ovA1, ovOther] = await fastify.db.opportunityVolunteerRepository.save([
       new OpportunityVolunteer({
         opportunityId: oppA1.id,
         volunteerId: volA1.id,
         status: OpportunityVolunteerStatusType.MATCHED,
+      }),
+      new OpportunityVolunteer({
+        opportunityId: oppOther.id,
+        volunteerId: volOther.id,
+        status: OpportunityVolunteerStatusType.MATCHED,
+      }),
+    ]);
+
+    await fastify.db.activityLogRepository.save(
+      new ActivityLog({
+        opportunityVolunteerId: ovA1.id,
+        date: new Date("2026-11-01"),
+        hours: 2.5,
       }),
     );
 
@@ -396,6 +494,14 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       await fastify.db.postRepository.delete(createdPostIds);
     }
     if (createdOpportunityIds.length) {
+      await fastify.db.activityLogRepository
+        .createQueryBuilder()
+        .delete()
+        .where(
+          "opportunity_volunteer_id IN (SELECT id FROM opportunity_volunteer WHERE opportunity_id IN (:...ids))",
+          { ids: createdOpportunityIds },
+        )
+        .execute();
       await fastify.db.opportunityVolunteerRepository
         .createQueryBuilder()
         .delete()
@@ -615,6 +721,52 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       });
       expect(meAfterDel.json().data.organizationMemberships).toEqual([]);
     });
+
+    it("supports deleting a single role via ?role=... without removing other roles for the same person", async () => {
+      for (const role of [AgentRoleType.MANAGER, AgentRoleType.OTHER]) {
+        const res = await fastify.inject({
+          method: "POST",
+          url: `/organization/${orgMain.id}/member`,
+          cookies: { [accessCookieName]: adminCookie },
+          payload: { email: memberTargetUser.email, role },
+        });
+        expect(res.statusCode).toBe(201);
+      }
+
+      const delOne = await fastify.inject({
+        method: "DELETE",
+        url: `/organization/${orgMain.id}/member/${memberTargetPerson.id}?role=${AgentRoleType.OTHER}`,
+        cookies: { [accessCookieName]: adminCookie },
+      });
+      expect(delOne.statusCode).toBe(204);
+
+      const delOneAgain = await fastify.inject({
+        method: "DELETE",
+        url: `/organization/${orgMain.id}/member/${memberTargetPerson.id}?role=${AgentRoleType.OTHER}`,
+        cookies: { [accessCookieName]: adminCookie },
+      });
+      expect(delOneAgain.statusCode).toBe(404);
+
+      const meAfterOne = await fastify.inject({
+        method: "GET",
+        url: "/user/me",
+        cookies: { [accessCookieName]: memberTargetCookie },
+      });
+      expect(meAfterOne.json().data.organizationMemberships).toEqual([
+        {
+          organizationId: orgMain.id,
+          organizationTitle: orgMain.title,
+          role: AgentRoleType.MANAGER,
+        },
+      ]);
+
+      const delRest = await fastify.inject({
+        method: "DELETE",
+        url: `/organization/${orgMain.id}/member/${memberTargetPerson.id}`,
+        cookies: { [accessCookieName]: adminCookie },
+      });
+      expect(delRest.statusCode).toBe(204);
+    });
   });
 
   describe("Träger scoped read access — GET /opportunity", () => {
@@ -641,6 +793,7 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       expect(ids).toContain(oppA1Accompanying.id);
       expect(ids).toContain(oppA2.id);
       expect(ids).not.toContain(oppUnclaimed.id);
+      expect(ids).not.toContain(oppInactive.id);
       expect(ids).not.toContain(oppOther.id);
       if (oppPool) {
         expect(ids).not.toContain(oppPool.id);
@@ -707,6 +860,13 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       });
       expect(otherRes.statusCode).toBe(404);
 
+      const inactiveRes = await fastify.inject({
+        method: "GET",
+        url: `/opportunity/${oppInactive.id}`,
+        cookies: { [accessCookieName]: traegerCookie },
+      });
+      expect(inactiveRes.statusCode).toBe(404);
+
       const patchRes = await fastify.inject({
         method: "PATCH",
         url: `/opportunity/${oppA1.id}`,
@@ -714,6 +874,144 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
         payload: { title: "Should fail" },
       });
       expect(patchRes.statusCode).toBe(403);
+    });
+
+    it("hides accompanying appointment coordinates on GET /opportunity/map for Träger callers", async () => {
+      const centroid = (await getDistrictCentroids([mapDistrictId])).get(
+        mapDistrictId,
+      );
+
+      const traegerMap = await fastify.inject({
+        method: "GET",
+        url: `/opportunity/map?districtId=${mapDistrictId}&language=de&filter[agentId]=${agentA1.id}`,
+        cookies: { [accessCookieName]: traegerCookie },
+      });
+      expect(traegerMap.statusCode).toBe(200);
+      const traegerMarker = traegerMap
+        .json()
+        .data.markers.find((m: { children: { id: number }[] }) =>
+          m.children.some((c) => c.id === oppA1Accompanying.id),
+        );
+      expect(traegerMarker).toBeDefined();
+      expect(traegerMarker.lat).toBeCloseTo(centroid!.latitude!);
+      expect(traegerMarker.lon).toBeCloseTo(centroid!.longitude!);
+
+      const memberMap = await fastify.inject({
+        method: "GET",
+        url: `/opportunity/map?districtId=${mapDistrictId}&language=de&filter[agentId]=${agentA1.id}`,
+        cookies: { [accessCookieName]: multiLocalityCookie },
+      });
+      expect(memberMap.statusCode).toBe(200);
+      const memberMarker = memberMap
+        .json()
+        .data.markers.find((m: { children: { id: number }[] }) =>
+          m.children.some((c) => c.id === oppA1Accompanying.id),
+        );
+      expect(memberMarker).toBeDefined();
+      expect(memberMarker.lat).toBeCloseTo(Number(mapPostcode.latitude));
+      expect(memberMarker.lon).toBeCloseTo(Number(mapPostcode.longitude));
+    });
+
+    it("allows Träger users to read opportunity sub-resources (masked) while denying writes and other orgs", async () => {
+      const linkedRes = await fastify.inject({
+        method: "GET",
+        url: `/opportunity/${oppA1.id}/volunteer-linked`,
+        cookies: { [accessCookieName]: traegerCookie },
+      });
+      expect(linkedRes.statusCode).toBe(200);
+      const linked = linkedRes.json().data as {
+        volunteerId: number;
+        name: string;
+      }[];
+      expect(linked.some((v) => v.volunteerId === volA1.id)).toBe(true);
+      const linkedVol = linked.find((v) => v.volunteerId === volA1.id)!;
+      expect(linkedVol.name).not.toContain("VolFirstA1");
+      expect(linkedVol.name).not.toContain("VolLastA1");
+
+      expect(
+        (
+          await fastify.inject({
+            method: "GET",
+            url: `/opportunity/${oppOther.id}/volunteer-linked`,
+            cookies: { [accessCookieName]: traegerCookie },
+          })
+        ).statusCode,
+      ).toBe(404);
+
+      const recRes = await fastify.inject({
+        method: "GET",
+        url: `/opportunity/${oppA1.id}/recommended-volunteers`,
+        cookies: { [accessCookieName]: traegerCookie },
+      });
+      expect(recRes.statusCode).toBe(200);
+      const recIds = (recRes.json().data as { id: number }[]).map((v) => v.id);
+      expect(recIds).toContain(volA2.id);
+      expect(recIds).not.toContain(volPoolNull.id);
+      expect(recIds).not.toContain(volOther.id);
+      const recVolA2 = (
+        recRes.json().data as { id: number; name: string }[]
+      ).find((v) => v.id === volA2.id)!;
+      expect(recVolA2.name).not.toContain("VolFirstA2");
+
+      expect(
+        (
+          await fastify.inject({
+            method: "GET",
+            url: `/opportunity/${oppOther.id}/recommended-volunteers`,
+            cookies: { [accessCookieName]: traegerCookie },
+          })
+        ).statusCode,
+      ).toBe(404);
+
+      const logReadRes = await fastify.inject({
+        method: "GET",
+        url: `/opportunity-volunteer/${ovA1.id}/activity-log`,
+        cookies: { [accessCookieName]: traegerCookie },
+      });
+      expect(logReadRes.statusCode).toBe(200);
+      expect(logReadRes.json().totalHours).toBe(2.5);
+
+      expect(
+        (
+          await fastify.inject({
+            method: "GET",
+            url: `/opportunity-volunteer/${ovOther.id}/activity-log`,
+            cookies: { [accessCookieName]: traegerCookie },
+          })
+        ).statusCode,
+      ).toBe(404);
+
+      expect(
+        (
+          await fastify.inject({
+            method: "POST",
+            url: `/opportunity-volunteer/${ovA1.id}/activity-log`,
+            cookies: { [accessCookieName]: traegerCookie },
+            payload: { date: "2026-11-02", hours: 1 },
+          })
+        ).statusCode,
+      ).toBe(404);
+
+      expect(
+        (
+          await fastify.inject({
+            method: "PATCH",
+            url: `/opportunity-volunteer/${ovA1.id}`,
+            cookies: { [accessCookieName]: traegerCookie },
+            payload: { status: OpportunityVolunteerStatusType.ACTIVE },
+          })
+        ).statusCode,
+      ).toBe(404);
+
+      expect(
+        (
+          await fastify.inject({
+            method: "DELETE",
+            url: `/opportunity-volunteer/${ovA1.id}`,
+            cookies: { [accessCookieName]: traegerCookie },
+          })
+        ).statusCode,
+      ).toBe(404);
     });
 
     it("returns empty opportunities for a Träger with no linked NGOs", async () => {
@@ -744,6 +1042,7 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
 
       expect(ids).toContain(volA1.id);
       expect(ids).toContain(volA2.id);
+      expect(ids).not.toContain(volInactive.id);
       expect(ids).not.toContain(volOther.id);
       expect(ids).not.toContain(volPoolNull.id);
       if (volPoolPlatform) {
@@ -823,6 +1122,16 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
           })
         ).statusCode,
       ).toBe(404);
+
+      expect(
+        (
+          await fastify.inject({
+            method: "GET",
+            url: `/volunteer/${volInactive.id}`,
+            cookies: { [accessCookieName]: traegerCookie },
+          })
+        ).statusCode,
+      ).toBe(404);
     });
 
     it("never exposes the need4deed pool to a Träger with no linked NGOs", async () => {
@@ -864,6 +1173,44 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       });
       expect(volPoolRes.statusCode).toBe(200);
       expect(volPoolRes.json().data.person.firstName).toMatch(MASKED);
+    });
+
+    it("mixed NGO + Träger members keep need4deed pool access while also reading their Träger's other NGOs masked", async () => {
+      const listRes = await fastify.inject({
+        method: "GET",
+        url: "/volunteer?limit=100",
+        cookies: { [accessCookieName]: mixedCookie },
+      });
+      expect(listRes.statusCode).toBe(200);
+      const ids = (listRes.json().data as { id: number }[]).map((v) => v.id);
+      expect(ids).toContain(volA1.id);
+      expect(ids).toContain(volA2.id);
+      expect(ids).toContain(volPoolNull.id);
+      expect(ids).not.toContain(volOther.id);
+
+      const ownRes = await fastify.inject({
+        method: "GET",
+        url: `/volunteer/${volA1.id}`,
+        cookies: { [accessCookieName]: mixedCookie },
+      });
+      expect(ownRes.statusCode).toBe(200);
+      expect(ownRes.json().data.person.firstName).toBe("VolFirstA1");
+
+      const traegerVolRes = await fastify.inject({
+        method: "GET",
+        url: `/volunteer/${volA2.id}`,
+        cookies: { [accessCookieName]: mixedCookie },
+      });
+      expect(traegerVolRes.statusCode).toBe(200);
+      expect(traegerVolRes.json().data.person.firstName).toMatch(MASKED);
+
+      const poolRes = await fastify.inject({
+        method: "GET",
+        url: `/volunteer/${volPoolNull.id}`,
+        cookies: { [accessCookieName]: mixedCookie },
+      });
+      expect(poolRes.statusCode).toBe(200);
+      expect(poolRes.json().data.person.firstName).toMatch(MASKED);
     });
 
     it("Posts chat remains shared by everyone including Träger users", async () => {
