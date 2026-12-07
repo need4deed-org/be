@@ -78,6 +78,7 @@ import { agentDistrictRoutes } from "../district-map.routes";
 import agentCommunicationRoutes from "./agent-communication.routes";
 import agentExportRoutes from "./agent-export.routes";
 import agentOpportunityRoutes from "./agent-opportunity.routes";
+import agentStatisticsRoutes from "./agent-statistics.routes";
 import agentVolunteerRoutes from "./agent-volunteer.routes";
 import agentContactRoutes from "./contact.routes";
 import agentMembershipRoutes from "./membership.routes";
@@ -124,6 +125,8 @@ export default async function agentRoutes(
   });
 
   fastify.register(agentExportRoutes);
+
+  fastify.register(agentStatisticsRoutes);
 
   fastify.register(agentVolunteerRoutes, {
     prefix: `/:id${RoutePrefix.VOLUNTEER_LINKED}`,
