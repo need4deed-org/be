@@ -17,7 +17,7 @@ import {
 import { INTRODUCTION_BUILTIN as BUILTIN } from "../builtin-content";
 import { renderEmailWithNote } from "../email-template";
 import { EMAIL_TEMPLATES, EmailTemplateVars } from "../email-templates";
-import { need4deedCc } from "../need4deed-cc";
+import { need4deedPrivacy } from "../need4deed-cc";
 import { opportunityTitleIn } from "../opportunity-title";
 import { DEAL_LANGUAGE_LABELS, resolveOrAlert } from "../resolve-or-alert";
 import { resolveScheduleOrAlert } from "../resolve-schedule-or-alert";
@@ -181,7 +181,10 @@ export async function sendEmailIntroduction(
 
   await email.send({
     to: [volunteerEmail, contactPersonEmail],
-    cc: await need4deedCc(ov.volunteer, [emailFromContact, emailFromVolunteer]),
+    ...(await need4deedPrivacy(ov.volunteer, [
+      emailFromContact,
+      emailFromVolunteer,
+    ])),
     from: emailFromNotify,
     subject,
     ...(text !== undefined ? { text } : {}),

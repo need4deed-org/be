@@ -4,7 +4,7 @@ import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer
 import { STALE_BUILTIN as BUILTIN } from "../builtin-content";
 import { fillTemplate, resolveFlatContent } from "../email-template";
 import { EMAIL_TEMPLATES, EmailTemplateVars } from "../email-templates";
-import { need4deedCc } from "../need4deed-cc";
+import { need4deedPrivacy } from "../need4deed-cc";
 import type { EmailTransport } from "../types";
 
 const { loader } = EMAIL_TEMPLATES[EmailTemplateName.STALE];
@@ -32,7 +32,7 @@ export async function sendEmailStale(
 
   await email.send({
     to: volunteerEmail,
-    cc: await need4deedCc(ov.volunteer, emailFromVolunteer),
+    ...(await need4deedPrivacy(ov.volunteer, emailFromVolunteer)),
     from: emailFromNotify,
     subject,
     ...(text !== undefined ? { text } : {}),
