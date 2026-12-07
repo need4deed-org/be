@@ -2,9 +2,12 @@ import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import {
   ApiOpportunityVolunteerGet,
   OpportunityVolunteerStatusType,
-  UserRole,
 } from "need4deed-sdk";
-import { BadRequestError, NotFoundError } from "../../../config/error/fastify";
+import {
+  BadRequestError,
+  NotFoundError,
+  UnauthorizedError,
+} from "../../../config/error/fastify";
 import {
   updateOpportunityMatching,
   updateVolunteerMatching,
@@ -17,7 +20,17 @@ import {
   responseErrors,
   responseSchema,
 } from "../../schema";
-import { commuteFor, loadCommuteRangesForCaller } from "../../utils";
+import {
+  AGENT_MATCH_STATUSES,
+  AGENT_REMOVABLE_STATUSES,
+  AGENT_SETTABLE_STATUSES,
+  areAgentsInSameGroup,
+  assertCoordinatorOrGroupCoordinator,
+  commuteFor,
+  isAgentInGroup,
+  isInactive,
+  loadCommuteRangesForCaller,
+} from "../../utils";
 import { requestLanguage } from "../../utils/data/request-language";
 import { deleteMatch } from "../../utils/data/sync-volunteer-engagement";
 import { translateOpportunities } from "../../utils/data/translate-opportunities";
@@ -101,7 +114,6 @@ export default function volunteerOpportunityVolunteerRoutes(
   }>(
     "/:m2mId",
     {
-      onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }),
       schema: {
         params: idmM2mIdParamSchema,
         body: opportunityVolunteerPatchSchema,
@@ -109,6 +121,7 @@ export default function volunteerOpportunityVolunteerRoutes(
       },
     },
     async (request, reply) => {
+      const groupScope = await assertCoordinatorOrGroupCoordinator(request);
       const { id: volunteerId, m2mId } = request.params;
       if (volunteerId <= 0 || m2mId <= 0) {
         throw new BadRequestError(msg400);
@@ -119,11 +132,44 @@ export default function volunteerOpportunityVolunteerRoutes(
 
       const opportunity = await opportunityVolunteerRepository.findOne({
         where: { id: m2mId },
-        relations: ["opportunity"],
+        relations:
+          groupScope !== null
+            ? [
+                "opportunity",
+                "opportunity.agent",
+                "volunteer",
+                "volunteer.ownerAgent",
+              ]
+            : ["opportunity"],
       });
 
-      if (!opportunity) {
+      if (
+        !opportunity ||
+        (groupScope !== null &&
+          (opportunity.volunteerId !== volunteerId ||
+            !isAgentInGroup(groupScope, opportunity.opportunity?.agentId)))
+      ) {
         throw new NotFoundError(msg404(m2mId, volunteerId));
+      }
+      if (groupScope !== null) {
+        if (isInactive(opportunity.opportunity?.agent)) {
+          throw new UnauthorizedError("This NGO is inactive.");
+        }
+        const inSameGroup = areAgentsInSameGroup(
+          groupScope,
+          opportunity.opportunity?.agentId,
+          opportunity.volunteer?.ownerAgentId,
+        );
+        if (inSameGroup && isInactive(opportunity.volunteer?.ownerAgent)) {
+          throw new UnauthorizedError("This NGO is inactive.");
+        }
+        if (
+          !inSameGroup &&
+          (!AGENT_SETTABLE_STATUSES.has(request.body.status) ||
+            !AGENT_MATCH_STATUSES.has(opportunity.status))
+        ) {
+          throw new UnauthorizedError("Permission denied");
+        }
       }
 
       opportunityVolunteerRepository.merge(opportunity, request.body);
@@ -152,7 +198,6 @@ export default function volunteerOpportunityVolunteerRoutes(
   }>(
     "/:m2mId",
     {
-      onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }),
       schema: {
         params: idmM2mIdParamSchema,
         response: {
@@ -168,6 +213,7 @@ export default function volunteerOpportunityVolunteerRoutes(
       },
     },
     async (request, reply) => {
+      const groupScope = await assertCoordinatorOrGroupCoordinator(request);
       const { id: volunteerId, m2mId } = request.params;
       if (volunteerId <= 0 || m2mId <= 0) {
         throw new BadRequestError("Param id must ba a positive number");
@@ -178,10 +224,40 @@ export default function volunteerOpportunityVolunteerRoutes(
 
       const opportunity = await opportunityVolunteerRepository.findOne({
         where: { id: m2mId },
+        relations:
+          groupScope !== null
+            ? [
+                "opportunity",
+                "opportunity.agent",
+                "volunteer",
+                "volunteer.ownerAgent",
+              ]
+            : [],
       });
 
-      if (!opportunity) {
+      if (
+        !opportunity ||
+        (groupScope !== null &&
+          (opportunity.volunteerId !== volunteerId ||
+            !isAgentInGroup(groupScope, opportunity.opportunity?.agentId)))
+      ) {
         throw new NotFoundError(msg404(m2mId, volunteerId));
+      }
+      if (groupScope !== null) {
+        if (isInactive(opportunity.opportunity?.agent)) {
+          throw new UnauthorizedError("This NGO is inactive.");
+        }
+        const inSameGroup = areAgentsInSameGroup(
+          groupScope,
+          opportunity.opportunity?.agentId,
+          opportunity.volunteer?.ownerAgentId,
+        );
+        if (inSameGroup && isInactive(opportunity.volunteer?.ownerAgent)) {
+          throw new UnauthorizedError("This NGO is inactive.");
+        }
+        if (!inSameGroup && !AGENT_REMOVABLE_STATUSES.has(opportunity.status)) {
+          throw new UnauthorizedError("Permission denied");
+        }
       }
 
       await deleteMatch(

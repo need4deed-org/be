@@ -33,6 +33,46 @@ describe("ValidatingEmailTransport", () => {
     expect(errorTransport.send).not.toHaveBeenCalled();
   });
 
+  it("leaves an NGO-owned volunteer's recipients, subject and text out of the report", async () => {
+    const { deliverable, errorTransport, transport } = buildTransports();
+
+    await transport.send({
+      to: "volunteer@example.com",
+      cc: "ngo@example.com",
+      from: "notify@need4deed.org",
+      subject: "Hello Anna {{ name }}",
+      text: "Hello Anna, see you Monday.",
+      redactReport: true,
+    });
+
+    expect(deliverable.send).not.toHaveBeenCalled();
+    const report = vi.mocked(errorTransport.send).mock.calls[0][0];
+    expect(report.subject).toBe(
+      "[Suspended invalid email] NGO-owned volunteer",
+    );
+    expect(report.text).toContain("subject has an unresolved placeholder");
+    expect(report.text).not.toContain("volunteer@example.com");
+    expect(report.text).not.toContain("ngo@example.com");
+    expect(report.text).not.toContain("Anna");
+  });
+
+  it("never passes the redaction flag on to the real transport", async () => {
+    const { deliverable, transport } = buildTransports();
+
+    await transport.send({
+      to: "volunteer@example.com",
+      subject: "Hello",
+      text: "A valid body.",
+      redactReport: true,
+    });
+
+    expect(deliverable.send).toHaveBeenCalledWith({
+      to: "volunteer@example.com",
+      subject: "Hello",
+      text: "A valid body.",
+    });
+  });
+
   it("suspends an invalid message and reports it to the error recipient instead", async () => {
     const { deliverable, errorTransport, transport } = buildTransports();
     const msg = {

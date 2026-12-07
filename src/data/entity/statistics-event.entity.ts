@@ -11,7 +11,7 @@ import District from "./location/district.entity";
 
 export const LEAD_FROM_METRIC = "lead-from";
 
-// Anonymous on purpose: no person or volunteer id.
+// Lead-source events lose their association with a volunteer when the profile link is deleted.
 @Entity()
 @Index(["metric", "occurredAt"])
 @Index(["metric", "valueKey"])

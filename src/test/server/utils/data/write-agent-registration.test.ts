@@ -11,6 +11,7 @@ import AgentPerson from "../../../../data/entity/m2m/agent-person";
 import AgentService from "../../../../data/entity/m2m/agent-service";
 import Agent from "../../../../data/entity/opportunity/agent.entity";
 import Person from "../../../../data/entity/person.entity";
+import VolunteerGroup from "../../../../data/entity/volunteer-group.entity";
 import {
   AgentAddressConflictError,
   AgentAlreadyRegisteredError,
@@ -35,6 +36,7 @@ vi.mock("../../../../data/utils/get-district", () => ({
 
 vi.mock("../../../../server/utils/data/link-agent-organization", () => ({
   linkAgentToDomainOrganizationSafely: vi.fn(),
+  VOLUNTEER_GROUP_LOCK_KEY: "volunteer_group_create",
 }));
 
 const isEmailDomainTrustedMock = vi.fn();
@@ -54,14 +56,21 @@ const agentRepoFind = vi.fn();
 const agentRepoFindOne = vi.fn();
 
 const agentPersonRepoFind = vi.fn();
+const volunteerGroupExistsBy = vi.fn();
+const volunteerGroupFind = vi.fn();
 
 vi.mock("../../../../data/data-source", () => ({
   dataSource: {
     manager: { transaction: async (cb: any) => cb(txnManager) },
-    getRepository: (entity: any) =>
-      entity?.name === "Agent"
-        ? { find: agentRepoFind, findOne: agentRepoFindOne }
-        : { find: agentPersonRepoFind },
+    getRepository: (entity: any) => {
+      if (entity?.name === "Agent") {
+        return { find: agentRepoFind, findOne: agentRepoFindOne };
+      }
+      if (entity?.name === "VolunteerGroup") {
+        return { existsBy: volunteerGroupExistsBy, find: volunteerGroupFind };
+      }
+      return { find: agentPersonRepoFind };
+    },
   },
 }));
 
@@ -93,10 +102,15 @@ beforeEach(() => {
         return { save: agentServiceSave };
       case Person:
         return { update: personUpdate };
+      case VolunteerGroup:
+        return { existsBy: volunteerGroupExistsBy, find: volunteerGroupFind };
       default:
         throw new Error(`unexpected repo: ${entity?.name}`);
     }
   });
+
+  volunteerGroupExistsBy.mockResolvedValue(false);
+  volunteerGroupFind.mockResolvedValue([]);
 
   // Default: the address-dedup lookup (dataSource.getRepository(Agent).find)
   // finds no existing agent, so createAgentForPerson proceeds to create.
@@ -118,6 +132,21 @@ beforeEach(() => {
 });
 
 describe("createAgentForPerson", () => {
+  it("returns PENDING and acquires the volunteer-group lock when creating an agent in a grouped organization", async () => {
+    volunteerGroupExistsBy.mockResolvedValueOnce(true);
+
+    const result = await createAgentForPerson(11, {
+      title: "Grouped Centre",
+      organizationId: 9,
+    });
+
+    expect(result.membershipStatus).toBe(AgentMembershipStatus.PENDING);
+    expect(txnManager.query).toHaveBeenCalledWith(
+      "SELECT pg_advisory_xact_lock(hashtext($1))",
+      ["volunteer_group_create"],
+    );
+  });
+
   it("persists Agent + ACTIVE AgentPerson in one transaction and returns the id", async () => {
     const result = await createAgentForPerson(11, { title: "Centre HERO" });
 
@@ -487,6 +516,40 @@ describe("resolveJoinStatus", () => {
     expect(agentPersonRepoFind).not.toHaveBeenCalled();
   });
 
+  it("returns PENDING when the agent belongs to an agent group, even on a domain match", async () => {
+    agentRepoFindOne.mockResolvedValueOnce({
+      id: 33,
+      engagementStatus: AgentEngagementStatusType.ACTIVE,
+      organizationId: null,
+    });
+    volunteerGroupExistsBy.mockResolvedValueOnce(true);
+
+    const status = await resolveJoinStatus(33, "newcomer@center.de");
+
+    expect(status).toBe(AgentMembershipStatus.PENDING);
+    expect(volunteerGroupExistsBy).toHaveBeenCalledWith([{ agentId: 33 }]);
+    expect(agentPersonRepoFind).not.toHaveBeenCalled();
+  });
+
+  it("returns PENDING when the agent's organization belongs to a group, even on a trusted domain", async () => {
+    agentRepoFindOne.mockResolvedValueOnce({
+      id: 33,
+      engagementStatus: AgentEngagementStatusType.ACTIVE,
+      organizationId: 9,
+    });
+    volunteerGroupExistsBy.mockResolvedValueOnce(true);
+    isEmailDomainTrustedMock.mockResolvedValueOnce(true);
+
+    const status = await resolveJoinStatus(33, "newcomer@lafberlin.de");
+
+    expect(status).toBe(AgentMembershipStatus.PENDING);
+    expect(volunteerGroupExistsBy).toHaveBeenCalledWith([
+      { agentId: 33 },
+      { organizationId: 9 },
+    ]);
+    expect(agentPersonRepoFind).not.toHaveBeenCalled();
+  });
+
   it("returns ACTIVE for an unclaimed agent on a trusted domain", async () => {
     agentRepoFindOne.mockResolvedValueOnce({ id: 33, unclaimed: true });
     agentPersonRepoFind.mockResolvedValueOnce([]);
@@ -719,5 +782,25 @@ describe("getAgentIdsJoinableAsActive", () => {
     expect((await getAgentIdsJoinableAsActive("", [1])).size).toBe(0);
     expect((await getAgentIdsJoinableAsActive("a@center.de", [])).size).toBe(0);
     expect(agentPersonRepoFind).not.toHaveBeenCalled();
+  });
+
+  it("excludes agents belonging to an agent group or grouped organization", async () => {
+    agentRepoFind.mockResolvedValueOnce([
+      { id: 1, organizationId: null },
+      { id: 2, organizationId: 10 },
+      { id: 3, organizationId: 20 },
+    ]);
+    volunteerGroupFind.mockResolvedValueOnce([
+      { agentId: 1, organizationId: null },
+      { agentId: null, organizationId: 10 },
+    ]);
+    isEmailDomainTrustedMock.mockResolvedValueOnce(true);
+
+    const ids = await getAgentIdsJoinableAsActive(
+      "someone@lafberlin.de",
+      [1, 2, 3],
+    );
+
+    expect([...ids]).toEqual([3]);
   });
 });

@@ -6,7 +6,7 @@ import {
   ApiAgentAlreadyRegisteredConflict,
   ApiAgentRegisterNew,
 } from "need4deed-sdk";
-import { DataSource, EntityManager, In, Not } from "typeorm";
+import { DataSource, EntityManager, FindOptionsWhere, In, Not } from "typeorm";
 import { BadRequestError, BaseError, NotFoundError } from "../../../config";
 import { dataSource } from "../../../data/data-source";
 import Postcode from "../../../data/entity/location/postcode.entity";
@@ -15,6 +15,7 @@ import AgentPerson from "../../../data/entity/m2m/agent-person";
 import AgentService from "../../../data/entity/m2m/agent-service";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Person from "../../../data/entity/person.entity";
+import VolunteerGroup from "../../../data/entity/volunteer-group.entity";
 import { AgentPersonSource } from "../../../data/types";
 import { normalizePostcode } from "../../../data/utils/get-postcode";
 import logger from "../../../logger";
@@ -25,7 +26,10 @@ import { isFreeEmailDomain } from "./free-email-domains";
 import { getAgentByAddress } from "./get-agent-by-postcode";
 import { isAgentDomainAllowed } from "./is-agent-domain-allowed";
 import { isEmailDomainTrusted } from "./is-trusted-domain";
-import { linkAgentToDomainOrganizationSafely } from "./link-agent-organization";
+import {
+  linkAgentToDomainOrganizationSafely,
+  VOLUNTEER_GROUP_LOCK_KEY,
+} from "./link-agent-organization";
 import { assertNotNeed4deedWebsite } from "./need4deed-agent";
 
 export interface RegisterAgentResult {
@@ -230,13 +234,26 @@ export async function createAgentForPerson(
       await assertNotRegistered(personId, manager);
       await assertNoAddressConflict(input, manager, registrantEmail);
       const agent = await createBareAgent(input, manager);
+      if (input.organizationId !== undefined) {
+        await manager.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+          VOLUNTEER_GROUP_LOCK_KEY,
+        ]);
+      }
+      const joinsGroupedOrg =
+        input.organizationId !== undefined &&
+        (await manager
+          .getRepository(VolunteerGroup)
+          .existsBy({ organizationId: input.organizationId }));
+      const membershipStatus = joinsGroupedOrg
+        ? AgentMembershipStatus.PENDING
+        : AgentMembershipStatus.ACTIVE;
 
       await manager.getRepository(AgentPerson).save(
         new AgentPerson({
           agentId: agent.id,
           personId,
           role: AgentRoleType.VOLUNTEER_COORDINATOR,
-          status: AgentMembershipStatus.ACTIVE,
+          status: membershipStatus,
         }),
       );
 
@@ -248,7 +265,7 @@ export async function createAgentForPerson(
 
       result = {
         agentId: agent.id,
-        membershipStatus: AgentMembershipStatus.ACTIVE,
+        membershipStatus,
       };
     });
   } catch (err) {
@@ -285,10 +302,17 @@ export async function resolveJoinStatus(
   exceptPersonId?: number,
 ): Promise<AgentMembershipStatus> {
   const agent = await manager.getRepository(Agent).findOne({
-    select: { id: true, engagementStatus: true },
+    select: { id: true, engagementStatus: true, organizationId: true },
     where: { id: agentId },
   });
   if (agent?.engagementStatus === AgentEngagementStatusType.INACTIVE) {
+    return AgentMembershipStatus.PENDING;
+  }
+  const groupWhere: FindOptionsWhere<VolunteerGroup>[] = [{ agentId }];
+  if (agent?.organizationId !== null && agent?.organizationId !== undefined) {
+    groupWhere.push({ organizationId: agent.organizationId });
+  }
+  if (await manager.getRepository(VolunteerGroup).existsBy(groupWhere)) {
     return AgentMembershipStatus.PENDING;
   }
 
@@ -327,6 +351,58 @@ function isMemberOnDomain(member: AgentPerson, domain: string): boolean {
   );
 }
 
+async function filterOutGroupedAgentIds(agentIds: number[]): Promise<number[]> {
+  if (agentIds.length === 0) {
+    return [];
+  }
+  const agents = await dataSource.getRepository(Agent).find({
+    select: { id: true, organizationId: true },
+    where: { id: In(agentIds) },
+  });
+  const orgIds = [
+    ...new Set(
+      agents
+        .map((agent) => agent.organizationId)
+        .filter(
+          (orgId): orgId is number => orgId !== null && orgId !== undefined,
+        ),
+    ),
+  ];
+  const groupWhere: FindOptionsWhere<VolunteerGroup>[] = [
+    { agentId: In(agentIds) },
+  ];
+  if (orgIds.length > 0) {
+    groupWhere.push({ organizationId: In(orgIds) });
+  }
+  const groups = await dataSource.getRepository(VolunteerGroup).find({
+    select: { agentId: true, organizationId: true },
+    where: groupWhere,
+  });
+  if (groups.length === 0) {
+    return agentIds;
+  }
+  const groupedAgentIds = new Set(
+    groups
+      .map((group) => group.agentId)
+      .filter((id): id is number => id !== null && id !== undefined),
+  );
+  const groupedOrgIds = new Set(
+    groups
+      .map((group) => group.organizationId)
+      .filter((id): id is number => id !== null && id !== undefined),
+  );
+  const agentOrgMap = new Map(
+    agents.map((agent) => [agent.id, agent.organizationId]),
+  );
+  return agentIds.filter((id) => {
+    if (groupedAgentIds.has(id)) {
+      return false;
+    }
+    const orgId = agentOrgMap.get(id);
+    return orgId === null || orgId === undefined || !groupedOrgIds.has(orgId);
+  });
+}
+
 // Batch form of resolveJoinStatus's domain check, for callers that already
 // filtered out unclaimed/INACTIVE agents: which of agentIds would the
 // registrant JOIN as ACTIVE.
@@ -338,15 +414,23 @@ export async function getAgentIdsJoinableAsActive(
   if (!domain || agentIds.length === 0) {
     return new Set();
   }
-  if (await isEmailDomainTrusted(registrantEmail)) {
-    return new Set(agentIds);
-  }
-  if (isFreeEmailDomain(domain)) {
+  const trusted = await isEmailDomainTrusted(registrantEmail);
+  if (!trusted && isFreeEmailDomain(domain)) {
     return new Set();
+  }
+  const eligibleAgentIds = await filterOutGroupedAgentIds(agentIds);
+  if (eligibleAgentIds.length === 0) {
+    return new Set();
+  }
+  if (trusted) {
+    return new Set(eligibleAgentIds);
   }
 
   const members = await dataSource.getRepository(AgentPerson).find({
-    where: { agentId: In(agentIds), status: AgentMembershipStatus.ACTIVE },
+    where: {
+      agentId: In(eligibleAgentIds),
+      status: AgentMembershipStatus.ACTIVE,
+    },
     relations: ["person", "person.users"],
   });
   return new Set(
@@ -371,6 +455,9 @@ export async function joinAgent(
     if (!agent) {
       throw new NotFoundError(`Agent (id:${agentId}) not found.`);
     }
+    await manager.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+      VOLUNTEER_GROUP_LOCK_KEY,
+    ]);
     status = await resolveJoinStatus(agentId, registrantEmail, manager);
     await manager.getRepository(AgentPerson).save(
       new AgentPerson({

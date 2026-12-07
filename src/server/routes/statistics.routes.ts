@@ -18,7 +18,7 @@ export default async function statisticsRoutes(
   }>(
     "/:metric",
     {
-      preHandler: fastify.authenticate({ role: UserRole.COORDINATOR }),
+      preHandler: fastify.authenticate({ role: UserRole.ADMIN }),
       schema: {
         params: statisticsParamsSchema,
         querystring: statisticsQuerySchema,

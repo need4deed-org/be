@@ -30,6 +30,7 @@ export function resetCallerMask(request: FastifyRequest): void {
   request.callerVisibility = undefined;
   request.callerOrganizationScope = undefined;
   request.ownedVolunteerScope = undefined;
+  request.groupCoordinatorScope = undefined;
 }
 
 export async function maskForCaller(

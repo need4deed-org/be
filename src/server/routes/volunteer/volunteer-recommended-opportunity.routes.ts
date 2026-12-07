@@ -3,12 +3,11 @@ import {
   ApiRecommendedMatchesQuery,
   ApiRecommendedOpportunity,
   OpportunityStatusType,
-  UserRole,
   VolunteerStateEngagementType,
   volunteerTypesFromStatusType,
 } from "need4deed-sdk";
 import { FindOptionsWhere, In, Raw } from "typeorm";
-import { NotFoundError } from "../../../config";
+import { NotFoundError, UnauthorizedError } from "../../../config";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import {
   idParamSchema,
@@ -18,7 +17,9 @@ import {
 import { ParamsId, ReplyData } from "../../types";
 import {
   andIntoWhere,
+  assertCoordinatorOrGroupCoordinator,
   commuteOf,
+  getGroupAgentIdsForAgent,
   loadCommuteRangesForCaller,
 } from "../../utils";
 import { closedForVolunteersIdWhere } from "../../utils/data/no-match-found";
@@ -47,7 +48,6 @@ export default function volunteerRecommendedOpportunityRoutes(
   }>(
     "/",
     {
-      onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }),
       schema: {
         params: idParamSchema,
         querystring: recommendedOpportunitiesQuerySchema,
@@ -55,6 +55,7 @@ export default function volunteerRecommendedOpportunityRoutes(
       },
     },
     async (request, reply) => {
+      const groupScope = await assertCoordinatorOrGroupCoordinator(request);
       const { id } = request.params;
 
       const volunteer = await fastify.db.volunteerRepository.findOne({
@@ -65,9 +66,17 @@ export default function volunteerRecommendedOpportunityRoutes(
       if (!volunteer) {
         throw new NotFoundError(`Volunteer (id:${id}) not found.`);
       }
+      const volunteerGroupAgentIds =
+        groupScope !== null
+          ? getGroupAgentIdsForAgent(groupScope, volunteer.ownerAgentId)
+          : null;
+      if (groupScope !== null && volunteerGroupAgentIds === null) {
+        throw new UnauthorizedError("Permission denied");
+      }
       const message = `Recommended opportunities for volunteer (id:${id}).`;
       if (
-        volunteer.statusEngagement !== VolunteerStateEngagementType.AVAILABLE
+        volunteer.statusEngagement !== VolunteerStateEngagementType.AVAILABLE ||
+        (volunteerGroupAgentIds !== null && volunteerGroupAgentIds.length === 0)
       ) {
         return reply.status(200).send({ message, data: [] });
       }
@@ -76,6 +85,9 @@ export default function volunteerRecommendedOpportunityRoutes(
       const where: FindOptionsWhere<Opportunity> = {
         status: OpportunityStatusType.SEARCHING,
         type: In(types),
+        ...(volunteerGroupAgentIds !== null
+          ? { agentId: In(volunteerGroupAgentIds) }
+          : {}),
         id: Raw(
           (column) =>
             `${column} NOT IN (SELECT opportunity_id FROM opportunity_volunteer WHERE volunteer_id = :volunteerId)`,

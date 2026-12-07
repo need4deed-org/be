@@ -8,7 +8,7 @@ import { formatOnetimerDate, formatOnetimerTime } from "../../dto/utils";
 import { SUGGESTION_ACCOMPANYING_BUILTIN as BUILTIN } from "../builtin-content";
 import { renderEmailWithNote } from "../email-template";
 import { EMAIL_TEMPLATES, EmailTemplateVars } from "../email-templates";
-import { need4deedCc } from "../need4deed-cc";
+import { need4deedPrivacy } from "../need4deed-cc";
 import { localizedOpportunityTitle } from "../opportunity-title";
 import { resolveAccompaniedPersonLanguage } from "../resolve-accompanied-person-language";
 import type { EmailTransport } from "../types";
@@ -65,7 +65,7 @@ export async function sendEmailSuggestionAccompanying(
 
   await email.send({
     to: volunteerEmail,
-    cc: await need4deedCc(ov.volunteer, emailFromAccompanying),
+    ...(await need4deedPrivacy(ov.volunteer, emailFromAccompanying)),
     from: emailFromNotify,
     subject,
     ...(text !== undefined ? { text } : {}),
