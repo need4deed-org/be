@@ -8,6 +8,7 @@ import {
   ApiCoordinatorInvitePost,
   ApiCoordinatorInviteResponse,
   ApiCoordinatorRegisterWithInvite,
+  ApiGroupMembershipSummary,
   ApiUserGet,
   ApiUserPost,
   ApiUserPostReply,
@@ -82,6 +83,7 @@ import { deactivateVolunteerProfile } from "../utils/data/deactivate-volunteer-p
 import { getActiveAgentMemberships } from "../utils/data/get-agent-memberships";
 import { pickRepresentativeMembership } from "../utils/data/get-agent-person-representative";
 import { getVolunteerIdByPersonId } from "../utils/data/get-volunteer-id-by-person-id";
+import { getGroupMemberships } from "../utils/data/group-memberships";
 import { isAgentDomainAllowed } from "../utils/data/is-agent-domain-allowed";
 import { resolveNgoRegistrationOwner } from "../utils/data/ngo-registration-token";
 import { notifyMembershipRequests } from "../utils/data/notify-membership-requests";
@@ -298,7 +300,12 @@ export default async function userRoutes(
 
         let agentId: number | undefined;
         let agentMemberships: ApiAgentMembershipSummary[] | undefined;
+        let groupMemberships: ApiGroupMembershipSummary[] | undefined;
         if (user.role === UserRole.AGENT && user.personId) {
+          groupMemberships = await getGroupMemberships(
+            userRepository.manager,
+            user.personId,
+          );
           const memberships = await getActiveAgentMemberships(user.personId);
           agentId = pickRepresentativeMembership(memberships)?.agentId;
 
@@ -321,6 +328,7 @@ export default async function userRoutes(
           agentId,
           agentMemberships,
           volunteerId,
+          groupMemberships,
         );
         return reply
           .status(200)
