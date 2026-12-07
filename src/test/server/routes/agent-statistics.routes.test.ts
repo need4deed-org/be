@@ -420,11 +420,18 @@ describe("NGO statistics (be#1498)", () => {
     expect(data.from).toBe(`${data.months[0].month}-01`);
   });
 
+  it("extends the default end past a future from", async () => {
+    const data = await statistics("home", "from=2099-03-15");
+    expect(data).toMatchObject({ from: "2099-03-15", to: "2099-04-01" });
+    expect(data.months.map(({ month }) => month)).toEqual(["2099-03"]);
+  });
+
   it.each([
     "from=2025-04-01&to=2025-01-01",
     "from=2025-01-01&to=2025-01-01",
     "from=2000-01-01&to=2025-01-01",
     "from=2025-13-01",
+    "from=0000-01-01&to=2025-01-01",
   ])("400s the range %s", async (query) => {
     const res = await get(
       "home",
@@ -448,6 +455,10 @@ describe("NGO statistics (be#1498)", () => {
       '2025-03,1,1,"0,5",1,1',
       'Gesamt,4,3,"5,25",3,2',
     ]);
+
+    const upper = await get("traeger", `${url}&language=DE`);
+    expect(upper.statusCode).toBe(200);
+    expect(upper.body).toBe(de.body);
 
     const en = await get("traeger", `${url}&language=en`);
     expect(en.body.slice(CSV_UTF8_BOM.length).split("\n")).toEqual([

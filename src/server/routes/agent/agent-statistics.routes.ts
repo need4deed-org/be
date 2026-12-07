@@ -17,14 +17,11 @@ import {
 } from "../../schema";
 import { ParamsId, RoutePrefix } from "../../types";
 import { getAgentStatistics } from "../../utils/data/agent-statistics";
-import { toCsv } from "../../utils/data/csv";
+import { formatCsvHours, toCsv } from "../../utils/data/csv";
 import { resolveExportAgentIds } from "../../utils/data/export-agent-scope";
 import { requestLanguage } from "../../utils/data/request-language";
 
 type Route = { Params: ParamsId; Querystring: ApiAgentStatisticsQuery };
-
-const formatHours = (hours: number, lang: Lang) =>
-  lang === Lang.DE ? String(hours).replace(".", ",") : String(hours);
 
 export function agentStatisticsCsvRows(
   { months, totals }: ApiAgentStatisticsGet,
@@ -36,7 +33,7 @@ export function agentStatisticsCsvRows(
         return month;
       }
       if (column === "hoursLogged") {
-        return formatHours(counts.hoursLogged, lang);
+        return formatCsvHours(counts.hoursLogged, lang);
       }
       return String(counts[column]);
     });

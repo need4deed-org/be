@@ -1,4 +1,11 @@
-import { Lang, OpportunityStatusType } from "need4deed-sdk";
+import { OpportunityStatusType } from "need4deed-sdk";
+import { langProp } from "./querystring";
+
+const dateProp = {
+  type: "string",
+  format: "date",
+  pattern: "^[1-9][0-9]{3}-",
+};
 
 const countProps = {
   newOpportunities: { type: "integer" },
@@ -19,15 +26,15 @@ export const agentStatisticsQuerySchema = {
   type: "object",
   additionalProperties: false,
   properties: {
-    from: { type: "string", format: "date" },
-    to: { type: "string", format: "date" },
+    from: dateProp,
+    to: dateProp,
     agentId: {
       anyOf: [
         { type: "integer", minimum: 1 },
         { type: "array", items: { type: "integer", minimum: 1 } },
       ],
     },
-    language: { type: "string", enum: Object.values(Lang) },
+    ...langProp,
   },
 };
 

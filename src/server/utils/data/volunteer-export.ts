@@ -207,6 +207,7 @@ export async function buildVolunteerExportRows(
         extras.get(volunteer.id)!,
         canSeePerson(volunteer),
         titleOf,
+        lang,
       );
     }),
   ].filter((row): row is string[] => Boolean(row));

@@ -13,10 +13,10 @@ import { MATCHED_VOLUNTEER_STATUSES } from "./no-match-found";
 export const AGENT_STATISTICS_DEFAULT_MONTHS = 12;
 export const AGENT_STATISTICS_MAX_MONTHS = 120;
 
-const localTime = (column: string) => `(${column} AT TIME ZONE $1)`;
 const inRange = (column: string) =>
-  `${localTime(column)} >= $2::timestamp AND ${localTime(column)} < $3::timestamp`;
-const monthOf = (column: string) => `to_char(${localTime(column)}, 'YYYY-MM')`;
+  `${column} >= ($2::timestamp AT TIME ZONE $1) AND ${column} < ($3::timestamp AT TIME ZONE $1)`;
+const monthOf = (column: string) =>
+  `to_char(${column} AT TIME ZONE $1, 'YYYY-MM')`;
 
 type Range = { from: string; to: string; months: string[] };
 
@@ -27,7 +27,13 @@ async function resolveRange(from?: string, to?: string): Promise<Range> {
     `WITH current_month AS (
        SELECT date_trunc('month', now() AT TIME ZONE $1)::date AS start
      ), upper_bound AS (
-       SELECT COALESCE($3::date, (start + interval '1 month')::date) AS "to"
+       SELECT COALESCE(
+         $3::date,
+         GREATEST(
+           start + interval '1 month',
+           date_trunc('month', $2::date) + interval '1 month'
+         )::date
+       ) AS "to"
        FROM current_month
      )
      SELECT
@@ -146,18 +152,16 @@ async function countVolunteersWithHours(
 async function countCurrent(
   agentIds: number[],
 ): Promise<ApiAgentStatisticsCurrent> {
-  const [byStatus, [counts]]: [
-    { status: OpportunityStatusType; n: number }[],
-    { activeVolunteers: number; ownVolunteers: number }[],
-  ] = await Promise.all([
-    dataSource.query(
+  const byStatus: { status: OpportunityStatusType; n: number }[] =
+    await dataSource.query(
       `SELECT o.status, count(*)::int AS n
        FROM opportunity o
        WHERE o.agent_id = ANY($1)
        GROUP BY o.status`,
       [agentIds],
-    ),
-    dataSource.query(
+    );
+  const [counts]: { activeVolunteers: number; ownVolunteers: number }[] =
+    await dataSource.query(
       `SELECT
          (SELECT count(DISTINCT ov.volunteer_id)::int
           FROM opportunity_volunteer ov
@@ -166,8 +170,7 @@ async function countCurrent(
          (SELECT count(*)::int FROM volunteer v
           WHERE v.owner_agent_id = ANY($1)) AS "ownVolunteers"`,
       [agentIds, OpportunityVolunteerStatusType.ACTIVE],
-    ),
-  ]);
+    );
   const opportunitiesByStatus = Object.fromEntries(
     Object.values(OpportunityStatusType).map((status) => [status, 0]),
   ) as Record<OpportunityStatusType, number>;
@@ -184,11 +187,9 @@ export async function getAgentStatistics(
   query: { from?: string; to?: string },
 ): Promise<ApiAgentStatisticsGet> {
   const range = await resolveRange(query.from, query.to);
-  const [counted, volunteersWithHours, current] = await Promise.all([
-    countMonths(agentIds, range),
-    countVolunteersWithHours(agentIds, range),
-    countCurrent(agentIds),
-  ]);
+  const counted = await countMonths(agentIds, range);
+  const volunteersWithHours = await countVolunteersWithHours(agentIds, range);
+  const current = await countCurrent(agentIds);
 
   const months: ApiAgentStatisticsMonth[] = range.months.map((month) => {
     const row = counted.get(month);
