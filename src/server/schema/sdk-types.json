@@ -809,12 +809,34 @@
     },
     "ApiAppreciationPost": {
       "$id": "ApiAppreciationPost",
-      "$ref": "ApiAppreciation#",
-      "required": ["title", "status", "dateDue"]
+      "type": "object",
+      "properties": {
+        "id": { "not": {} },
+        "userId": { "not": {} },
+        "volunteerId": { "not": {} },
+        "title": { "$ref": "ApiAppreciation#/properties/title" },
+        "status": { "$ref": "ApiAppreciation#/properties/status" },
+        "dateDue": { "$ref": "ApiAppreciation#/properties/dateDue" },
+        "dateDelivery": { "$ref": "ApiAppreciation#/properties/dateDelivery" },
+        "opportunityId": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["title", "status", "dateDue"],
+      "additionalProperties": false
     },
     "ApiAppreciationPatch": {
       "$id": "ApiAppreciationPatch",
-      "$ref": "ApiAppreciation#"
+      "type": "object",
+      "properties": {
+        "id": { "not": {} },
+        "userId": { "not": {} },
+        "title": { "$ref": "ApiAppreciation#/properties/title" },
+        "status": { "$ref": "ApiAppreciation#/properties/status" },
+        "dateDue": { "$ref": "ApiAppreciation#/properties/dateDue" },
+        "dateDelivery": { "$ref": "ApiAppreciation#/properties/dateDelivery" },
+        "opportunityId": { "type": "integer", "minimum": 1 },
+        "volunteerId": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
     },
     "VolunteerOpportunity": {
       "$id": "VolunteerOpportunity",

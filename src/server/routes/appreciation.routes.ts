@@ -71,22 +71,24 @@ export default async function appreciationRoutes(
       }
       await assertVolunteerVisible(request, appreciation.volunteerId);
 
-      const { title, status, dateDue, dateDelivery, opportunityId } =
-        request.body;
-      const { volunteerId: movedTo } = request.body as {
-        volunteerId?: number;
-      };
-      const patch: ApiAppreciationPatch & { volunteerId?: number } =
-        Object.fromEntries(
-          Object.entries({
-            title,
-            status,
-            dateDue,
-            dateDelivery,
-            opportunityId,
-            volunteerId: movedTo,
-          }).filter(([, value]) => value !== undefined),
-        );
+      const {
+        title,
+        status,
+        dateDue,
+        dateDelivery,
+        opportunityId,
+        volunteerId: movedTo,
+      } = request.body;
+      const patch: ApiAppreciationPatch = Object.fromEntries(
+        Object.entries({
+          title,
+          status,
+          dateDue,
+          dateDelivery,
+          opportunityId,
+          volunteerId: movedTo,
+        }).filter(([, value]) => value !== undefined),
+      );
       const isMoved =
         movedTo !== undefined && movedTo !== appreciation.volunteerId;
       if (request.authUser?.role === UserRole.AGENT) {
@@ -100,8 +102,25 @@ export default async function appreciationRoutes(
           appreciation.volunteerId,
           patch.opportunityId ?? appreciation.opportunityId,
         );
-      } else if (isMoved) {
-        await assertNotHiddenFromStaff(request, movedTo);
+      } else {
+        if (isMoved) {
+          if (
+            !(await fastify.db.volunteerRepository.existsBy({ id: movedTo }))
+          ) {
+            throw new NotFoundError(`Volunteer (id:${movedTo}) not found.`);
+          }
+          await assertNotHiddenFromStaff(request, movedTo);
+        }
+        if (
+          patch.opportunityId !== undefined &&
+          !(await fastify.db.opportunityRepository.existsBy({
+            id: patch.opportunityId,
+          }))
+        ) {
+          throw new NotFoundError(
+            `Opportunity (id:${patch.opportunityId}) not found.`,
+          );
+        }
       }
       if (
         patch.status === undefined &&

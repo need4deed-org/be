@@ -336,7 +336,7 @@ describe("NGO users appreciate their own and matched volunteers (be#1456)", () =
       expect((await create("home", "lapsed", "home")).statusCode).toBe(201);
     });
 
-    it("ignores an id in the body instead of overwriting that row", async () => {
+    it("400s an id in the body and leaves that row alone", async () => {
       const target = await seed("coordinator", "matched", "other");
       const res = await fastify.inject({
         method: "POST",
@@ -344,8 +344,7 @@ describe("NGO users appreciate their own and matched volunteers (be#1456)", () =
         cookies: { [accessCookieName]: cookies.home },
         payload: { ...body(), id: target.id },
       });
-      expect(res.statusCode).toBe(201);
-      expect(res.json().data.id).not.toBe(target.id);
+      expect(res.statusCode).toBe(400);
       expect(
         await fastify.db.appreciationRepository.findOneByOrFail({
           id: target.id,
@@ -416,7 +415,7 @@ describe("NGO users appreciate their own and matched volunteers (be#1456)", () =
       }
     });
 
-    it("ignores an id or userId in the body", async () => {
+    it("400s an id or userId in the body and leaves both rows alone", async () => {
       const own = await seed("home", "owned", "home");
       const target = await seed("coordinator", "matched", "other");
       const res = await patch("home", own.id, {
@@ -424,11 +423,12 @@ describe("NGO users appreciate their own and matched volunteers (be#1456)", () =
         id: target.id,
         userId: userIds.colleague,
       });
-      expect(res.statusCode).toBe(200);
-      expect(res.json().data).toMatchObject({
-        id: own.id,
-        userId: userIds.home,
-      });
+      expect(res.statusCode).toBe(400);
+      expect(
+        await fastify.db.appreciationRepository.findOneByOrFail({
+          id: own.id,
+        }),
+      ).toMatchObject({ dateDelivery: null, userId: userIds.home });
       expect(
         await fastify.db.appreciationRepository.findOneByOrFail({
           id: target.id,

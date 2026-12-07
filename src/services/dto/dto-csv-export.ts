@@ -4,6 +4,7 @@ import {
   EntityTableName,
   joinCsvList,
   joinCsvPair,
+  Lang,
   OPPORTUNITY_EXPORT_CSV_COLUMNS,
   OpportunityExportCsvColumn,
   VOLUNTEER_EXPORT_CSV_COLUMNS,
@@ -13,6 +14,7 @@ import {
 import Opportunity from "../../data/entity/opportunity/opportunity.entity";
 import Volunteer from "../../data/entity/volunteer/volunteer.entity";
 import logger from "../../logger";
+import { formatCsvHours } from "../../server/utils/data/csv";
 import {
   getAvailabilityTryCatch,
   getOpportunityDescription,
@@ -44,9 +46,6 @@ const joinCsvAvailability = (availability: ApiAvailability[]) =>
     ),
   );
 
-const formatHours = (hours: number) =>
-  hours ? String(Math.round(hours * 100) / 100) : "";
-
 function optionTitles<K extends string>(
   titleOf: OptionTitles,
   list: EntityTableName,
@@ -65,6 +64,7 @@ function volunteerExportCells(
   extra: VolunteerExportExtras,
   showPerson: boolean,
   titleOf: OptionTitles,
+  lang: Lang,
 ): Record<VolunteerExportCsvColumn, string> {
   const deal = volunteer.deal;
   const person = showPerson ? volunteer.person : undefined;
@@ -111,7 +111,7 @@ function volunteerExportCells(
     infoAbout: (showPerson && volunteer.infoAbout) || "",
     infoExperience: (showPerson && volunteer.infoExperience) || "",
     opportunities: joinCsvList(extra.opportunities),
-    totalHours: formatHours(extra.totalHours),
+    totalHours: extra.totalHours ? formatCsvHours(extra.totalHours, lang) : "",
     appreciations: joinCsvList(extra.appreciations),
   };
 }
@@ -173,9 +173,16 @@ export function dtoVolunteerExportRow(
   extra: VolunteerExportExtras,
   showPerson: boolean,
   titleOf: OptionTitles,
+  lang: Lang,
 ): string[] | undefined {
   try {
-    const cells = volunteerExportCells(volunteer, extra, showPerson, titleOf);
+    const cells = volunteerExportCells(
+      volunteer,
+      extra,
+      showPerson,
+      titleOf,
+      lang,
+    );
     return VOLUNTEER_EXPORT_CSV_COLUMNS.map((column) => cells[column]);
   } catch (error) {
     logger.error(`Error exporting volunteer (id:${volunteer.id}): ${error}`);
