@@ -106,7 +106,9 @@ describe("PATCH /appreciation/:id status reconciliation (be#909)", () => {
   });
 
   afterEach(async () => {
-    await fastify.db.appreciationRepository.delete({ id: appreciation.id });
+    await fastify.db.appreciationRepository.delete({
+      volunteerId: volunteer.id,
+    });
   });
 
   it("derives status=received when dateDelivery is patched without status", async () => {
@@ -155,6 +157,78 @@ describe("PATCH /appreciation/:id status reconciliation (be#909)", () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.json().data.status).toBe(AppreciationStatusType.PENDING);
+  });
+
+  describe("request bodies", () => {
+    it.each([{ id: 999999 }, { userId: 1 }])(
+      "400s a PATCH body with %o",
+      async (extra) => {
+        const res = await fastify.inject({
+          method: "PATCH",
+          url: `/appreciation/${appreciation.id}`,
+          cookies: { [accessCookieName]: coordinatorCookie },
+          payload: { status: AppreciationStatusType.POST, ...extra },
+        });
+
+        expect(res.statusCode).toBe(400);
+        expect(
+          await fastify.db.appreciationRepository.findOneByOrFail({
+            id: appreciation.id,
+          }),
+        ).toMatchObject({ status: AppreciationStatusType.PENDING });
+      },
+    );
+
+    it.each([{ id: 999999 }, { userId: 1 }, { volunteerId: 1 }])(
+      "400s a POST body with %o",
+      async (extra) => {
+        const res = await fastify.inject({
+          method: "POST",
+          url: `/volunteer/${volunteer.id}/appreciation`,
+          cookies: { [accessCookieName]: coordinatorCookie },
+          payload: {
+            title: VolunteerStateAppreciationType.CAP,
+            status: AppreciationStatusType.PENDING,
+            dateDue: null,
+            ...extra,
+          },
+        });
+
+        expect(res.statusCode).toBe(400);
+        expect(
+          await fastify.db.appreciationRepository.countBy({
+            volunteerId: volunteer.id,
+          }),
+        ).toBe(1);
+      },
+    );
+
+    it("400s a fractional id in a PATCH body", async () => {
+      for (const payload of [{ volunteerId: 1.5 }, { opportunityId: 1.5 }]) {
+        const res = await fastify.inject({
+          method: "PATCH",
+          url: `/appreciation/${appreciation.id}`,
+          cookies: { [accessCookieName]: coordinatorCookie },
+          payload,
+        });
+        expect(res.statusCode).toBe(400);
+      }
+    });
+
+    it("404s a move to a volunteer or opportunity that doesn't exist", async () => {
+      for (const payload of [
+        { volunteerId: 2147483647 },
+        { opportunityId: 2147483647 },
+      ]) {
+        const res = await fastify.inject({
+          method: "PATCH",
+          url: `/appreciation/${appreciation.id}`,
+          cookies: { [accessCookieName]: coordinatorCookie },
+          payload,
+        });
+        expect(res.statusCode).toBe(404);
+      }
+    });
   });
 });
 
