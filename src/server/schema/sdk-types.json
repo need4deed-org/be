@@ -794,11 +794,11 @@
         "id": { "not": {} },
         "userId": { "not": {} },
         "volunteerId": { "not": {} },
-        "title": { "$ref": "VolunteerStateAppreciationType#" },
-        "status": { "$ref": "AppreciationStatusType#" },
-        "dateDue": { "type": ["string", "null"], "format": "date-time" },
-        "dateDelivery": { "type": ["string", "null"], "format": "date-time" },
-        "opportunityId": { "type": "number", "minimum": 1 }
+        "title": { "$ref": "ApiAppreciation#/properties/title" },
+        "status": { "$ref": "ApiAppreciation#/properties/status" },
+        "dateDue": { "$ref": "ApiAppreciation#/properties/dateDue" },
+        "dateDelivery": { "$ref": "ApiAppreciation#/properties/dateDelivery" },
+        "opportunityId": { "type": "integer", "minimum": 1 }
       },
       "required": ["title", "status", "dateDue"],
       "additionalProperties": false
@@ -809,12 +809,12 @@
       "properties": {
         "id": { "not": {} },
         "userId": { "not": {} },
-        "title": { "$ref": "VolunteerStateAppreciationType#" },
-        "status": { "$ref": "AppreciationStatusType#" },
-        "dateDue": { "type": ["string", "null"], "format": "date-time" },
-        "dateDelivery": { "type": ["string", "null"], "format": "date-time" },
-        "opportunityId": { "type": "number", "minimum": 1 },
-        "volunteerId": { "type": "number", "minimum": 1 }
+        "title": { "$ref": "ApiAppreciation#/properties/title" },
+        "status": { "$ref": "ApiAppreciation#/properties/status" },
+        "dateDue": { "$ref": "ApiAppreciation#/properties/dateDue" },
+        "dateDelivery": { "$ref": "ApiAppreciation#/properties/dateDelivery" },
+        "opportunityId": { "type": "integer", "minimum": 1 },
+        "volunteerId": { "type": "integer", "minimum": 1 }
       },
       "additionalProperties": false
     },

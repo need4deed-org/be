@@ -102,8 +102,25 @@ export default async function appreciationRoutes(
           appreciation.volunteerId,
           patch.opportunityId ?? appreciation.opportunityId,
         );
-      } else if (isMoved) {
-        await assertNotHiddenFromStaff(request, movedTo);
+      } else {
+        if (isMoved) {
+          if (
+            !(await fastify.db.volunteerRepository.existsBy({ id: movedTo }))
+          ) {
+            throw new NotFoundError(`Volunteer (id:${movedTo}) not found.`);
+          }
+          await assertNotHiddenFromStaff(request, movedTo);
+        }
+        if (
+          patch.opportunityId !== undefined &&
+          !(await fastify.db.opportunityRepository.existsBy({
+            id: patch.opportunityId,
+          }))
+        ) {
+          throw new NotFoundError(
+            `Opportunity (id:${patch.opportunityId}) not found.`,
+          );
+        }
       }
       if (
         patch.status === undefined &&
