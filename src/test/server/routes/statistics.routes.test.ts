@@ -43,6 +43,7 @@ async function backdate(table: string, id: number, instant: string) {
 
 describe("GET /statistics/:metric", () => {
   let fastify: FastifyInstance;
+  let adminCookie: string;
   let coordinatorCookie: string;
   let volunteerCookie: string;
   let mitteId: string;
@@ -159,7 +160,7 @@ describe("GET /statistics/:metric", () => {
     await backdate("statistics_event", event.id, instant);
   }
 
-  async function get(url: string, cookie = coordinatorCookie) {
+  async function get(url: string, cookie = adminCookie) {
     return fastify.inject({
       method: "GET",
       url,
@@ -177,6 +178,7 @@ describe("GET /statistics/:metric", () => {
     fastify = await createServer();
     await fastify.ready();
 
+    adminCookie = await login(UserRole.ADMIN);
     coordinatorCookie = await login(UserRole.COORDINATOR);
     volunteerCookie = await login(UserRole.VOLUNTEER);
 
@@ -643,11 +645,13 @@ describe("GET /statistics/:metric", () => {
     ).toBe(400);
   });
 
-  it("is for coordinators only", async () => {
-    const response = await get(
-      "/statistics/requests?granularity=month",
-      volunteerCookie,
-    );
-    expect(response.statusCode).toBe(403);
+  it("is for admins only", async () => {
+    for (const cookie of [coordinatorCookie, volunteerCookie]) {
+      const response = await get(
+        "/statistics/requests?granularity=month",
+        cookie,
+      );
+      expect(response.statusCode).toBe(403);
+    }
   });
 });

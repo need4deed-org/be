@@ -46,7 +46,7 @@ describe("trusted domains create their Träger (be#1285)", () => {
       new User({
         email,
         password: await hashPassword(PASSWORD),
-        role: UserRole.COORDINATOR,
+        role: UserRole.ADMIN,
         isActive: true,
         personId: person.id,
       }),
@@ -94,6 +94,35 @@ describe("trusted domains create their Träger (be#1285)", () => {
     await fastify.db.userRepository.delete({ personId: person.id });
     await fastify.db.personRepository.delete({ id: person.id });
     await fastify.close();
+  });
+
+  it("is for admins only", async () => {
+    const email = `domain-coordinator-${suffix}@test.need4deed.org`;
+    await fastify.db.userRepository.save(
+      new User({
+        email,
+        password: await hashPassword(PASSWORD),
+        role: UserRole.COORDINATOR,
+        isActive: true,
+        personId: person.id,
+      }),
+    );
+    const login = await fastify.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email, password: PASSWORD },
+    });
+    const coordinatorCookie = login.cookies.find(
+      (c) => c.name === accessCookieName,
+    )?.value as string;
+
+    const res = await fastify.inject({
+      method: "GET",
+      url: "/trusted-domain",
+      cookies: { [accessCookieName]: coordinatorCookie },
+    });
+
+    expect(res.statusCode).toBe(403);
   });
 
   it("adds the new domain to the Träger list", async () => {
