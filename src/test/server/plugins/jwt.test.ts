@@ -16,7 +16,7 @@ import { createServer } from "../../../server";
 
 // Exercises the X-API-Key path added to authenticate() in
 // src/server/plugins/jwt.ts, against the existing COORDINATOR-only
-// GET /trusted-domain route (be#875).
+// GET /user/me/activity route.
 describe("X-API-Key authentication", () => {
   let fastify: FastifyInstance;
 
@@ -57,11 +57,10 @@ describe("X-API-Key authentication", () => {
     const updateSpy = vi
       .spyOn(fastify.db.apiKeyRepository, "update")
       .mockResolvedValue({} as any);
-    vi.spyOn(fastify.db.trustedDomainRepository, "find").mockResolvedValue([]);
 
     const response = await fastify.inject({
       method: "GET",
-      url: "/trusted-domain",
+      url: "/user/me/activity",
       headers: { "x-api-key": rawKey },
     });
 
@@ -79,7 +78,7 @@ describe("X-API-Key authentication", () => {
 
     const response = await fastify.inject({
       method: "GET",
-      url: "/trusted-domain",
+      url: "/user/me/activity",
       headers: { "x-api-key": "not-a-real-key" },
       // A valid cookie is deliberately absent-equivalent here: presence of
       // the header must not trigger a fallback to jwtVerify().
@@ -97,7 +96,7 @@ describe("X-API-Key authentication", () => {
 
     const response = await fastify.inject({
       method: "GET",
-      url: "/trusted-domain",
+      url: "/user/me/activity",
       headers: { "x-api-key": "n4d_revoked-key" },
     });
 
@@ -124,7 +123,7 @@ describe("X-API-Key authentication", () => {
 
     const response = await fastify.inject({
       method: "GET",
-      url: "/trusted-domain",
+      url: "/user/me/activity",
       headers: { "x-api-key": rawKey },
     });
 
@@ -148,11 +147,10 @@ describe("X-API-Key authentication", () => {
     vi.spyOn(fastify.db.apiKeyRepository, "update").mockResolvedValue(
       {} as any,
     );
-    vi.spyOn(fastify.db.trustedDomainRepository, "find").mockResolvedValue([]);
 
     const response = await fastify.inject({
       method: "GET",
-      url: "/trusted-domain",
+      url: "/user/me/activity",
       headers: { "x-api-key": rawKey },
     });
 
@@ -178,7 +176,7 @@ describe("X-API-Key authentication", () => {
 
     const response = await fastify.inject({
       method: "GET",
-      url: "/trusted-domain",
+      url: "/user/me/activity",
       headers: { "x-api-key": rawKey },
     });
 
@@ -193,7 +191,7 @@ describe("X-API-Key authentication", () => {
 
     await fastify.inject({
       method: "GET",
-      url: "/trusted-domain",
+      url: "/user/me/activity",
       headers: { "x-api-key": rawKey },
     });
 
@@ -217,7 +215,7 @@ describe("X-API-Key authentication", () => {
 
     const response = await fastify.inject({
       method: "GET",
-      url: "/trusted-domain",
+      url: "/user/me/activity",
       cookies: { access: accessToken },
     });
 
@@ -348,7 +346,7 @@ describe("X-API-Key authentication", () => {
 
       const response = await fastify.inject({
         method: "GET",
-        url: "/trusted-domain",
+        url: "/user/me/activity",
         cookies: { access: token },
       });
 
@@ -373,7 +371,7 @@ describe("X-API-Key authentication", () => {
 
     const response = await fastify.inject({
       method: "GET",
-      url: "/trusted-domain",
+      url: "/user/me/activity",
       cookies: { access: idLessToken },
     });
 
@@ -385,7 +383,6 @@ describe("X-API-Key authentication", () => {
     vi.spyOn(fastify.db.userRepository, "findOne").mockResolvedValue(
       coordinatorUser as any,
     );
-    vi.spyOn(fastify.db.trustedDomainRepository, "find").mockResolvedValue([]);
     const apiKeyFindOneSpy = vi.spyOn(fastify.db.apiKeyRepository, "findOne");
 
     const accessToken = fastify.jwt.sign({
@@ -397,7 +394,7 @@ describe("X-API-Key authentication", () => {
 
     const response = await fastify.inject({
       method: "GET",
-      url: "/trusted-domain",
+      url: "/user/me/activity",
       cookies: { access: accessToken },
     });
 

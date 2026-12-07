@@ -29,10 +29,7 @@ export default async function trustedDomainRoutes(
   fastify: FastifyInstance,
   _options: FastifyPluginOptions,
 ) {
-  fastify.addHook(
-    "onRequest",
-    fastify.authenticate({ role: UserRole.COORDINATOR }),
-  );
+  fastify.addHook("onRequest", fastify.authenticate({ role: UserRole.ADMIN }));
 
   fastify.get(
     "/",

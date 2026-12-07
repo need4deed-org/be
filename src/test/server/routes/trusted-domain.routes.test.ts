@@ -21,6 +21,7 @@ describe("trusted domains create their Träger (be#1285)", () => {
   const domain = (name: string) => `${name}-${suffix}.example.org`;
   let person: Person;
   let cookie: string;
+  let coordinatorCookie: string;
 
   const post = (value: string) =>
     fastify.inject({
@@ -46,7 +47,7 @@ describe("trusted domains create their Träger (be#1285)", () => {
       new User({
         email,
         password: await hashPassword(PASSWORD),
-        role: UserRole.COORDINATOR,
+        role: UserRole.ADMIN,
         isActive: true,
         personId: person.id,
       }),
@@ -58,6 +59,38 @@ describe("trusted domains create their Träger (be#1285)", () => {
     });
     cookie = res.cookies.find((c) => c.name === accessCookieName)
       ?.value as string;
+
+    const coordinatorEmail = `domain-coordinator-${suffix}@test.need4deed.org`;
+    await fastify.db.userRepository.save(
+      new User({
+        email: coordinatorEmail,
+        password: await hashPassword(PASSWORD),
+        role: UserRole.COORDINATOR,
+        isActive: true,
+        personId: person.id,
+      }),
+    );
+    const coordinatorRes = await fastify.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: coordinatorEmail, password: PASSWORD },
+    });
+    coordinatorCookie = coordinatorRes.cookies.find(
+      (c) => c.name === accessCookieName,
+    )?.value as string;
+  });
+
+  it("is for admins only: coordinators get 403 on list, add and delete", async () => {
+    const as = (method: "GET" | "POST" | "DELETE", url: string) =>
+      fastify.inject({
+        method,
+        url,
+        cookies: { [accessCookieName]: coordinatorCookie },
+        ...(method === "POST" ? { payload: { domain: domain("new") } } : {}),
+      });
+    expect((await as("GET", "/trusted-domain")).statusCode).toBe(403);
+    expect((await as("POST", "/trusted-domain")).statusCode).toBe(403);
+    expect((await as("DELETE", "/trusted-domain/1")).statusCode).toBe(403);
   });
 
   afterAll(async () => {

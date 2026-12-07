@@ -53,7 +53,7 @@ describe("per-NGO statistics for NGO-owned volunteers (be#1483)", () => {
     opportunities: [] as number[],
   };
 
-  const get = (url: string, cookie = cookies.coordinator) =>
+  const get = (url: string, cookie = cookies.admin) =>
     fastify.inject({
       method: "GET",
       url,
@@ -258,9 +258,10 @@ describe("per-NGO statistics for NGO-owned volunteers (be#1483)", () => {
     expect(response.statusCode).toBe(400);
   });
 
-  it("is for coordinators and admins only", async () => {
+  it("is for admins only", async () => {
     const url = `/statistics/owned-volunteers?${YEAR_1983}&groupBy=agent`;
     expect((await get(url, cookies.admin)).statusCode).toBe(200);
+    expect((await get(url, cookies.coordinator)).statusCode).toBe(403);
     expect((await get(url, cookies.agent)).statusCode).toBe(403);
   });
 });
