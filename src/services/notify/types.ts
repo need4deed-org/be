@@ -13,6 +13,7 @@ export interface EmailMessage {
   html?: string;
   from?: string;
   attachments?: EmailAttachment[];
+  redactReport?: boolean;
 }
 
 export type SlackChannel = "ops" | "arrivals" | "activity";
