@@ -3,6 +3,7 @@ import { ApiVolunteerCommunicationPatch, UserRole } from "need4deed-sdk";
 import { dtoCommunication } from "../../services/dto/dto-communication";
 import { idParamSchema } from "../schema";
 import { assertCommunicationAuthor } from "../utils";
+import { markVolunteerBriefed } from "../utils/data/mark-volunteer-briefed";
 import { assertVolunteerVisible } from "../utils/pii/volunteer-visibility";
 
 export default async function communicationRoutes(
@@ -58,6 +59,7 @@ export default async function communicationRoutes(
         ...communication,
         ...request.body,
       });
+      await markVolunteerBriefed(fastify, updatedCommunication);
 
       return reply.status(200).send({
         message: `Communication with id:${id} updated.`,

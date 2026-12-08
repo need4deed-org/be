@@ -7,17 +7,22 @@ import {
   OpportunityStatusType,
   OpportunityType,
   UserRole,
+  VolunteerStateCommunicationType,
 } from "need4deed-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accessCookieName } from "../../../config/constants";
 import Communication from "../../../data/entity/communication.entity";
+import Deal from "../../../data/entity/deal.entity";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
+import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
+import { DealType } from "../../../data/types";
 import { hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
 import { randomNumericSuffix } from "../../random";
+import { firstSeeded } from "../../seeded";
 
 const PASSWORD = "test_password";
 
@@ -32,6 +37,7 @@ describe("communication routes", () => {
   let otherUser: User;
   let cookie: string;
   let adminCookie: string;
+  let volunteer: Volunteer;
 
   const createUser = async (lastName: string, role: UserRole) => {
     const person = await fastify.db.personRepository.save(
@@ -105,9 +111,25 @@ describe("communication routes", () => {
     ({ user, cookie } = await createUser("Coordinator", UserRole.COORDINATOR));
     ({ user: otherUser } = await createUser("Other", UserRole.COORDINATOR));
     ({ cookie: adminCookie } = await createUser("Admin", UserRole.ADMIN));
+    const postcode = await firstSeeded(fastify.db.postcodeRepository);
+    const deal = await fastify.db.dealRepository.save(
+      new Deal({ type: DealType.VOLUNTEER, postcodeId: postcode.id }),
+    );
+    const volunteerPerson = await fastify.db.personRepository.save(
+      new Person({ firstName: "Briefed", lastName: `Volunteer ${suffix}` }),
+    );
+    persons.push(volunteerPerson);
+    volunteer = await fastify.db.volunteerRepository.save(
+      new Volunteer({ dealId: deal.id, personId: volunteerPerson.id }),
+    );
   });
 
   afterAll(async () => {
+    await fastify.db.communicationRepository.delete({
+      volunteerId: volunteer.id,
+    });
+    await fastify.db.volunteerRepository.delete({ id: volunteer.id });
+    await fastify.db.dealRepository.delete({ id: volunteer.dealId });
     await fastify.db.communicationRepository.delete({ agentId: agent.id });
     await fastify.db.communicationRepository.delete({
       opportunityId: opportunity.id,
@@ -329,5 +351,57 @@ describe("communication routes", () => {
     });
     expect(data).not.toHaveProperty("communicationType");
     expect(data).not.toHaveProperty("volunteerId");
+  });
+
+  describe("briefing", () => {
+    const statusOf = async () =>
+      (
+        await fastify.db.volunteerRepository.findOneByOrFail({
+          id: volunteer.id,
+        })
+      ).statusCommunication;
+
+    const resetStatus = () =>
+      fastify.db.volunteerRepository.update(
+        { id: volunteer.id },
+        { statusCommunication: VolunteerStateCommunicationType.CALLED },
+      );
+
+    const post = (communicationType: CommunicationType) =>
+      fastify.inject({
+        method: "POST",
+        url: `/volunteer/${volunteer.id}/communication`,
+        payload: {
+          contactType: ContactType.CALL,
+          contactMethod: ContactMethodType.VIDEO_CALL,
+          communicationType,
+          date: new Date().toISOString(),
+        },
+        cookies: { [accessCookieName]: cookie },
+      });
+
+    it("marks the volunteer briefed when a briefing is logged", async () => {
+      await resetStatus();
+      const res = await post(CommunicationType.BRIEF);
+      expect(res.statusCode, res.body).toBe(201);
+      expect(await statusOf()).toBe(VolunteerStateCommunicationType.BRIEFED);
+    });
+
+    it("leaves the status alone for other entries", async () => {
+      await resetStatus();
+      const res = await post(CommunicationType.STATUS_UPDATE);
+      expect(res.statusCode, res.body).toBe(201);
+      expect(await statusOf()).toBe(VolunteerStateCommunicationType.CALLED);
+    });
+
+    it("marks the volunteer briefed when an entry is changed to a briefing", async () => {
+      await resetStatus();
+      const created = await post(CommunicationType.STATUS_UPDATE);
+      const res = await patch(created.json().data.id, {
+        communicationType: CommunicationType.BRIEF,
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(await statusOf()).toBe(VolunteerStateCommunicationType.BRIEFED);
+    });
   });
 });
