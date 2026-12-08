@@ -141,10 +141,10 @@ describe("GET /user?search= matches email and full name", () => {
 
   it("does not reveal a volunteer's account to a non-staff caller", async () => {
     expect(
-      await searchIds({ search: volunteer.email }, agentCookie),
+      await searchIds({ search: `Volunteer Search-${suffix}` }, agentCookie),
     ).not.toContain(volunteer.id);
     expect(
-      await searchIds({ search: coordinator.email }, agentCookie),
+      await searchIds({ search: `${firstName} ${lastName}` }, agentCookie),
     ).toContain(coordinator.id);
   });
 });

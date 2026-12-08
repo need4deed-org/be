@@ -7,7 +7,7 @@ const MAX_SEARCH_WORDS = 10;
 const FULL_NAME =
   "CONCAT_WS(' ', NULLIF(p.first_name, ''), NULLIF(p.middle_name, ''), NULLIF(p.last_name, ''))";
 
-function searchUserIds(search: string) {
+function searchUserIds(search: string, matchEmail: boolean) {
   const words = search.split(/\s+/).filter(Boolean).slice(0, MAX_SEARCH_WORDS);
   if (words.length === 0) {
     return undefined;
@@ -16,7 +16,8 @@ function searchUserIds(search: string) {
   const conditions = words.map((word, index) => {
     const key = `userSearch${index}`;
     params[key] = `%${escapeLikePattern(word)}%`;
-    return `(u.email ILIKE :${key} OR ${FULL_NAME} ILIKE :${key})`;
+    const byName = `${FULL_NAME} ILIKE :${key}`;
+    return matchEmail ? `(u.email ILIKE :${key} OR ${byName})` : byName;
   });
   return Raw(
     (alias) =>
@@ -27,8 +28,12 @@ function searchUserIds(search: string) {
   );
 }
 
-export function getUserWhere(search?: string, role?: UserRole) {
-  const id = search ? searchUserIds(search) : undefined;
+export function getUserWhere(
+  search: string | undefined,
+  role: UserRole | undefined,
+  matchEmail: boolean,
+) {
+  const id = search ? searchUserIds(search, matchEmail) : undefined;
   return {
     ...(role ? { role } : {}),
     ...(id ? { id } : {}),

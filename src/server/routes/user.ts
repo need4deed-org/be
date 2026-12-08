@@ -12,6 +12,7 @@ import {
   ApiUserGet,
   ApiUserPost,
   ApiUserPostReply,
+  ApiUserPublic,
   ApiUserVerifyEmail,
   Lang,
   SortOrder,
@@ -28,6 +29,7 @@ import {
 } from "../../config";
 import {
   COORDINATOR_INVITE_LIFESPAN_MS,
+  emailFromContact,
   urlCoordinatorInvite,
 } from "../../config/constants";
 import Person from "../../data/entity/person.entity";
@@ -36,6 +38,7 @@ import { hashPassword } from "../../data/utils";
 import logger from "../../logger";
 import {
   dtoUserPostReply,
+  dtoUserPublic,
   serializeUserToMeDTO,
 } from "../../services/dto/dto-user";
 import { signPasswordResetToken } from "../../services/notify";
@@ -48,6 +51,7 @@ import {
   registerWithInviteQuerySchema,
   selfRegisterUserBodySchema,
   signedLinkResponseSchema,
+  userListResponseSchema,
   userRegisterResponseSchema,
   userResponseSchema,
   userResponseSchemaIncludePerson,
@@ -103,13 +107,13 @@ export default async function userRoutes(
 ) {
   fastify.get<{
     Querystring: QuerystringUserList;
-    Reply: ReplyDataCount<ApiUserGet[]>;
+    Reply: ReplyDataCount<ApiUserGet[] | ApiUserPublic[]>;
   }>(
     "/",
     {
       schema: {
         querystring: userListQuerySchema,
-        response: responseSchema("ApiUserMe#", true),
+        response: userListResponseSchema,
       },
       onRequest: [fastify.authenticate()],
     },
@@ -118,7 +122,7 @@ export default async function userRoutes(
       const [skip, take] = getSkipTake({ page, limit });
       const direction = sortOrder === SortOrder.OldToNew ? "ASC" : "DESC";
 
-      // Non-staff only see staff accounts, never volunteers' or NGO users' emails.
+      // Non-staff only see active staff accounts, by name, without contact details.
       const callerRole = request.authUser?.role;
       const isPrivileged = isStaffRole(callerRole);
       if (!isPrivileged && role && !isStaffRole(role)) {
@@ -126,7 +130,11 @@ export default async function userRoutes(
           .status(200)
           .send({ message: "List of users page:1", data: [], count: 0 });
       }
-      const where = getUserWhere(search, role) as FindOptionsWhere<User>;
+      const where = getUserWhere(
+        search,
+        role,
+        isPrivileged,
+      ) as FindOptionsWhere<User>;
       if (!isPrivileged) {
         where.role = role ?? In(STAFF_ROLES);
         where.isActive = true;
@@ -142,12 +150,39 @@ export default async function userRoutes(
         order: { id: direction },
       });
 
-      const data = users.map((user) => serializeUserToMeDTO(user));
+      const data = isPrivileged
+        ? users.map((user) => serializeUserToMeDTO(user))
+        : users.map(dtoUserPublic);
 
       return reply.status(200).send({
         message: `List of users page:${page || 1}`,
         data,
         count,
+      });
+    },
+  );
+
+  fastify.get<{ Reply: { message: string; data: ApiUserPublic } }>(
+    "/contact",
+    {
+      schema: { response: responseSchema("ApiUserPublic#") },
+      onRequest: [fastify.authenticate()],
+    },
+    async (_request, reply) => {
+      const contact = await fastify.db.userRepository.findOne({
+        where: {
+          email: ILike(escapeLikePattern(emailFromContact)),
+          role: In(STAFF_ROLES),
+          isActive: true,
+        },
+        relations: ["person"],
+      });
+      if (!contact) {
+        throw new NotFoundError("Contact account not found.");
+      }
+      return reply.status(200).send({
+        message: "Contact account",
+        data: dtoUserPublic(contact),
       });
     },
   );

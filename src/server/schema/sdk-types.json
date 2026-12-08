@@ -576,6 +576,24 @@
       "additionalProperties": false,
       "required": ["id", "email", "role"]
     },
+    "ApiUserPublic": {
+      "$id": "ApiUserPublic",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number", "minimum": 1 },
+        "personId": { "type": "number", "minimum": 1 },
+        "role": {
+          "type": "string",
+          "enum": ["user", "admin", "coordinator", "agent", "volunteer"]
+        },
+        "isActive": { "type": "boolean" },
+        "firstName": { "type": "string" },
+        "fullName": { "type": "string" },
+        "avatarUrl": { "type": "string" }
+      },
+      "additionalProperties": false,
+      "required": ["id", "role"]
+    },
     "DocumentType": {
       "$id": "DocumentType",
       "type": "string",
