@@ -27,6 +27,7 @@ import { DealType } from "../../../data/types";
 import { hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
 import { EMPTY_SNAPSHOT_MARKER_KEY } from "../../../server/utils/data/record-statistics-events";
+import { toVolunteerTypes } from "../../../server/utils/data/volunteer-types";
 import { randomNumericSuffix } from "../../random";
 import { firstSeeded } from "../../seeded";
 
@@ -114,7 +115,7 @@ describe("GET /statistics/:metric", () => {
       new Volunteer({
         dealId: deal.id,
         personId: person.id,
-        ...(statusType ? { statusType } : {}),
+        ...(statusType ? { statusTypes: toVolunteerTypes([statusType]) } : {}),
       }),
     );
     createdIds.volunteers.push(volunteer.id);

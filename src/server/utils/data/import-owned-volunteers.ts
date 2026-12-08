@@ -15,6 +15,7 @@ import {
   ProfileVolunteeringType,
   TimeSlot,
   VolunteerStateEngagementType,
+  VolunteerType,
 } from "need4deed-sdk";
 import { EntityManager, In } from "typeorm";
 import { NotFoundError } from "../../../config";
@@ -49,6 +50,7 @@ import { FALLBACK_PLZ } from "./get-or-create-submitter-person";
 import { isStaffRole } from "./is-staff-role";
 import { getNeed4deedAgentId } from "./need4deed-agent";
 import { isPlatformPool } from "./platform-pool";
+import { toVolunteerTypes } from "./volunteer-types";
 
 type ExistingPerson = {
   id: number;
@@ -71,7 +73,7 @@ type Profile = {
   skillIds: number[];
   districtIds: number[];
   timeslots: [number, string][];
-  statusType?: ProfileVolunteeringType;
+  statusTypes?: VolunteerType[];
   statusEngagement?: VolunteerStateEngagementType;
   statusCGC?: DocumentStatusType;
   statusVaccination?: DocumentStatusType;
@@ -151,23 +153,6 @@ const findTimeSlot = enumLookup(
   TimeSlot as unknown as Record<string, TimeSlot>,
 );
 const findOccasionalType = enumLookup(Object.values(OccasionalType));
-
-function toStatusType(
-  types: ProfileVolunteeringType[],
-): ProfileVolunteeringType | undefined {
-  const distinct = Object.values(ProfileVolunteeringType).filter((type) =>
-    types.includes(type),
-  );
-  const regular = distinct.includes(ProfileVolunteeringType.REGULAR);
-  const accompanying = distinct.includes(ProfileVolunteeringType.ACCOMPANYING);
-  if (
-    distinct.includes(ProfileVolunteeringType.REGULAR_ACCOMPANYING) ||
-    (regular && accompanying)
-  ) {
-    return ProfileVolunteeringType.REGULAR_ACCOMPANYING;
-  }
-  return distinct[0];
-}
 
 function toTimeslot({
   day,
@@ -518,22 +503,7 @@ function resolveProfile(
     opportunities.set(ids[0], status);
   }
 
-  const statusType = toStatusType(types);
-  const keptTypes =
-    statusType === ProfileVolunteeringType.REGULAR_ACCOMPANYING
-      ? [
-          ProfileVolunteeringType.REGULAR,
-          ProfileVolunteeringType.ACCOMPANYING,
-          ProfileVolunteeringType.REGULAR_ACCOMPANYING,
-        ]
-      : [statusType];
-  uniq(types)
-    .filter((type) => !keptTypes.includes(type))
-    .forEach((type) =>
-      warnings.push(
-        `volunteer type "${type}" dropped: only ${statusType} kept`,
-      ),
-    );
+  const statusTypes = toVolunteerTypes(types);
 
   return {
     languages: [...languages].map(([languageId, proficiency]) => ({
@@ -544,7 +514,7 @@ function resolveProfile(
     skillIds: options("skill", row.skills, lookups.skills),
     districtIds: options("district", row.districts, lookups.districts),
     timeslots: [...timeslots.values()],
-    statusType,
+    statusTypes: statusTypes.length ? statusTypes : undefined,
     statusEngagement: enumValue(
       "engagement status",
       row.statusEngagement,
@@ -894,7 +864,7 @@ async function writeImport(
         ownerAgentId: agent.id,
       });
       const fields: Partial<Volunteer> = {
-        statusType: profile?.statusType,
+        statusTypes: profile?.statusTypes,
         statusEngagement: profile?.statusEngagement,
         statusCGC: profile?.statusCGC,
         statusVaccination: profile?.statusVaccination,

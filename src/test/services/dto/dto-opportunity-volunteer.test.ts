@@ -25,7 +25,7 @@ function makeOV(
     updatedAt: new Date("2025-01-01"),
     opportunity: { title: "German Lessons" } as any,
     volunteer: {
-      statusType: "regular",
+      statusTypes: ["regular"],
       statusEngagement: "active",
       statusCommunication: "called",
       person: { name: "Jane Doe", avatarUrl: "https://cdn.example.com/a.png" },
@@ -83,7 +83,7 @@ describe("opportunityOpportunityVolunteerDTO", () => {
 
   it("returns the match without details when the volunteer has no person", () => {
     const ov = makeOV({
-      volunteer: { statusType: "regular", person: null, deal: null } as any,
+      volunteer: { statusTypes: ["regular"], person: null, deal: null } as any,
     });
     const result = opportunityOpportunityVolunteerDTO(ov);
 
@@ -95,7 +95,7 @@ describe("opportunityOpportunityVolunteerDTO", () => {
   it("returns the match without details when the volunteer has no deal", () => {
     const ov = makeOV({
       volunteer: {
-        statusType: "regular",
+        statusTypes: ["regular"],
         person: { name: "Jane Doe", avatarUrl: null },
         deal: null,
       } as any,

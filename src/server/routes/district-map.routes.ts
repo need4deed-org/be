@@ -15,7 +15,6 @@ import {
   OpportunityType,
   QueryParamsKeys,
   UserRole,
-  volunteerTypesFromStatusType,
 } from "need4deed-sdk";
 import {
   And,
@@ -919,7 +918,7 @@ export async function volunteerDistrictRoutes(fastify: FastifyInstance) {
           where: getVolunteerDistrictWhere(where, request.query.districtId),
           select: {
             id: true,
-            statusType: true,
+            statusTypes: true,
             person: {
               id: true,
               firstName: true,
@@ -990,7 +989,7 @@ export async function volunteerDistrictRoutes(fastify: FastifyInstance) {
             title: volunteer.person?.name || "Volunteer",
             languages: getLanguages(volunteer.deal?.dealLanguage ?? []),
             availability: getAvailability(volunteer.deal?.dealTimeslot ?? []),
-            statusTypes: volunteerTypesFromStatusType(volunteer.statusType),
+            statusTypes: volunteer.statusTypes ?? [],
           };
 
           return {

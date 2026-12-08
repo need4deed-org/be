@@ -23,6 +23,7 @@ import {
   recordOpportunityStatusEvents,
   recordVolunteerSnapshots,
 } from "../../../server/utils/data/record-statistics-events";
+import { toVolunteerTypes } from "../../../server/utils/data/volunteer-types";
 import { randomNumericSuffix } from "../../random";
 import { firstSeeded } from "../../seeded";
 
@@ -194,7 +195,7 @@ describe("recordVolunteerSnapshots", () => {
         dealId: deal.id,
         personId: person.id,
         statusEngagement,
-        statusType,
+        statusTypes: toVolunteerTypes([statusType]),
       }),
     );
     createdIds.volunteers.push(volunteer.id);

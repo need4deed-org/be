@@ -1,9 +1,8 @@
-import { OpportunityType, ProfileVolunteeringType } from "need4deed-sdk";
+import { OpportunityType } from "need4deed-sdk";
 import { describe, expect, it } from "vitest";
 import {
   isGermanOpportunity,
   matchScore,
-  volunteerStatusTypesFor,
 } from "../../../../server/utils/data/recommended-matches";
 
 const slot = (rrule: string, from = 8, to = 11) => ({
@@ -135,31 +134,4 @@ describe("matchScore", () => {
     };
     expect(matchScore(opportunity as any, volunteer as any)).toBe(2);
   });
-});
-
-describe("volunteerStatusTypesFor", () => {
-  it.each([
-    [
-      OpportunityType.REGULAR,
-      [
-        ProfileVolunteeringType.REGULAR,
-        ProfileVolunteeringType.REGULAR_ACCOMPANYING,
-      ],
-    ],
-    [
-      OpportunityType.ACCOMPANYING,
-      [
-        ProfileVolunteeringType.ACCOMPANYING,
-        ProfileVolunteeringType.REGULAR_ACCOMPANYING,
-      ],
-    ],
-    [OpportunityType.EVENTS, [ProfileVolunteeringType.EVENTS]],
-  ])(
-    "lists the volunteer types that fit a %s opportunity",
-    (type, expected) => {
-      expect(volunteerStatusTypesFor(type).sort()).toEqual(
-        [...expected].sort(),
-      );
-    },
-  );
 });

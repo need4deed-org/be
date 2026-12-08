@@ -6,7 +6,7 @@ import {
   UserRole,
   VolunteerStateEngagementType,
 } from "need4deed-sdk";
-import { FindOptionsWhere, In, Raw } from "typeorm";
+import { ArrayContains, FindOptionsWhere, In, Raw } from "typeorm";
 import { NotFoundError } from "../../../config";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import { volunteerListSerializer } from "../../../services/dto/dto-volunteer";
@@ -35,7 +35,6 @@ import {
   recommendationVolunteerRelations,
   speaksFluentGerman,
   topRanked,
-  volunteerStatusTypesFor,
 } from "../../utils/data/recommended-matches";
 import { volunteerListRelations } from "../../utils/data/volunteer-list";
 import { maskPii } from "../../utils/pii/mask";
@@ -98,7 +97,7 @@ export default function opportunityRecommendedVolunteerRoutes(
       await applyStaffVolunteerScope(request, where);
       Object.assign(where, {
         statusEngagement: VolunteerStateEngagementType.AVAILABLE,
-        statusType: In(volunteerStatusTypesFor(opportunity.type)),
+        statusTypes: ArrayContains([opportunity.type]),
       });
       const isGroupOpportunity =
         groupScope !== null && isAgentInGroup(groupScope, opportunity.agentId);

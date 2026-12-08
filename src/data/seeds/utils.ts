@@ -10,12 +10,13 @@ import {
   EntityTableName,
   LangProficiency,
   OccasionalType,
+  OpportunityType,
   TranslatedIntoType,
   VolunteerStateAppreciationType,
   VolunteerStateCommunicationType,
   VolunteerStateEngagementType,
   VolunteerStateMatchType,
-  VolunteerStateTypeType,
+  VolunteerType,
 } from "need4deed-sdk";
 import { DataSource, IsNull, Repository } from "typeorm";
 import { check } from "..";
@@ -148,16 +149,18 @@ export function getVolunteerState(volunteer: VolunteerJSON): Partial<{
   statusEngagement: VolunteerStateEngagementType;
   statusCommunication: VolunteerStateCommunicationType;
   statusAppreciation: VolunteerStateAppreciationType;
-  statusType: VolunteerStateTypeType;
+  statusTypes: VolunteerType[];
   statusMatch: VolunteerStateMatchType;
 }> {
   return {
     statusEngagement: getEngagementStatus(volunteer.statusEngagement),
     statusCommunication: undefined,
     statusAppreciation: undefined,
-    statusType: volunteer.accompanying
-      ? VolunteerStateTypeType.ACCOMPANYING
-      : VolunteerStateTypeType.REGULAR,
+    statusTypes: [
+      volunteer.accompanying
+        ? OpportunityType.ACCOMPANYING
+        : OpportunityType.REGULAR,
+    ],
     statusMatch: VolunteerStateMatchType.NO_MATCHES,
   };
 }

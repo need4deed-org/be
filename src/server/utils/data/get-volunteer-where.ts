@@ -1,5 +1,5 @@
 import { LanguageMatch, QueryParamsKeys } from "need4deed-sdk";
-import { FindOptionsWhere, In, Raw } from "typeorm";
+import { ArrayOverlap, FindOptionsWhere, In, Raw } from "typeorm";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { QuerystringVolunteerFiltering } from "../../types";
 import { CallerVisibility } from "../pii/visible-persons";
@@ -9,6 +9,7 @@ import { dealIdIn } from "./get-availability-deal-ids";
 import { andIntoWhere } from "./merge-into-where";
 import { platformPoolSql } from "./platform-pool";
 import { getVolunteerSearchFragment } from "./volunteer-search";
+import { toVolunteerTypes } from "./volunteer-types";
 
 const NO_OWNER = "none";
 
@@ -153,7 +154,9 @@ export function getVolunteerFilterWhere(
         }
       : {}),
     ...(filter?.type
-      ? { statusType: normalizeStringArrayInput(filter.type) }
+      ? {
+          statusTypes: ArrayOverlap(toVolunteerTypes([filter.type].flat())),
+        }
       : {}),
     ...(filter?.engagement
       ? { statusEngagement: normalizeStringArrayInput(filter.engagement) }

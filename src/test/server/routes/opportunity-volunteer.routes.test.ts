@@ -5,7 +5,6 @@ import {
   AgentRoleType,
   OpportunityType,
   OpportunityVolunteerStatusType,
-  ProfileVolunteeringType,
   UserRole,
 } from "need4deed-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -84,7 +83,7 @@ describe("GET /opportunity/:id/volunteer-linked", () => {
       new Volunteer({
         personId: person.id,
         dealId: deal.id,
-        statusType: ProfileVolunteeringType.REGULAR,
+        statusTypes: [OpportunityType.REGULAR],
       }),
     );
 

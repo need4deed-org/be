@@ -8,6 +8,7 @@ import {
   getNullFromEmptyArray,
   stripNullishAttributes,
 } from "../common";
+import { toVolunteerTypes } from "./volunteer-types";
 
 const NULLABLE_PERSON_COLUMNS = [
   "lastName",
@@ -46,7 +47,6 @@ export function getVolunteerPatchData(
         statusEngagement: body.statusEngagement,
         statusCommunication: body.statusCommunication,
         statusAppreciation: body.statusAppreciation,
-        statusType: body.statusType,
         statusMatch: body.statusMatch,
         statusCgcProcess: body.statusCgcProcess,
         dateReturn: body.dateReturn,
@@ -56,6 +56,11 @@ export function getVolunteerPatchData(
     ),
     ...statusDates,
   };
+  const statusTypes =
+    body.statusTypes ?? (body.statusType && [body.statusType]);
+  if (statusTypes) {
+    volunteerData.statusTypes = toVolunteerTypes(statusTypes);
+  }
   const personData: Partial<Person> = {
     ...stripNullishAttributes(
       { id: body.person?.id, firstName: body.person?.firstName },
