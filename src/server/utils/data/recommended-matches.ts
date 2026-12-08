@@ -2,9 +2,7 @@ import {
   LangProficiency,
   LangPurpose,
   OpportunityType,
-  ProfileVolunteeringType,
   TimeSlot,
-  volunteerTypesFromStatusType,
 } from "need4deed-sdk";
 import { berlinTimeZone } from "../../../config";
 import DealTimeslot from "../../../data/entity/m2m/deal-timeslot";
@@ -98,14 +96,6 @@ export function speaksFluentGerman(volunteer: Volunteer): boolean {
     (dealLanguage) =>
       dealLanguage?.language?.isoCode === GERMAN_ISO_CODE &&
       FLUENT_GERMAN.has(dealLanguage.proficiency),
-  );
-}
-
-export function volunteerStatusTypesFor(
-  opportunityType: OpportunityType,
-): ProfileVolunteeringType[] {
-  return Object.values(ProfileVolunteeringType).filter((statusType) =>
-    volunteerTypesFromStatusType(statusType).includes(opportunityType),
   );
 }
 

@@ -9,7 +9,6 @@ import {
   LangProficiency,
   OpportunityType,
   OpportunityVolunteerStatusType,
-  ProfileVolunteeringType,
   UserRole,
   VolunteerStateEngagementType,
 } from "need4deed-sdk";
@@ -438,14 +437,17 @@ describe("POST /agent/:id/volunteer-import (be#1332, be#1454)", () => {
           suffix +
           "\" is not one of this NGO's opportunities",
         'skill "Juggling" is unknown',
-        'volunteer type "events" dropped: only regular-accompanying kept',
         'engagement status "vol-available" replaced by "vol-active" from the opportunity matches',
       ].sort(),
     );
 
     const volunteer = await ownedByEmail("full");
     expect(volunteer).toMatchObject({
-      statusType: ProfileVolunteeringType.REGULAR_ACCOMPANYING,
+      statusTypes: [
+        OpportunityType.ACCOMPANYING,
+        OpportunityType.REGULAR,
+        OpportunityType.EVENTS,
+      ],
       statusCGC: DocumentStatusType.YES,
       statusVaccination: DocumentStatusType.UNDEFINED,
       infoAbout: "About me",

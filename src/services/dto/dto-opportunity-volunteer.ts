@@ -1,10 +1,10 @@
 import {
   ApiOpportunityVolunteerGet,
   ApiVolunteerOpportunityGet,
-  volunteerTypesFromStatusType,
 } from "need4deed-sdk";
 import OpportunityVolunteer from "../../data/entity/m2m/opportunity-volunteer";
 import logger from "../../logger";
+import { legacyStatusType } from "../../server/utils/data/volunteer-types";
 import { getAvailability, getLanguages, getOptionItems } from "./utils";
 
 export function volunteerOpportunityVolunteerDTO(
@@ -46,8 +46,8 @@ export function opportunityOpportunityVolunteerDTO(
     updatedAt: opportunityVolunteer.updatedAt,
     name: person?.name ?? "",
     avatarUrl: person?.avatarUrl ?? null,
-    volunteeringType: volunteer?.statusType ?? null,
-    volunteeringTypes: volunteerTypesFromStatusType(volunteer?.statusType),
+    volunteeringType: legacyStatusType(volunteer?.statusTypes),
+    volunteeringTypes: volunteer?.statusTypes ?? [],
     engagement: volunteer?.statusEngagement ?? null,
     communication: volunteer?.statusCommunication ?? null,
     activities: getOptionItems(deal?.dealActivity ?? [], "activity"),

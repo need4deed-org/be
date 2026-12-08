@@ -1,13 +1,14 @@
 import { IsEnum, IsOptional, IsString } from "class-validator";
 import {
   DocumentStatusType,
+  OpportunityType,
   VolunteerCommunicationType,
   VolunteerStateAppreciationType,
   VolunteerStateCGCType,
   VolunteerStateCommunicationType,
   VolunteerStateEngagementType,
   VolunteerStateMatchType,
-  VolunteerStateTypeType,
+  VolunteerType,
 } from "need4deed-sdk";
 import {
   Column,
@@ -78,11 +79,12 @@ export default class Volunteer {
 
   @Column({
     type: "enum",
-    enum: VolunteerStateTypeType,
-    nullable: true,
+    enum: OpportunityType,
+    array: true,
+    default: [],
   })
-  @IsEnum(VolunteerStateTypeType)
-  statusType: VolunteerStateTypeType;
+  @IsEnum(OpportunityType, { each: true })
+  statusTypes: VolunteerType[];
 
   @Column({
     type: "enum",

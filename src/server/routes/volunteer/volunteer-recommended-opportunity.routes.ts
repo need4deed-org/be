@@ -4,7 +4,6 @@ import {
   ApiRecommendedOpportunity,
   OpportunityStatusType,
   VolunteerStateEngagementType,
-  volunteerTypesFromStatusType,
 } from "need4deed-sdk";
 import { FindOptionsWhere, In, Raw } from "typeorm";
 import { NotFoundError, UnauthorizedError } from "../../../config";
@@ -81,7 +80,7 @@ export default function volunteerRecommendedOpportunityRoutes(
         return reply.status(200).send({ message, data: [] });
       }
 
-      const types = volunteerTypesFromStatusType(volunteer.statusType);
+      const types = volunteer.statusTypes ?? [];
       const where: FindOptionsWhere<Opportunity> = {
         status: OpportunityStatusType.SEARCHING,
         type: In(types),

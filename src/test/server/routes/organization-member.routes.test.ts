@@ -11,7 +11,6 @@ import {
   UserRole,
   VolunteerStateCGCType,
   VolunteerStateEngagementType,
-  VolunteerStateTypeType,
 } from "need4deed-sdk";
 import { In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -194,7 +193,7 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
         dealId: deal.id,
         ownerAgentId,
         statusEngagement: VolunteerStateEngagementType.AVAILABLE,
-        statusType: VolunteerStateTypeType.REGULAR,
+        statusTypes: [OpportunityType.REGULAR],
         infoAbout: `Private about ${label} ${suffix}`,
         infoExperience: `Private experience ${label} ${suffix}`,
         statusCGC: DocumentStatusType.YES,

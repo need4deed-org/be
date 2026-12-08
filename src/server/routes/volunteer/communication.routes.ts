@@ -4,6 +4,7 @@ import { UnauthorizedError } from "../../../config";
 import { dtoCommunication } from "../../../services/dto/dto-communication";
 import { idParamSchema } from "../../schema";
 import { isStaffRole } from "../../utils";
+import { markVolunteerBriefed } from "../../utils/data/mark-volunteer-briefed";
 
 export default function volunteerCommunicationRoutes(
   fastify: FastifyInstance,
@@ -82,6 +83,7 @@ export default function volunteerCommunicationRoutes(
         userId: request.authUser!.id,
         volunteerId,
       });
+      await markVolunteerBriefed(fastify, communication);
 
       return reply.status(201).send({
         message: `Communication created for volunteer_id:${volunteerId}`,

@@ -35,6 +35,7 @@ import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
 import { getRepository, hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
+import { toVolunteerTypes } from "../../../server/utils/data/volunteer-types";
 import { randomNumericSuffix } from "../../random";
 import { firstSeeded } from "../../seeded";
 
@@ -145,7 +146,9 @@ describe("recommended matches (be#1184)", () => {
       new Volunteer({
         personId: person.id,
         dealId: deal.id,
-        statusType: profile.type ?? ProfileVolunteeringType.REGULAR,
+        statusTypes: toVolunteerTypes([
+          profile.type ?? ProfileVolunteeringType.REGULAR,
+        ]),
         statusEngagement:
           profile.engagement ?? VolunteerStateEngagementType.AVAILABLE,
       }),

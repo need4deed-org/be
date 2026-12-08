@@ -3,7 +3,6 @@ import {
   OpportunityStatusType,
   OpportunityType,
   OpportunityVolunteerStatusType,
-  ProfileVolunteeringType,
   UserRole,
   VolunteerStateCommunicationType,
   VolunteerStateEngagementType,
@@ -123,7 +122,7 @@ describe("endpoints loading several to-many lists", () => {
       new Volunteer({
         personId: person.id,
         dealId: volunteerDeal.id,
-        statusType: ProfileVolunteeringType.REGULAR,
+        statusTypes: [OpportunityType.REGULAR],
         statusEngagement: VolunteerStateEngagementType.ACTIVE,
         statusCommunication: VolunteerStateCommunicationType.CALLED,
       }),

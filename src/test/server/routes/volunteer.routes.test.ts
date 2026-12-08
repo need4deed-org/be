@@ -6,7 +6,6 @@ import {
   OpportunityStatusType,
   OpportunityType,
   OpportunityVolunteerStatusType,
-  ProfileVolunteeringType,
   SortOrder,
   UserRole,
 } from "need4deed-sdk";
@@ -382,7 +381,7 @@ describe("GET /volunteer", () => {
 
   it("serializes statusTypes in the list and single responses", async () => {
     await fastify.db.volunteerRepository.update(volunteer.id, {
-      statusType: ProfileVolunteeringType.REGULAR_ACCOMPANYING,
+      statusTypes: [OpportunityType.ACCOMPANYING, OpportunityType.REGULAR],
     });
 
     const list = await fastify.inject({
@@ -396,9 +395,41 @@ describe("GET /volunteer", () => {
       cookies: { [accessCookieName]: coordinatorCookie },
     });
 
-    const expected = [OpportunityType.REGULAR, OpportunityType.ACCOMPANYING];
+    const expected = [OpportunityType.ACCOMPANYING, OpportunityType.REGULAR];
     expect(list.json().data[0].statusTypes).toEqual(expected);
     expect(single.json().data.statusTypes).toEqual(expected);
+  });
+
+  it("saves several types from PATCH and filters by any of them", async () => {
+    const patch = await fastify.inject({
+      method: "PATCH",
+      url: `/volunteer/${volunteer.id}?language=en`,
+      cookies: { [accessCookieName]: coordinatorCookie },
+      payload: {
+        statusTypes: [OpportunityType.EVENTS, OpportunityType.REGULAR],
+      },
+    });
+    expect(patch.statusCode).toBe(200);
+    expect(patch.json().data.statusTypes).toEqual([
+      OpportunityType.REGULAR,
+      OpportunityType.EVENTS,
+    ]);
+
+    const search = `filter[search]=${encodeURIComponent(lastName)}`;
+    const list = (type: string) =>
+      fastify.inject({
+        method: "GET",
+        url: `/volunteer?${search}&${type}`,
+        cookies: { [accessCookieName]: coordinatorCookie },
+      });
+    expect((await list("filter[type]=events")).json().data).toHaveLength(1);
+    expect(
+      (await list("filter[type][]=accompanying&filter[type][]=regular")).json()
+        .data,
+    ).toHaveLength(1);
+    expect((await list("filter[type]=accompanying")).json().data).toHaveLength(
+      0,
+    );
   });
 
   it("returns null lat/lon for listType=table, which doesn't load the postcode relation", async () => {

@@ -26,6 +26,7 @@ import {
   EMPTY_SNAPSHOT_MARKER_KEY,
   SNAPSHOT_KEY_SEPARATOR,
 } from "./record-statistics-events";
+import { legacyStatusTypeSql } from "./volunteer-types";
 
 const MAX_PERIODS = 1000;
 
@@ -139,7 +140,9 @@ const ownedVolunteers = (context: MetricContext): MetricSource => ({
   keys: {
     [StatisticsGroupBy.NONE]: TOTAL_KEY_SQL,
     [StatisticsGroupBy.AGENT]: { key: "r.owner_agent_id::text" },
-    [StatisticsGroupBy.VOLUNTEER_TYPE]: { key: "r.status_type::text" },
+    [StatisticsGroupBy.VOLUNTEER_TYPE]: {
+      key: legacyStatusTypeSql("r.status_types"),
+    },
   },
 });
 
@@ -180,7 +183,9 @@ const METRICS: Record<
     exclude: "r.is_repeat",
     keys: {
       [StatisticsGroupBy.NONE]: TOTAL_KEY_SQL,
-      [StatisticsGroupBy.VOLUNTEER_TYPE]: { key: "r.status_type::text" },
+      [StatisticsGroupBy.VOLUNTEER_TYPE]: {
+        key: legacyStatusTypeSql("r.status_types"),
+      },
       [StatisticsGroupBy.DISTRICT]: {
         join: `LEFT JOIN deal_district dd ON dd.deal_id = r.deal_id
                LEFT JOIN district d ON d.id = dd.district_id`,

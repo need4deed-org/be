@@ -9,7 +9,6 @@ import {
   OpportunityExportCsvColumn,
   VOLUNTEER_EXPORT_CSV_COLUMNS,
   VolunteerExportCsvColumn,
-  volunteerTypesFromStatusType,
 } from "need4deed-sdk";
 import Opportunity from "../../data/entity/opportunity/opportunity.entity";
 import Volunteer from "../../data/entity/volunteer/volunteer.entity";
@@ -102,9 +101,7 @@ function volunteerExportCells(
     availability: joinCsvAvailability(
       getAvailabilityTryCatch(deal?.dealTimeslot ?? []) ?? [],
     ),
-    statusTypes: joinCsvList(
-      volunteerTypesFromStatusType(volunteer.statusType),
-    ),
+    statusTypes: joinCsvList(volunteer.statusTypes ?? []),
     statusEngagement: volunteer.statusEngagement ?? "",
     goodConductCertificate: (showPerson && volunteer.statusCGC) || "",
     measlesVaccination: (showPerson && volunteer.statusVaccination) || "",

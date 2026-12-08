@@ -223,13 +223,13 @@ async function sendMatchedEmails(
   }
   if (isAccompany) {
     try {
-      await fastify.notify.emailAccompanyMatchVolunteer(ov);
+      await fastify.notify.emailAccompanyMatchVolunteer(ov, emailNote);
     } catch (volunteerSendErr) {
       logger.error(
         `emailAccompanyMatchVolunteer failed (ov ${id}): ${volunteerSendErr}`,
       );
       fastify.notify.opsAlert(
-        `emailAccompanyMatchVolunteer failed for ov ${id} (volunteer ${ov.volunteerId}, opportunity ${ov.opportunityId}) — the volunteer was not sent their appointment details: ${volunteerSendErr}`,
+        `emailAccompanyMatchVolunteer failed for ov ${id} (volunteer ${ov.volunteerId}, opportunity ${ov.opportunityId}) — the volunteer was not sent their appointment details${emailNote?.trim() ? " or the coordinator's note" : ""}: ${volunteerSendErr}`,
       );
     }
   }
