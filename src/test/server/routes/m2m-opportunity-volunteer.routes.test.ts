@@ -1141,6 +1141,7 @@ describe("coordinator's email note on suggest / match", () => {
         expect.objectContaining({ id: ov.id }),
         "Agent note",
       );
+      expect(volunteerEmail).toHaveBeenCalledTimes(1);
       expect(volunteerEmail).toHaveBeenCalledWith(
         expect.objectContaining({ id: ov.id }),
         "Agent note",

@@ -117,4 +117,22 @@ describe("sendEmailAccompanyMatchVolunteer", () => {
       /Vielen Dank für dein Engagement\.\n\nDas Need4Deed-Team :\)$/,
     );
   });
+
+  it("puts the note before the last paragraph of a CDN template with no slot", async () => {
+    vi.mocked(fetchJsonFromUrl).mockResolvedValue({
+      subject: "Deine Begleitung",
+      text: "Dear {{ volunteerName }},\n\nThe Need4Deed Team :)\n\nHallo {{ volunteerName }},\n\nDas Need4Deed-Team :)",
+    });
+
+    await sendEmailAccompanyMatchVolunteer(
+      email,
+      buildOv(),
+      email,
+      "Bitte 10 Minuten früher da sein.",
+    );
+
+    expect(send.mock.calls[0][0].text).toBe(
+      "Dear Vera Volunteer,\n\nThe Need4Deed Team :)\n\nHallo Vera Volunteer,\n\nBitte 10 Minuten früher da sein.\n\nDas Need4Deed-Team :)",
+    );
+  });
 });
