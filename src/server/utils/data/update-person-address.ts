@@ -9,7 +9,7 @@ import {
   createAddress,
   patchOrReplaceAddress,
   resolveAddressPostcode,
-} from "./for-routes";
+} from "./address";
 
 type SdkPersonAddressPatch = NonNullable<ApiPersonPatch["address"]>;
 type PersonAddressPatch = Omit<SdkPersonAddressPatch, "postcode"> & {

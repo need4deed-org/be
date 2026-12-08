@@ -7,7 +7,7 @@ import { getRepository } from "../../../data/utils";
 import { QuerystringAgentFiltering } from "../../types";
 import { CallerVisibility } from "../pii/visible-persons";
 import { commentMatch } from "./comment-search-sql";
-import { normalizeStringArrayInput } from "./for-routes";
+import { normalizeStringArrayInput } from "./common";
 import { andIntoWhere } from "./merge-into-where";
 import { optionTitleMatch } from "./option-search-sql";
 import { escapeLikePattern } from "./person-name-ilike";

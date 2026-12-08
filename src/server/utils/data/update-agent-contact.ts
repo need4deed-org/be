@@ -12,17 +12,17 @@ import AgentPerson from "../../../data/entity/m2m/agent-person";
 import Person from "../../../data/entity/person.entity";
 import { getRepository } from "../../../data/utils";
 import {
+  createAddress,
+  deleteAddressIfUnshared,
+  patchOrReplaceAddress,
+  resolveAddressPostcode,
+} from "./address";
+import {
   AgentContactResult,
   findExistingAgentUserPerson,
   linkExistingAgentUser,
   lockPerson,
 } from "./create-agent-contact";
-import {
-  createAddress,
-  deleteAddressIfUnshared,
-  patchOrReplaceAddress,
-  resolveAddressPostcode,
-} from "./for-routes";
 import { isStaffRole } from "./is-staff-role";
 
 const PERSON_FIELDS = [

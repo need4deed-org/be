@@ -10,11 +10,8 @@ import Accompanying from "../../../data/entity/opportunity/accompanying.entity";
 import Onetimer from "../../../data/entity/opportunity/onetimer.entity";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import { languageHint } from "../../../services/translation/language-hint";
-import {
-  createAddress,
-  impliesAgentSearching,
-  setAgentSearching,
-} from "./for-routes";
+import { createAddress } from "./address";
+import { impliesAgentSearching, setAgentSearching } from "./agent";
 import { languageIdOf } from "./request-language";
 import {
   queueOpportunityTranslation,

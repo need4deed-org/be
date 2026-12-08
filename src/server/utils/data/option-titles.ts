@@ -1,6 +1,6 @@
 import { Lang } from "need4deed-sdk";
 import { OptionTitles } from "../../../services/dto/dto-csv-export";
-import { getOptions } from "./for-routes";
+import { getOptions } from "./option";
 
 export async function loadOptionTitles(lang: Lang): Promise<OptionTitles> {
   const options = await getOptions(undefined, lang);

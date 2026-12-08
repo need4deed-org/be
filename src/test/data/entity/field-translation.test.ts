@@ -11,7 +11,7 @@ import FieldTranslation from "../../../data/entity/field_translation.entity";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import Language from "../../../data/entity/profile/language.entity";
 import Skill from "../../../data/entity/profile/skill.entity";
-import { getInstanceByTranslation } from "../../../server/utils/data/for-routes";
+import { getInstanceByTranslation } from "../../../server/utils/data/translation";
 import { translatedEntities } from "../../../services/translation/registry";
 import { randomNumericSuffix } from "../../random";
 

@@ -24,7 +24,7 @@ import {
 } from "../../../../server/utils/data/write-agent-registration";
 
 const createAddressMock = vi.fn();
-vi.mock("../../../../server/utils/data/for-routes", () => ({
+vi.mock("../../../../server/utils/data/address", () => ({
   createAddress: (...args: unknown[]) => createAddressMock(...args),
 }));
 

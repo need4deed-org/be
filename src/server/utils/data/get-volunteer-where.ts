@@ -4,7 +4,7 @@ import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { QuerystringVolunteerFiltering } from "../../types";
 import { CallerVisibility } from "../pii/visible-persons";
 import { isSelfOnlyRole } from "../pii/volunteer-visibility";
-import { normalizeStringArrayInput } from "./for-routes";
+import { normalizeStringArrayInput } from "./common";
 import { dealIdIn } from "./get-availability-deal-ids";
 import { andIntoWhere } from "./merge-into-where";
 import { platformPoolSql } from "./platform-pool";
