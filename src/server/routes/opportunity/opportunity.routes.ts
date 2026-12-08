@@ -122,7 +122,7 @@ export default async function opportunityRoutes(
   fastify.get<{
     Params: ParamsId;
     Querystring: { language?: string };
-    Replay: ReplyData<ApiOpportunityGet>;
+    Reply: ReplyData<ApiOpportunityGet>;
   }>(
     "/:id",
     {

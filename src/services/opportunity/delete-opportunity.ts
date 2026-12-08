@@ -36,6 +36,7 @@ export async function assertCanDeleteOpportunity(
       accompanyingId: true,
       onetimerId: true,
       addressId: true,
+      title: true,
       agent: { id: true, engagementStatus: true },
     },
   });
@@ -95,8 +96,7 @@ export async function deleteOpportunity(
     if (addressId) {
       await manager.delete(Address, { id: addressId });
     }
-    // The cascade bypasses OpportunityVolunteerSubscriber, so the linked
-    // volunteers' activity log and engagement are updated here.
+    // the cascade bypasses OpportunityVolunteerSubscriber
     for (const link of links) {
       await syncEngagementForMatchChange(
         manager,
