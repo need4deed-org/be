@@ -72,7 +72,7 @@ describe("admin account actions", () => {
   }
 
   function send(
-    method: "POST" | "PATCH" | "DELETE",
+    method: "GET" | "POST" | "PATCH" | "DELETE",
     url: string,
     cookie = adminCookie,
     payload?: object,
@@ -384,6 +384,21 @@ describe("admin account actions", () => {
     expect(reactivate.json().code).toBe("erased");
   });
 
+  it("leaves deleted accounts out of the account list", async () => {
+    const target = await createAccount(UserRole.COORDINATOR);
+    const listIds = async () =>
+      (
+        (
+          await send("GET", `/user?role=${UserRole.COORDINATOR}&limit=100`)
+        ).json().data as { id: number }[]
+      ).map(({ id }) => id);
+    expect(await listIds()).toContain(target.id);
+
+    await send("DELETE", `/user/${target.id}`);
+
+    expect(await listIds()).not.toContain(target.id);
+  });
+
   it("still lets only you delete your own account as a non-admin", async () => {
     const target = await createAccount(UserRole.COORDINATOR);
     const response = await send(
@@ -416,16 +431,20 @@ describe("admin account actions", () => {
     const response = await send("POST", `/user/${target.id}/password-reset`);
 
     expect(response.statusCode).toBe(400);
-    expect(response.json().message).toBe("Reactivate the account first.");
+    expect(response.json()).toMatchObject({
+      code: "deactivated",
+      message: "Reactivate the account first.",
+    });
   });
 
   it("refuses a password reset for an account that was never verified", async () => {
     const target = await createAccount(UserRole.COORDINATOR, false);
     const response = await send("POST", `/user/${target.id}/password-reset`);
     expect(response.statusCode).toBe(400);
-    expect(response.json().message).toBe(
-      "This account hasn't been verified yet.",
-    );
+    expect(response.json()).toMatchObject({
+      code: "not_verified",
+      message: "This account hasn't been verified yet.",
+    });
   });
 
   it("switches a coordinator to admin and ends their sessions", async () => {

@@ -1,5 +1,5 @@
 import { UserRole } from "need4deed-sdk";
-import { EntityManager } from "typeorm";
+import { EntityManager, Like, Not } from "typeorm";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import CommentPerson from "../../../data/entity/m2m/comment-person";
 import PostBookmark from "../../../data/entity/m2m/post-bookmark";
@@ -107,6 +107,9 @@ const ERASED_EMAIL_DOMAIN = "@erased.need4deed.org";
 
 export const erasedEmailFor = (userId: number) =>
   `deleted-user-${userId}${ERASED_EMAIL_DOMAIN}`;
+
+export const notErasedEmail = () =>
+  Not(Like(`deleted-user-%${ERASED_EMAIL_DOMAIN}`));
 
 export async function erasePersonPii(
   manager: EntityManager,

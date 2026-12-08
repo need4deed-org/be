@@ -84,6 +84,7 @@ import {
   revokeApiKeys,
 } from "../utils/data/admin-account";
 import { deactivateVolunteerProfile } from "../utils/data/deactivate-volunteer-profile";
+import { notErasedEmail } from "../utils/data/erase-person-pii";
 import { getActiveAgentMemberships } from "../utils/data/get-agent-memberships";
 import { pickRepresentativeMembership } from "../utils/data/get-agent-person-representative";
 import { getVolunteerIdByPersonId } from "../utils/data/get-volunteer-id-by-person-id";
@@ -139,6 +140,7 @@ export default async function userRoutes(
         where.role = role ?? In(STAFF_ROLES);
         where.isActive = true;
       }
+      where.email = notErasedEmail();
       await excludeHiddenVolunteerUsers(request, where);
 
       const userRepository = fastify.db.userRepository;

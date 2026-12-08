@@ -6,7 +6,7 @@ import {
   UserRole,
 } from "need4deed-sdk";
 import { EntityManager } from "typeorm";
-import { AdminActionError, BadRequestError } from "../../config";
+import { AdminActionError } from "../../config";
 import User from "../../data/entity/user.entity";
 import logger from "../../logger";
 import { serializeUserToMeDTO } from "../../services/dto/dto-user";
@@ -48,7 +48,10 @@ export default async function userAdminRoutes(
           return user;
         }
         if (!user.isActive) {
-          throw new BadRequestError("This account hasn't been verified yet.");
+          throw new AdminActionError(
+            "not_verified",
+            "This account hasn't been verified yet.",
+          );
         }
         assertActiveAdminRemains(activeAdminIds, leavingAdminIds([user]));
         user.isActive = false;
@@ -128,10 +131,16 @@ export default async function userAdminRoutes(
         findManageableUser(manager, id, adminId),
       );
       if (user.deactivatedAt) {
-        throw new BadRequestError("Reactivate the account first.");
+        throw new AdminActionError(
+          "deactivated",
+          "Reactivate the account first.",
+        );
       }
       if (!user.isActive) {
-        throw new BadRequestError("This account hasn't been verified yet.");
+        throw new AdminActionError(
+          "not_verified",
+          "This account hasn't been verified yet.",
+        );
       }
       await fastify.notify.passwordReset(user);
 
