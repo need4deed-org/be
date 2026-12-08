@@ -13,6 +13,7 @@ import {
   VolunteerStateEngagementType,
   VolunteerStateTypeType,
 } from "need4deed-sdk";
+import { In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accessCookieName } from "../../../config/constants";
 import { dataSource } from "../../../data/data-source";
@@ -22,6 +23,7 @@ import Address from "../../../data/entity/location/address.entity";
 import Postcode from "../../../data/entity/location/postcode.entity";
 import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
+import CommentPerson from "../../../data/entity/m2m/comment-person";
 import DealSkill from "../../../data/entity/m2m/deal-skill";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import OrganizationPerson from "../../../data/entity/m2m/organization-person";
@@ -1534,7 +1536,13 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       expect(nonSharingSuggestion.statusCode).toBe(404);
     });
 
-    it("keeps notes and CGC/vaccination for a mixed NGO + Träger member when the Träger peer is also a live sharing peer", async () => {
+    it("keeps notes, CGC/vaccination, and suggestion-request access for a mixed NGO + Träger member when the Träger peer is also a live sharing peer", async () => {
+      const emailSpy = vi
+        .spyOn(fastify.notify, "emailSuggestionRequest")
+        .mockResolvedValue(undefined);
+      const taggedSpy = vi
+        .spyOn(fastify.notify, "tagged")
+        .mockResolvedValue(undefined);
       await fastify.db.agentRepository.update([agentA1.id, agentA2.id], {
         sharesVolunteers: true,
       });
@@ -1551,22 +1559,79 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
         expect(data.infoExperience).toBe(`Private experience A2 ${suffix}`);
         expect(data.goodConductCertificate).toBe(DocumentStatusType.YES);
         expect(data.measlesVaccination).toBe(DocumentStatusType.YES);
+
+        const sharingSuggestion = await fastify.inject({
+          method: "POST",
+          url: `/volunteer/${volA2.id}/suggestion-request`,
+          cookies: { [accessCookieName]: mixedCookie },
+          payload: { opportunityId: oppA1.id },
+        });
+        expect(sharingSuggestion.statusCode).toBe(201);
+
+        await fastify.db.agentRepository.update(agentA2.id, {
+          sharesVolunteers: false,
+        });
+        const oneSidedOwnerOff = await fastify.inject({
+          method: "POST",
+          url: `/volunteer/${volA2.id}/suggestion-request`,
+          cookies: { [accessCookieName]: mixedCookie },
+          payload: { opportunityId: oppA1.id },
+        });
+        expect(oneSidedOwnerOff.statusCode).toBe(404);
+
+        await fastify.db.agentRepository.update(agentA1.id, {
+          sharesVolunteers: false,
+        });
+        await fastify.db.agentRepository.update(agentA2.id, {
+          sharesVolunteers: true,
+        });
+        const oneSidedRequesterOff = await fastify.inject({
+          method: "POST",
+          url: `/volunteer/${volA2.id}/suggestion-request`,
+          cookies: { [accessCookieName]: mixedCookie },
+          payload: { opportunityId: oppA1.id },
+        });
+        expect(oneSidedRequesterOff.statusCode).toBe(404);
       } finally {
+        emailSpy.mockRestore();
+        taggedSpy.mockRestore();
+        const comments = await fastify.db.commentRepository.find({
+          where: {
+            entityType: EntityTableName.VOLUNTEER,
+            entityId: volA2.id,
+          },
+        });
+        if (comments.length > 0) {
+          const commentIds = comments.map(({ id }) => id);
+          await fastify.db.commentRepository.manager
+            .getRepository(CommentPerson)
+            .delete({ commentId: In(commentIds) });
+          await fastify.db.commentRepository.delete({ id: In(commentIds) });
+        }
         await fastify.db.agentRepository.update([agentA1.id, agentA2.id], {
           sharesVolunteers: false,
         });
       }
     });
 
-    it("filters out-of-scope opportunities from GET /volunteer/:id/opportunity-linked for Träger callers", async () => {
-      const externalMatch =
-        await fastify.db.opportunityVolunteerRepository.save(
-          new OpportunityVolunteer({
-            opportunityId: oppOther.id,
-            volunteerId: volA1.id,
-            status: OpportunityVolunteerStatusType.MATCHED,
-          }),
-        );
+    it("filters out-of-scope opportunities from GET /volunteer/:id/opportunity-linked for Träger callers while leaving own-NGO volunteers unchanged", async () => {
+      const testMatches = await fastify.db.opportunityVolunteerRepository.save([
+        new OpportunityVolunteer({
+          opportunityId: oppOther.id,
+          volunteerId: volA1.id,
+          status: OpportunityVolunteerStatusType.MATCHED,
+        }),
+        new OpportunityVolunteer({
+          opportunityId: oppA2.id,
+          volunteerId: volA2.id,
+          status: OpportunityVolunteerStatusType.MATCHED,
+        }),
+        new OpportunityVolunteer({
+          opportunityId: oppOther.id,
+          volunteerId: volA2.id,
+          status: OpportunityVolunteerStatusType.MATCHED,
+        }),
+      ]);
       try {
         const traegerLinked = await fastify.inject({
           method: "GET",
@@ -1579,9 +1644,45 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
         ).map((item) => item.opportunityId);
         expect(oppIds).toContain(oppA1.id);
         expect(oppIds).not.toContain(oppOther.id);
+
+        const mixedOnTraegerVol = await fastify.inject({
+          method: "GET",
+          url: `/volunteer/${volA2.id}/opportunity-linked`,
+          cookies: { [accessCookieName]: mixedCookie },
+        });
+        expect(mixedOnTraegerVol.statusCode).toBe(200);
+        const mixedTraegerOppIds = (
+          mixedOnTraegerVol.json().data as { opportunityId: number }[]
+        ).map((item) => item.opportunityId);
+        expect(mixedTraegerOppIds).toContain(oppA2.id);
+        expect(mixedTraegerOppIds).not.toContain(oppOther.id);
+
+        const mixedOwnVol = await fastify.inject({
+          method: "GET",
+          url: `/volunteer/${volA1.id}/opportunity-linked`,
+          cookies: { [accessCookieName]: mixedCookie },
+        });
+        expect(mixedOwnVol.statusCode).toBe(200);
+        const mixedOwnOppIds = (
+          mixedOwnVol.json().data as { opportunityId: number }[]
+        ).map((item) => item.opportunityId);
+        expect(mixedOwnOppIds).toContain(oppA1.id);
+        expect(mixedOwnOppIds).toContain(oppOther.id);
+
+        const plainOwnVol = await fastify.inject({
+          method: "GET",
+          url: `/volunteer/${volA1.id}/opportunity-linked`,
+          cookies: { [accessCookieName]: plainNgoCookie },
+        });
+        expect(plainOwnVol.statusCode).toBe(200);
+        const plainOppIds = (
+          plainOwnVol.json().data as { opportunityId: number }[]
+        ).map((item) => item.opportunityId);
+        expect(plainOppIds).toContain(oppA1.id);
+        expect(plainOppIds).toContain(oppOther.id);
       } finally {
         await fastify.db.opportunityVolunteerRepository.delete(
-          externalMatch.id,
+          testMatches.map(({ id }) => id),
         );
       }
     });

@@ -14,7 +14,7 @@ import Person from "../../../data/entity/person.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { isStaffRole } from "../data/is-staff-role";
 import { isOwnAddressVisible } from "./own-address";
-import { CallerVisibility } from "./visible-persons";
+import { CallerVisibility, isOrgScopedOnlyVolunteer } from "./visible-persons";
 
 export const PERSON_PII_FIELDS = [
   "firstName",
@@ -111,25 +111,6 @@ function isCommentVisible(comment: Comment, ctx: CallerVisibility): boolean {
     return false;
   }
   return isEntityVisible(comment.entityType, comment.entityId, ctx);
-}
-
-function isOrgScopedOnlyVolunteer(
-  volunteer: Volunteer,
-  ctx: CallerVisibility,
-): boolean {
-  if (!ctx.orgScopeAgentIds?.size) {
-    return false;
-  }
-  const personId = volunteer.personId ?? volunteer.person?.id;
-  if (personId !== undefined && ctx.personIds.has(personId)) {
-    return false;
-  }
-  const ownerAgentId = volunteer.ownerAgentId ?? volunteer.ownerAgent?.id;
-  return (
-    ownerAgentId !== null &&
-    ownerAgentId !== undefined &&
-    ctx.orgScopeAgentIds.has(ownerAgentId)
-  );
 }
 
 function collectAddresses(

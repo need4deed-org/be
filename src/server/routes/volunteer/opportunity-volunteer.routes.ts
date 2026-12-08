@@ -32,15 +32,13 @@ import {
   isInactive,
   loadCommuteRangesForCaller,
 } from "../../utils";
-import {
-  getCallerOrganizationScope,
-  getCallerReadableAgentIds,
-} from "../../utils/data/get-caller-organization-scope";
+import { getCallerReadableAgentIds } from "../../utils/data/get-caller-organization-scope";
 import { resolveGroupCoordinatorScope } from "../../utils/data/group-scope";
 import { requestLanguage } from "../../utils/data/request-language";
 import { deleteMatch } from "../../utils/data/sync-volunteer-engagement";
 import { translateOpportunities } from "../../utils/data/translate-opportunities";
 import { maskForCaller } from "../../utils/pii/pre-serialization";
+import { isOrgScopedOnlyVolunteer } from "../../utils/pii/visible-persons";
 import { resolveVolunteerVisibility } from "../../utils/pii/volunteer-visibility";
 
 const msg400 = "URL param must ba a positive number";
@@ -87,25 +85,13 @@ export default function volunteerOpportunityVolunteerRoutes(
       });
 
       if (request.authUser?.role === UserRole.AGENT) {
-        const orgScope = await getCallerOrganizationScope(
-          request,
-          request.authUser.personId,
-        );
-        if (orgScope.organizationIds.length > 0) {
-          const [visibility, volunteer] = await Promise.all([
-            resolveVolunteerVisibility(request),
-            fastify.db.volunteerRepository.findOne({
-              select: { id: true, personId: true, ownerAgentId: true },
-              where: { id: volunteerId },
-            }),
-          ]);
-          const isOrgScopedVolunteer =
-            !!visibility?.excludePlatformPool ||
-            (!!volunteer &&
-              !visibility?.personIds.has(volunteer.personId) &&
-              volunteer.ownerAgentId !== null &&
-              !!visibility?.orgScopeAgentIds?.has(volunteer.ownerAgentId));
-          if (isOrgScopedVolunteer) {
+        const visibility = await resolveVolunteerVisibility(request);
+        if (visibility?.orgScopeAgentIds?.size) {
+          const volunteer = await fastify.db.volunteerRepository.findOne({
+            select: { id: true, personId: true, ownerAgentId: true },
+            where: { id: volunteerId },
+          });
+          if (volunteer && isOrgScopedOnlyVolunteer(volunteer, visibility)) {
             const [readableAgentIds, groupScope] = await Promise.all([
               getCallerReadableAgentIds(request, request.authUser.personId),
               resolveGroupCoordinatorScope(request),

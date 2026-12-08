@@ -46,6 +46,34 @@ export function anonymousVisibility(): CallerVisibility {
   };
 }
 
+export function isOrgScopedOnlyVolunteer(
+  volunteer: {
+    personId?: number | null;
+    person?: { id: number } | null;
+    ownerAgentId?: number | null;
+    ownerAgent?: { id: number } | null;
+  },
+  ctx: CallerVisibility | null | undefined,
+): boolean {
+  if (!ctx?.orgScopeAgentIds?.size) {
+    return false;
+  }
+  const personId = volunteer.personId ?? volunteer.person?.id;
+  if (
+    personId !== null &&
+    personId !== undefined &&
+    ctx.personIds.has(personId)
+  ) {
+    return false;
+  }
+  const ownerAgentId = volunteer.ownerAgentId ?? volunteer.ownerAgent?.id;
+  return (
+    ownerAgentId !== null &&
+    ownerAgentId !== undefined &&
+    ctx.orgScopeAgentIds.has(ownerAgentId)
+  );
+}
+
 export async function resolveCallerVisibility(
   request: FastifyRequest,
   user: User,

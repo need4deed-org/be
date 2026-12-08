@@ -125,15 +125,17 @@ export async function requestVolunteerSuggestion(
       "This volunteer is your NGO's own: suggest them directly.",
     );
   }
-  const sharing = await getLiveSharingAgentIds(request, [
-    opportunity.agentId,
-    ownerAgentId,
-  ]);
-  if (
-    !sharing.includes(opportunity.agentId) ||
-    !sharing.includes(ownerAgentId)
-  ) {
-    throw new NotFoundError(`Volunteer (id:${volunteerId}) not found.`);
+  if (!callerAgentIds.includes(ownerAgentId)) {
+    const sharing = await getLiveSharingAgentIds(request, [
+      opportunity.agentId,
+      ownerAgentId,
+    ]);
+    if (
+      !sharing.includes(opportunity.agentId) ||
+      !sharing.includes(ownerAgentId)
+    ) {
+      throw new NotFoundError(`Volunteer (id:${volunteerId}) not found.`);
+    }
   }
 
   const opportunityTag = `(opportunity #${opportunityId})`;
