@@ -1,11 +1,13 @@
 import { FastifyRequest } from "fastify";
 import {
+  AgentEngagementStatusType,
   AgentMembershipStatus,
   OpportunityVolunteerStatusType,
   UserRole,
 } from "need4deed-sdk";
 import { In } from "typeorm";
 import User from "../../../data/entity/user.entity";
+import { getActiveAgentMemberships } from "../data/get-agent-memberships";
 import { getCallerAgentIds } from "../data/get-caller-agent-ids";
 import { getCallerOrganizationScope } from "../data/get-caller-organization-scope";
 import { resolveGroupCoordinatorScope } from "../data/group-scope";
@@ -105,13 +107,24 @@ export async function resolveCallerVisibility(
     getNeed4deedAgentId(request),
   ]);
   visibility.need4deedAgentId = need4deedAgentId;
-  const callerAgentIds = groupScope
-    ? groupScope.agentIds
-    : await getCallerAgentIds(request, personId);
+  let callerAgentIds: number[];
+  let hasActiveDirectNgo = groupScope !== null;
+  if (groupScope) {
+    callerAgentIds = groupScope.agentIds;
+  } else if (orgScope.organizationIds.length > 0) {
+    const memberships = await getActiveAgentMemberships(personId);
+    callerAgentIds = [...new Set(memberships.map((m) => m.agentId))];
+    request.callerAgentIds ??= callerAgentIds;
+    hasActiveDirectNgo = memberships.some(
+      (m) => m.agent?.engagementStatus !== AgentEngagementStatusType.INACTIVE,
+    );
+  } else {
+    callerAgentIds = await getCallerAgentIds(request, personId);
+  }
   callerAgentIds.forEach((id) => agentIds.add(id));
 
   if (orgScope.organizationIds.length > 0) {
-    if (callerAgentIds.length === 0) {
+    if (!hasActiveDirectNgo) {
       visibility.excludePlatformPool = true;
     }
     withoutPlatformAgent(orgScope.agentIds, need4deedAgentId).forEach((id) =>

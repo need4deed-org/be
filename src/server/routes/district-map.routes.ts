@@ -78,6 +78,7 @@ import { mergeIntoWhere } from "../utils/data/merge-into-where";
 import { getNeed4deedAgentId } from "../utils/data/need4deed-agent";
 import { applyVolunteerOpportunityScope } from "../utils/data/owned-volunteer-scope";
 import { translateOpportunities } from "../utils/data/translate-opportunities";
+import { isOwnAddressVisible } from "../utils/pii/own-address";
 import {
   maskForCaller,
   resolveCallerMask,
@@ -634,12 +635,15 @@ export async function opportunityDistrictRoutes(fastify: FastifyInstance) {
         filter.availability,
       );
       const groupScope = await resolveGroupCoordinatorScope(request);
+      const searchComments = isStaffRole(request.authUser?.role)
+        ? true
+        : (groupScope?.agentIds ?? false);
       const where = getOpportunityWhere(
         filter,
         undefined,
         undefined,
         availabilityDealIds,
-        isStaffRole(request.authUser?.role) || groupScope !== null,
+        searchComments,
       );
       if (groupScope !== null || request.authUser?.role === UserRole.AGENT) {
         const readableAgentIds =
@@ -716,12 +720,15 @@ export async function opportunityDistrictRoutes(fastify: FastifyInstance) {
         filter.availability,
       );
       const groupScope = await resolveGroupCoordinatorScope(request);
+      const searchComments = isStaffRole(request.authUser?.role)
+        ? true
+        : (groupScope?.agentIds ?? false);
       const baseWhere = getOpportunityWhere(
         filter,
         undefined,
         undefined,
         availabilityDealIds,
-        isStaffRole(request.authUser?.role) || groupScope !== null,
+        searchComments,
       );
       if (groupScope !== null || request.authUser?.role === UserRole.AGENT) {
         const readableAgentIds =
@@ -778,10 +785,15 @@ export async function opportunityDistrictRoutes(fastify: FastifyInstance) {
           location.districtId === request.query.districtId
         );
       });
-      await maskForCaller(request, matching);
+      const callerMask = await resolveCallerMask(request);
       const items = matching.map((opportunity) => {
-        const { districtId, postcode } =
+        const { districtId, postcode: rawPostcode } =
           getOpportunityPhysicalLocation(opportunity);
+        const postcode =
+          opportunity.type === OpportunityType.ACCOMPANYING &&
+          !isOwnAddressVisible(callerMask, opportunity.id)
+            ? opportunity.agent?.address?.postcode
+            : rawPostcode;
         const coordinates = getCoordinates(postcode);
         const centroid = centroids.get(request.query.districtId);
         const hasCoordinates =

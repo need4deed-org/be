@@ -533,11 +533,14 @@ export default async function opportunityRoutes(
         });
       }
 
+      const searchComments = isStaffRole(request.authUser?.role)
+        ? true
+        : (groupScope?.agentIds ?? false);
       const where = await getOpportunityListWhere(
         request.query.filter,
         requestLanguage(request.query),
         request.query,
-        isStaffRole(request.authUser?.role) || groupScope !== null,
+        searchComments,
       );
       if (agentIds) {
         andIntoWhere(where, "agentId", In(agentIds));

@@ -3,6 +3,7 @@ import {
   AgentEngagementStatusType,
   AgentMembershipStatus,
   AgentRoleType,
+  EntityTableName,
   OpportunityStatusType,
   OpportunityType,
   OpportunityVolunteerStatusType,
@@ -13,6 +14,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accessCookieName } from "../../../config/constants";
 import { dataSource } from "../../../data/data-source";
+import Comment from "../../../data/entity/comment.entity";
 import Deal from "../../../data/entity/deal.entity";
 import Address from "../../../data/entity/location/address.entity";
 import Postcode from "../../../data/entity/location/postcode.entity";
@@ -27,19 +29,21 @@ import Organization from "../../../data/entity/organization.entity";
 import Person from "../../../data/entity/person.entity";
 import Post from "../../../data/entity/post.entity";
 import User from "../../../data/entity/user.entity";
+import VolunteerGroup from "../../../data/entity/volunteer-group.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
 import { hashPassword } from "../../../data/utils";
 import { getDistrictCentroids } from "../../../data/utils/get-district";
 import { createServer } from "../../../server";
 import { resolveNeed4deedAgentId } from "../../../server/utils/data/need4deed-agent";
+import { randomNumericSuffix } from "../../random";
 
 const PASSWORD = "test_password";
 const MASKED = /^[a-z]\*\*\*$/;
 
 describe("Träger members, /me organizationMemberships, and scoped read access", () => {
   let fastify: FastifyInstance;
-  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+  const suffix = randomNumericSuffix();
 
   let adminCookie: string;
   let coordinatorCookie: string;
@@ -176,6 +180,8 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
         ownerAgentId,
         statusEngagement: VolunteerStateEngagementType.AVAILABLE,
         statusType: VolunteerStateTypeType.REGULAR,
+        infoAbout: `Private about ${label} ${suffix}`,
+        infoExperience: `Private experience ${label} ${suffix}`,
       }),
     );
     createdVolunteerIds.push(volunteer.id);
@@ -910,6 +916,78 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       expect(memberMarker).toBeDefined();
       expect(memberMarker.lat).toBeCloseTo(Number(mapPostcode.latitude));
       expect(memberMarker.lon).toBeCloseTo(Number(mapPostcode.longitude));
+
+      // Non-accompanying opportunities keep their own coordinates for volunteer and Träger callers.
+      for (const cookie of [volunteerCookie, traegerCookie]) {
+        const nonOwnerMap = await fastify.inject({
+          method: "GET",
+          url: `/opportunity/map?districtId=${mapDistrictId}&language=de&filter[agentId]=${agentA1.id}`,
+          cookies: { [accessCookieName]: cookie },
+        });
+        expect(nonOwnerMap.statusCode).toBe(200);
+        const regularMarker = nonOwnerMap
+          .json()
+          .data.markers.find((m: { children: { id: number }[] }) =>
+            m.children.some((c) => c.id === oppA1.id),
+          );
+        expect(regularMarker).toBeDefined();
+        expect(regularMarker.lat).toBeCloseTo(Number(mapPostcode.latitude));
+        expect(regularMarker.lon).toBeCloseTo(Number(mapPostcode.longitude));
+      }
+    });
+
+    it("does not leak Träger NGO opportunity comments via search to a group coordinator who is also a Träger member", async () => {
+      const ownSecret = `OwnGroupCommentToken${suffix}`;
+      const traegerSecret = `TraegerCommentToken${suffix}`;
+      const group = await fastify.db.volunteerGroupRepository.save(
+        new VolunteerGroup({
+          title: `Group A1 ${suffix}`,
+          agentId: agentA1.id,
+        }),
+      );
+      const [ownComment, traegerComment] =
+        await fastify.db.commentRepository.save([
+          new Comment({
+            entityType: EntityTableName.OPPORTUNITY,
+            entityId: oppA1.id,
+            text: `Note containing ${ownSecret}`,
+            userId: coordinatorUser.id,
+          }),
+          new Comment({
+            entityType: EntityTableName.OPPORTUNITY,
+            entityId: oppA2.id,
+            text: `Note containing ${traegerSecret}`,
+            userId: coordinatorUser.id,
+          }),
+        ]);
+
+      try {
+        const ownHit = await fastify.inject({
+          method: "GET",
+          url: `/opportunity?filter[search]=${encodeURIComponent(ownSecret)}`,
+          cookies: { [accessCookieName]: mixedCookie },
+        });
+        expect(ownHit.statusCode).toBe(200);
+        expect(ownHit.json().data.map((o: { id: number }) => o.id)).toContain(
+          oppA1.id,
+        );
+
+        const traegerMiss = await fastify.inject({
+          method: "GET",
+          url: `/opportunity?filter[search]=${encodeURIComponent(traegerSecret)}`,
+          cookies: { [accessCookieName]: mixedCookie },
+        });
+        expect(traegerMiss.statusCode).toBe(200);
+        expect(
+          traegerMiss.json().data.map((o: { id: number }) => o.id),
+        ).not.toContain(oppA2.id);
+      } finally {
+        await fastify.db.commentRepository.delete([
+          ownComment.id,
+          traegerComment.id,
+        ]);
+        await fastify.db.volunteerGroupRepository.delete(group.id);
+      }
     });
 
     it("allows Träger users to read opportunity sub-resources (masked) while denying writes and other orgs", async () => {
@@ -1085,11 +1163,14 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
         cookies: { [accessCookieName]: traegerCookie },
       });
       expect(ownRes.statusCode).toBe(200);
-      const person = ownRes.json().data.person;
+      const volData = ownRes.json().data;
+      const person = volData.person;
       expect(person.firstName).toMatch(MASKED);
       expect(person.lastName).toMatch(MASKED);
       expect(person.email).toMatch(MASKED);
       expect(person.phone).toMatch(MASKED);
+      expect(volData.infoAbout).toBe("");
+      expect(volData.infoExperience).toBe("");
 
       expect(
         (
@@ -1165,6 +1246,12 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       });
       expect(volOwnRes.statusCode).toBe(200);
       expect(volOwnRes.json().data.person.firstName).toBe("VolFirstA1");
+      expect(volOwnRes.json().data.infoAbout).toBe(
+        `Private about A1 ${suffix}`,
+      );
+      expect(volOwnRes.json().data.infoExperience).toBe(
+        `Private experience A1 ${suffix}`,
+      );
 
       const volPoolRes = await fastify.inject({
         method: "GET",

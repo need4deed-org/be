@@ -9,7 +9,7 @@ export function canSeeOpportunityDescription(
   opportunityType: OpportunityType,
   role: UserRole | undefined,
   matchStatus: OpportunityVolunteerStatusType | null | undefined,
-  isOwnOpportunity = true,
+  isOwnOpportunity = false,
 ): boolean {
   if (opportunityType !== OpportunityType.ACCOMPANYING) {
     return true;

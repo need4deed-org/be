@@ -409,4 +409,30 @@ describe("getOpportunityWhere", () => {
       dealLanguage: { language: { id: "9" } },
     });
   });
+
+  it("scopes opportunity comment search to the given agent IDs when searchComments is an array", () => {
+    const where = getOpportunityWhere(
+      { search: "secret" },
+      undefined,
+      undefined,
+      null,
+      [10, 20],
+    );
+    const branches = Array.isArray(where) ? where : [where];
+    const profileBranch = branches.find(
+      (b) => b.id && typeof b.id === "object" && "getSql" in b.id,
+    );
+    expect(profileBranch).toBeDefined();
+    const rawOp = profileBranch!.id as {
+      getSql: (alias: string) => string;
+      objectLiteralParameters: Record<string, unknown>;
+    };
+    expect(rawOp.getSql("op.id")).toContain(
+      "op.agent_id = ANY(:commentSearchAgentIds)",
+    );
+    expect(rawOp.objectLiteralParameters).toMatchObject({
+      searchPattern: "%secret%",
+      commentSearchAgentIds: [10, 20],
+    });
+  });
 });

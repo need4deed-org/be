@@ -1,5 +1,6 @@
 import type { FastifyRequest } from "fastify";
 import {
+  AgentEngagementStatusType,
   AgentMembershipStatus,
   OpportunityVolunteerStatusType,
   UserRole,
@@ -293,6 +294,29 @@ describe("resolveCallerVisibility", () => {
       expect(sorted(v.ownerAgentIds)).toEqual([42, 43]);
       expect(sorted(v.opportunityIds)).toEqual([100]);
       expect(sorted(v.personIds)).toEqual([1, 2, 8, 11]);
+    });
+
+    it("excludes the platform pool for a Träger member whose only direct NGO membership is inactive", async () => {
+      mockMemberships.mockResolvedValueOnce([
+        {
+          agentId: 42,
+          agent: { engagementStatus: AgentEngagementStatusType.INACTIVE },
+        },
+      ] as unknown as Awaited<ReturnType<typeof getActiveAgentMemberships>>);
+      mockOrgScope.mockResolvedValueOnce({
+        organizationIds: [10],
+        agentIds: [43],
+      });
+      find.mockResolvedValueOnce([]);
+      query.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+
+      const v = await resolveCallerVisibility(
+        request,
+        makeUser(UserRole.AGENT, 1),
+      );
+
+      expect(v.excludePlatformPool).toBe(true);
+      expect(sorted(v.ownerAgentIds)).toEqual([42, 43]);
     });
   });
 });

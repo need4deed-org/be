@@ -10,6 +10,7 @@ import Accompanying from "../../../../data/entity/opportunity/accompanying.entit
 import Agent from "../../../../data/entity/opportunity/agent.entity";
 import Opportunity from "../../../../data/entity/opportunity/opportunity.entity";
 import Person from "../../../../data/entity/person.entity";
+import Volunteer from "../../../../data/entity/volunteer/volunteer.entity";
 import { maskPii, maskString } from "../../../../server/utils/pii/mask";
 import { CallerVisibility } from "../../../../server/utils/pii/visible-persons";
 
@@ -503,6 +504,36 @@ describe("maskPii", () => {
       });
       maskPii(c, ctx({ userId: 1, opportunityIds: [5], agentIds: [3] }));
       expect(c.text).toMatch(MASKED);
+    });
+  });
+
+  describe("Volunteer notes", () => {
+    it("blanks infoAbout and infoExperience when the volunteer's person is not visible", () => {
+      const v = Object.assign(new Volunteer(), {
+        id: 10,
+        personId: 2,
+        person: makePerson(2),
+        infoAbout: "Lives near Alexanderplatz",
+        infoExperience: "Tutored kids for 3 years",
+      });
+      maskPii(v, ctx({ personIds: [1] }));
+      expect(v.infoAbout).toBe("");
+      expect(v.infoExperience).toBe("");
+      expect(v.person.firstName).toMatch(MASKED);
+    });
+
+    it("keeps infoAbout and infoExperience when the volunteer's person is visible", () => {
+      const v = Object.assign(new Volunteer(), {
+        id: 10,
+        personId: 1,
+        person: makePerson(1),
+        infoAbout: "Lives near Alexanderplatz",
+        infoExperience: "Tutored kids for 3 years",
+      });
+      maskPii(v, ctx({ personIds: [1] }));
+      expect(v.infoAbout).toBe("Lives near Alexanderplatz");
+      expect(v.infoExperience).toBe("Tutored kids for 3 years");
+      expect(v.person.firstName).toBe("John");
     });
   });
 });

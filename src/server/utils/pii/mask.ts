@@ -9,6 +9,7 @@ import Accompanying from "../../../data/entity/opportunity/accompanying.entity";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import Person from "../../../data/entity/person.entity";
+import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { isStaffRole } from "../data/is-staff-role";
 import { isOwnAddressVisible } from "./own-address";
 import { CallerVisibility } from "./visible-persons";
@@ -243,6 +244,12 @@ function walk(
           hideValue: true,
         });
       }
+    }
+  } else if (node instanceof Volunteer) {
+    const personId = node.personId ?? node.person?.id;
+    if (personId === undefined || !ctx.personIds.has(personId)) {
+      node.infoAbout = "";
+      node.infoExperience = "";
     }
   } else if (node instanceof Comment) {
     if (!isCommentVisible(node, ctx)) {
