@@ -21,7 +21,7 @@ import {
   QuerystringOpportunityList,
 } from "../../types";
 import { commentMatch } from "./comment-search-sql";
-import { normalizeStringArrayInput } from "./for-routes";
+import { normalizeStringArrayInput } from "./common";
 import { dealIdIn } from "./get-availability-deal-ids";
 import { dealOptionMatch } from "./option-search-sql";
 import { parseDateOnly } from "./parse-date-only";

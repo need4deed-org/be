@@ -124,12 +124,8 @@ import {
   upsertOnetimer,
   writeOpportunityLegacy,
 } from "../../utils";
+import { createAddress, patchAddress } from "../../utils/data/address";
 import { engagementChangeDetail } from "../../utils/data/engagement-change-detail";
-import {
-  addTranslatedFields,
-  createAddress,
-  patchAddress,
-} from "../../utils/data/for-routes";
 import { getCallerMatchStatus } from "../../utils/data/get-caller-match-status";
 import { getOtherOpportunities } from "../../utils/data/get-other-opportunities";
 import { logEmailCommunication } from "../../utils/data/log-email-communication";
@@ -151,6 +147,7 @@ import {
   queueOpportunityTranslation,
   translateOpportunities,
 } from "../../utils/data/translate-opportunities";
+import { addTranslatedFields } from "../../utils/data/translation";
 import { canSeeOpportunityDescription } from "../../utils/pii/accompanying-description";
 import { isOwnAddressVisible } from "../../utils/pii/own-address";
 import {

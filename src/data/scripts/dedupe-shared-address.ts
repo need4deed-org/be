@@ -1,7 +1,7 @@
 import "reflect-metadata";
 import { DataSource, EntityManager, In } from "typeorm";
 import logger from "../../logger";
-import { createAddress } from "../../server/utils/data/for-routes";
+import { createAddress } from "../../server/utils/data/address";
 import { dataSource } from "../data-source";
 import Address from "../entity/location/address.entity";
 import Person from "../entity/person.entity";

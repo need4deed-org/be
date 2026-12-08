@@ -1,0 +1,168 @@
+import { DataSource, EntityManager } from "typeorm";
+import { BadRequestError } from "../../../config";
+import { dataSource } from "../../../data/data-source";
+import Address from "../../../data/entity/location/address.entity";
+import Postcode from "../../../data/entity/location/postcode.entity";
+import Person from "../../../data/entity/person.entity";
+import { getPostcode, getRepository } from "../../../data/utils";
+import { patchEntity } from "./common";
+
+export { getPostcode } from "../../../data/utils";
+
+export async function patchAddress(
+  addressData: Partial<Address>,
+  postcodeData: Partial<Postcode>,
+  manager: DataSource | EntityManager = dataSource,
+): Promise<boolean> {
+  const address = { ...addressData } as Address;
+
+  if (postcodeData?.id || postcodeData?.value) {
+    const postcodeId = await resolvePostcodeId(postcodeData, manager);
+    if (!postcodeId) {
+      return false;
+    }
+    address.postcodeId = postcodeId;
+  }
+
+  return Boolean(await patchEntity(Address, address, undefined, manager));
+}
+
+export async function resolvePostcodeId(
+  postcodeData: Partial<Postcode> | undefined,
+  manager: DataSource | EntityManager = dataSource,
+): Promise<number | undefined> {
+  if (postcodeData?.id) {
+    return postcodeData.id;
+  }
+  if (!postcodeData?.value) {
+    return undefined;
+  }
+  const postcode = await getPostcode(postcodeData.value, {
+    createOnlyGerman: true,
+    manager,
+  });
+  return postcode?.id;
+}
+
+export async function resolveAddressPostcode(
+  value: string | undefined,
+  manager: DataSource | EntityManager = dataSource,
+): Promise<Partial<Postcode>> {
+  if (!value) {
+    return {};
+  }
+  const id = await resolvePostcodeId({ value }, manager);
+  if (!id) {
+    throw new BadRequestError("Address not saved: invalid postcode.");
+  }
+  return { id };
+}
+
+export async function createAddress(
+  addressData: Partial<Address>,
+  postcodeData: Partial<Postcode>,
+  manager: DataSource | EntityManager = dataSource,
+): Promise<Address | null> {
+  const addressRepository = getRepository(manager, Address);
+
+  const postcodeId = await resolvePostcodeId(postcodeData, manager);
+  if (!postcodeId) {
+    return null;
+  }
+
+  const address = addressRepository.create({ ...addressData, postcodeId });
+  return await addressRepository.save(address);
+}
+
+export async function isAddressShared(
+  addressId: number,
+  manager: DataSource | EntityManager = dataSource,
+  {
+    exceptOrganizationId,
+    exceptPersonId,
+  }: { exceptOrganizationId?: number; exceptPersonId?: number } = {},
+): Promise<boolean> {
+  const [{ shared }]: { shared: boolean }[] = await manager.query(
+    `SELECT EXISTS (SELECT 1 FROM "agent" WHERE "address_id" = $1)
+         OR EXISTS (SELECT 1 FROM "person" WHERE "address_id" = $1 AND "id" <> $3)
+         OR EXISTS (SELECT 1 FROM "opportunity" WHERE "address_id" = $1)
+         OR EXISTS (SELECT 1 FROM "organization" WHERE "address_id" = $1 AND "id" <> $2)
+       AS "shared"`,
+    [addressId, exceptOrganizationId ?? 0, exceptPersonId ?? 0],
+  );
+  return shared;
+}
+
+export async function deleteAddressIfUnshared(
+  addressId: number,
+  manager: EntityManager,
+): Promise<void> {
+  const repository = getRepository(manager, Address);
+  const address = await repository.findOne({
+    where: { id: addressId },
+    lock: { mode: "pessimistic_write" },
+  });
+  if (address && !(await isAddressShared(addressId, manager))) {
+    await repository.delete({ id: addressId });
+  }
+}
+
+export async function patchOrReplaceAddress(
+  personId: number,
+  addressData: Partial<Address> & { id: number },
+  postcodeData: Partial<Postcode>,
+  manager: DataSource | EntityManager = dataSource,
+): Promise<number | false> {
+  if (
+    manager instanceof EntityManager &&
+    manager.queryRunner?.isTransactionActive
+  ) {
+    await manager.getRepository(Person).findOne({
+      select: { id: true },
+      where: { id: personId },
+      lock: { mode: "pessimistic_write" },
+    });
+    await manager.getRepository(Address).findOne({
+      where: { id: addressData.id },
+      lock: { mode: "pessimistic_write" },
+    });
+  }
+
+  const shared = await isAddressShared(addressData.id, manager, {
+    exceptPersonId: personId,
+  });
+  if (!shared) {
+    return (await patchAddress(addressData, postcodeData, manager))
+      ? addressData.id
+      : false;
+  }
+
+  const current = await getRepository(manager, Address).findOneBy({
+    id: addressData.id,
+  });
+  if (!current) {
+    return false;
+  }
+
+  const { id: _addressId, ...patchFields } = addressData;
+  const created = await createAddress(
+    {
+      street: current.street,
+      city: current.city,
+      ...patchFields,
+    },
+    postcodeData?.id || postcodeData?.value
+      ? postcodeData
+      : { id: current.postcodeId },
+    manager,
+  );
+  if (!created) {
+    return false;
+  }
+
+  await getRepository(manager, Person).update(
+    { id: personId },
+    { addressId: created.id },
+  );
+  return created.id;
+}

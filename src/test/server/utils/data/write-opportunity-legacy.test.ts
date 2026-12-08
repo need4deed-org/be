@@ -5,7 +5,7 @@ import { languageIdOf } from "../../../../server/utils/data/request-language";
 import { writeOpportunityLegacy } from "../../../../server/utils/data/write-opportunity-legacy";
 
 const setAgentSearchingMock = vi.fn();
-vi.mock("../../../../server/utils/data/for-routes", () => ({
+vi.mock("../../../../server/utils/data/agent", () => ({
   impliesAgentSearching: (status: OpportunityStatusType) =>
     [
       OpportunityStatusType.NEW,

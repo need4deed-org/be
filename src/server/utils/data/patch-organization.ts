@@ -17,7 +17,7 @@ import {
 } from "../../../services/translation/queue";
 import { writeHumanTranslations } from "../../../services/translation/write";
 import { assertMaxTextLength } from "../../../services/utils";
-import { isAddressShared, resolveAddressPostcode } from "./for-routes";
+import { isAddressShared, resolveAddressPostcode } from "./address";
 import { languageIdOf } from "./request-language";
 
 type OrganizationColumns = Partial<

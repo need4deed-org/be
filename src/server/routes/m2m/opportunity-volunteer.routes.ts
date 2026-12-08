@@ -36,7 +36,6 @@ import {
   isOwnersPendingSuggestion,
 } from "../../utils/data/assert-agent-can-create-match";
 import { agentOwnsOpportunity } from "../../utils/data/assert-agent-owns-opportunity";
-import { addTranslatedFields } from "../../utils/data/for-routes";
 import {
   areAgentsInSameGroup,
   resolveGroupCoordinatorScope,
@@ -47,6 +46,7 @@ import {
   removeUnsentEmailLog,
 } from "../../utils/data/log-email-communication";
 import { deleteMatch } from "../../utils/data/sync-volunteer-engagement";
+import { addTranslatedFields } from "../../utils/data/translation";
 import {
   assertNotHiddenFromStaff,
   assertVolunteerVisible,

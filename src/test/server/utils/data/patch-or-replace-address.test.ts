@@ -4,7 +4,7 @@ import Address from "../../../../data/entity/location/address.entity";
 import Postcode from "../../../../data/entity/location/postcode.entity";
 import Person from "../../../../data/entity/person.entity";
 import { getRepository } from "../../../../data/utils";
-import { patchOrReplaceAddress } from "../../../../server/utils/data/for-routes";
+import { patchOrReplaceAddress } from "../../../../server/utils/data/address";
 import { randomNumericSuffix } from "../../../random";
 import { firstSeeded } from "../../../seeded";
 import { captureSql } from "../../../sql-capture";
