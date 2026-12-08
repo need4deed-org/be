@@ -8,10 +8,12 @@ import {
   ApiCoordinatorInvitePost,
   ApiCoordinatorInviteResponse,
   ApiCoordinatorRegisterWithInvite,
+  ApiGroupMembershipSummary,
   ApiOrganizationMembershipSummary,
   ApiUserGet,
   ApiUserPost,
   ApiUserPostReply,
+  ApiUserPublic,
   ApiUserVerifyEmail,
   Lang,
   SortOrder,
@@ -28,6 +30,7 @@ import {
 } from "../../config";
 import {
   COORDINATOR_INVITE_LIFESPAN_MS,
+  emailFromContact,
   urlCoordinatorInvite,
 } from "../../config/constants";
 import Person from "../../data/entity/person.entity";
@@ -36,6 +39,7 @@ import { hashPassword } from "../../data/utils";
 import logger from "../../logger";
 import {
   dtoUserPostReply,
+  dtoUserPublic,
   serializeUserToMeDTO,
 } from "../../services/dto/dto-user";
 import { signPasswordResetToken } from "../../services/notify";
@@ -48,6 +52,7 @@ import {
   registerWithInviteQuerySchema,
   selfRegisterUserBodySchema,
   signedLinkResponseSchema,
+  userListResponseSchema,
   userRegisterResponseSchema,
   userResponseSchema,
   userResponseSchemaIncludePerson,
@@ -84,6 +89,7 @@ import { getActiveAgentMemberships } from "../utils/data/get-agent-memberships";
 import { pickRepresentativeMembership } from "../utils/data/get-agent-person-representative";
 import { getActiveOrganizationMemberships } from "../utils/data/get-organization-memberships";
 import { getVolunteerIdByPersonId } from "../utils/data/get-volunteer-id-by-person-id";
+import { getGroupMemberships } from "../utils/data/group-memberships";
 import { isAgentDomainAllowed } from "../utils/data/is-agent-domain-allowed";
 import { resolveNgoRegistrationOwner } from "../utils/data/ngo-registration-token";
 import { notifyMembershipRequests } from "../utils/data/notify-membership-requests";
@@ -103,13 +109,13 @@ export default async function userRoutes(
 ) {
   fastify.get<{
     Querystring: QuerystringUserList;
-    Reply: ReplyDataCount<ApiUserGet[]>;
+    Reply: ReplyDataCount<ApiUserGet[] | ApiUserPublic[]>;
   }>(
     "/",
     {
       schema: {
         querystring: userListQuerySchema,
-        response: responseSchema("ApiUserMe#", true),
+        response: userListResponseSchema,
       },
       onRequest: [fastify.authenticate()],
     },
@@ -118,7 +124,7 @@ export default async function userRoutes(
       const [skip, take] = getSkipTake({ page, limit });
       const direction = sortOrder === SortOrder.OldToNew ? "ASC" : "DESC";
 
-      // Non-staff only see staff accounts, never volunteers' or NGO users' emails.
+      // Non-staff only see active staff accounts, by name, without contact details.
       const callerRole = request.authUser?.role;
       const isPrivileged = isStaffRole(callerRole);
       if (!isPrivileged && role && !isStaffRole(role)) {
@@ -126,7 +132,11 @@ export default async function userRoutes(
           .status(200)
           .send({ message: "List of users page:1", data: [], count: 0 });
       }
-      const where = getUserWhere(search, role) as FindOptionsWhere<User>;
+      const where = getUserWhere(
+        search,
+        role,
+        isPrivileged,
+      ) as FindOptionsWhere<User>;
       if (!isPrivileged) {
         where.role = role ?? In(STAFF_ROLES);
         where.isActive = true;
@@ -142,12 +152,39 @@ export default async function userRoutes(
         order: { id: direction },
       });
 
-      const data = users.map((user) => serializeUserToMeDTO(user));
+      const data = isPrivileged
+        ? users.map((user) => serializeUserToMeDTO(user))
+        : users.map(dtoUserPublic);
 
       return reply.status(200).send({
         message: `List of users page:${page || 1}`,
         data,
         count,
+      });
+    },
+  );
+
+  fastify.get<{ Reply: { message: string; data: ApiUserPublic } }>(
+    "/contact",
+    {
+      schema: { response: responseSchema("ApiUserPublic#") },
+      onRequest: [fastify.authenticate()],
+    },
+    async (_request, reply) => {
+      const contact = await fastify.db.userRepository.findOne({
+        where: {
+          email: ILike(escapeLikePattern(emailFromContact)),
+          role: In(STAFF_ROLES),
+          isActive: true,
+        },
+        relations: ["person"],
+      });
+      if (!contact) {
+        throw new NotFoundError("Contact account not found.");
+      }
+      return reply.status(200).send({
+        message: "Contact account",
+        data: dtoUserPublic(contact),
       });
     },
   );
@@ -303,11 +340,14 @@ export default async function userRoutes(
         let organizationMemberships:
           | ApiOrganizationMembershipSummary[]
           | undefined;
+        let groupMemberships: ApiGroupMembershipSummary[] | undefined;
         if (user.role === UserRole.AGENT && user.personId) {
-          const [memberships, orgMemberships] = await Promise.all([
+          const [memberships, orgMemberships, groups] = await Promise.all([
             getActiveAgentMemberships(user.personId),
             getActiveOrganizationMemberships(user.personId),
+            getGroupMemberships(userRepository.manager, user.personId),
           ]);
+          groupMemberships = groups;
           agentId = pickRepresentativeMembership(memberships)?.agentId;
 
           const membershipsByAgentId = new Map(
@@ -335,6 +375,7 @@ export default async function userRoutes(
           agentMemberships,
           volunteerId,
           organizationMemberships,
+          groupMemberships,
         );
         return reply
           .status(200)

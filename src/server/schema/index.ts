@@ -12,6 +12,7 @@ export * from "./event-n4d-registration.schema";
 export * from "./opportunity-volunteer-patch.schema";
 export * from "./response-schema";
 export * from "./responseErrors";
+export * from "./agent-statistics.schema";
 export * from "./statistics.schema";
 export * from "./trusted-domain.schema";
 export * from "./user.schema";

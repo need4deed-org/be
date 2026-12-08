@@ -1,8 +1,10 @@
 import {
   ApiAgentMembershipSummary,
+  ApiGroupMembershipSummary,
   ApiOrganizationMembershipSummary,
   ApiUserGet,
   ApiUserPostReply,
+  ApiUserPublic,
 } from "need4deed-sdk";
 import User from "../../data/entity/user.entity";
 
@@ -12,6 +14,7 @@ export function serializeUserToMeDTO(
   agentMemberships?: ApiAgentMembershipSummary[],
   volunteerId?: number,
   organizationMemberships?: ApiOrganizationMembershipSummary[],
+  groupMemberships?: ApiGroupMembershipSummary[],
 ): ApiUserGet {
   return {
     id: user.id,
@@ -27,8 +30,21 @@ export function serializeUserToMeDTO(
     agentId,
     agentMemberships,
     organizationMemberships,
+    groupMemberships,
     volunteerId,
     deactivatedAt: user.deactivatedAt ?? null,
+  };
+}
+
+export function dtoUserPublic(user: User): ApiUserPublic {
+  return {
+    id: user.id,
+    personId: user.personId ?? undefined,
+    role: user.role,
+    isActive: user.isActive,
+    firstName: user.person?.firstName || "",
+    fullName: user.person?.name || "",
+    avatarUrl: user.person?.avatarUrl || "",
   };
 }
 

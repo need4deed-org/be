@@ -12,7 +12,7 @@ const paginationProps = {
   page: { type: "integer", minimum: 1 },
   limit: { type: "integer", minimum: 1, maximum: 120 },
 };
-const langProp = { language: { type: "string" } };
+export const langProp = { language: { type: "string" } };
 
 const recommendedLimitProp = {
   limit: {
