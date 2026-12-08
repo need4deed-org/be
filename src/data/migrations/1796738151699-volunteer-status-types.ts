@@ -33,7 +33,9 @@ export class VolunteerStatusTypes1796738151699 implements MigrationInterface {
     await queryRunner.query(
       `UPDATE "volunteer" SET "status_type" = (CASE
         WHEN "status_types" @> ARRAY['regular', 'accompanying']::"public"."volunteer_status_types_enum"[] THEN 'regular-accompanying'
-        ELSE "status_types"[1]::text
+        WHEN 'accompanying' = ANY("status_types") THEN 'accompanying'
+        WHEN 'regular' = ANY("status_types") THEN 'regular'
+        ELSE 'events'
       END)::"public"."volunteer_status_type_enum"
       WHERE cardinality("status_types") > 0`,
     );

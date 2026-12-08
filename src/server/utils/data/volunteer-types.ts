@@ -28,8 +28,11 @@ export function legacyStatusType(
 }
 
 export function legacyStatusTypeSql(column: string): string {
+  const has = (type: VolunteerType) => `'${type}' = ANY(${column}::text[])`;
   return `CASE
-    WHEN ${column}::text[] @> ARRAY['${OpportunityType.REGULAR}', '${OpportunityType.ACCOMPANYING}'] THEN '${ProfileVolunteeringType.REGULAR_ACCOMPANYING}'
-    ELSE (${column}::text[])[1]
+    WHEN ${has(OpportunityType.REGULAR)} AND ${has(OpportunityType.ACCOMPANYING)} THEN '${ProfileVolunteeringType.REGULAR_ACCOMPANYING}'
+    ${Object.values(OpportunityType)
+      .map((type) => `WHEN ${has(type)} THEN '${type}'`)
+      .join("\n    ")}
   END`;
 }
