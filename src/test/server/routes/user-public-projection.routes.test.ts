@@ -154,37 +154,48 @@ describe("GET /user for non-staff callers", () => {
       }
     });
 
+    let contact: User | undefined;
+
+    async function setContact(isActive?: boolean) {
+      if (isActive === undefined) {
+        if (contact) {
+          await fastify.db.userRepository.delete(contact.id);
+          contact = undefined;
+        }
+        return;
+      }
+      contact ??= await createAccount(UserRole.ADMIN, emailFromContact);
+      await fastify.db.userRepository.update(contact.id, { isActive });
+    }
+
     it("answers 404 while there is no contact account", async () => {
+      await setContact();
       const response = await get("/user/contact", UserRole.AGENT);
       expect(response.statusCode, response.body).toBe(404);
     });
 
     it("answers 404 when the contact account is inactive", async () => {
-      const contact = await createAccount(
-        UserRole.ADMIN,
-        emailFromContact,
-        false,
-      );
+      await setContact(false);
       const response = await get("/user/contact", UserRole.AGENT);
       expect(response.statusCode, response.body).toBe(404);
-      await fastify.db.userRepository.update(contact.id, { isActive: true });
     });
 
     it("gives the contact account to any signed-in user, without its email", async () => {
+      await setContact(true);
       const response = await get("/user/contact", UserRole.VOLUNTEER);
       expect(response.statusCode, response.body).toBe(200);
-      const contact = response.json().data;
-      expect(Object.keys(contact).sort()).toEqual(PUBLIC_KEYS);
-      expect(contact.personId).toEqual(expect.any(Number));
+      const body = response.json().data;
+      expect(Object.keys(body).sort()).toEqual(PUBLIC_KEYS);
+      expect(body.personId).toEqual(expect.any(Number));
       expect(response.body).not.toContain(emailFromContact);
     });
+  });
 
-    it("requires a signed-in user", async () => {
-      const response = await fastify.inject({
-        method: "GET",
-        url: "/user/contact",
-      });
-      expect(response.statusCode).toBe(401);
+  it("requires a signed-in user for GET /user/contact", async () => {
+    const response = await fastify.inject({
+      method: "GET",
+      url: "/user/contact",
     });
+    expect(response.statusCode).toBe(401);
   });
 });

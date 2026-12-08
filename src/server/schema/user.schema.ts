@@ -1,5 +1,6 @@
 import { existingPersonSchema, newPersonSchema } from "./person.schema";
 import { responseErrors } from "./responseErrors";
+import sdkTypesSchema from "./sdk-types.json";
 
 export const createUserBodySchema = {
   type: "object",
@@ -215,16 +216,16 @@ export const changePasswordSchema = {
   required: ["password", "newPassword"],
 };
 
+const { $id: _id, ...userMeSchema } = sdkTypesSchema.definitions.ApiUserMe;
+const userListItemSchema = { ...userMeSchema, required: ["id", "role"] };
+
 export const userListResponseSchema = {
   200: {
     type: "object",
     properties: {
       message: { type: "string" },
       count: { type: "number" },
-      data: {
-        type: "array",
-        items: { anyOf: [{ $ref: "ApiUserMe#" }, { $ref: "ApiUserPublic#" }] },
-      },
+      data: { type: "array", items: userListItemSchema },
     },
     required: ["message", "data"],
     additionalProperties: false,
