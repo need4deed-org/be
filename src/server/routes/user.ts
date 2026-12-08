@@ -4,6 +4,7 @@ import {
   FastifyPluginOptions,
 } from "fastify";
 import {
+  AgentRoleType,
   ApiAgentMembershipSummary,
   ApiCoordinatorInvitePost,
   ApiCoordinatorInviteResponse,
@@ -357,11 +358,21 @@ export default async function userRoutes(
             ]),
           );
           agentMemberships = Array.from(membershipsByAgentId.values());
-          organizationMemberships = orgMemberships.map((m) => ({
-            organizationId: m.organizationId,
-            organizationTitle: m.organization?.title ?? "",
-            role: m.role,
-          }));
+          const orgMembershipsByOrgId = new Map<
+            number,
+            ApiOrganizationMembershipSummary
+          >();
+          for (const m of orgMemberships) {
+            const existing = orgMembershipsByOrgId.get(m.organizationId);
+            if (!existing || m.role === AgentRoleType.MANAGER) {
+              orgMembershipsByOrgId.set(m.organizationId, {
+                organizationId: m.organizationId,
+                organizationTitle: m.organization?.title ?? "",
+                role: m.role,
+              });
+            }
+          }
+          organizationMemberships = Array.from(orgMembershipsByOrgId.values());
         }
 
         let volunteerId: number | undefined;

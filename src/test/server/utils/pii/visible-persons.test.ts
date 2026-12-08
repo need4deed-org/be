@@ -249,6 +249,7 @@ describe("resolveCallerVisibility", () => {
 
       expect(v.excludePlatformPool).toBe(true);
       expect(sorted(v.ownerAgentIds)).toEqual([42, 43]);
+      expect(sorted(v.orgScopeAgentIds!)).toEqual([42, 43]);
       expect([...v.agentIds]).toEqual([]);
       expect([...v.opportunityIds]).toEqual([]);
       expect([...v.personIds]).toEqual([5]);
@@ -292,6 +293,7 @@ describe("resolveCallerVisibility", () => {
       expect(v.excludePlatformPool).toBeUndefined();
       expect(sorted(v.agentIds)).toEqual([42]);
       expect(sorted(v.ownerAgentIds)).toEqual([42, 43]);
+      expect(sorted(v.orgScopeAgentIds!)).toEqual([43]);
       expect(sorted(v.opportunityIds)).toEqual([100]);
       expect(sorted(v.personIds)).toEqual([1, 2, 8, 11]);
     });
@@ -317,6 +319,7 @@ describe("resolveCallerVisibility", () => {
 
       expect(v.excludePlatformPool).toBe(true);
       expect(sorted(v.ownerAgentIds)).toEqual([42, 43]);
+      expect(sorted(v.orgScopeAgentIds!)).toEqual([43]);
     });
   });
 });

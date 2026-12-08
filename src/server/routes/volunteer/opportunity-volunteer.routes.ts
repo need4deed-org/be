@@ -2,6 +2,7 @@ import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import {
   ApiOpportunityVolunteerGet,
   OpportunityVolunteerStatusType,
+  UserRole,
 } from "need4deed-sdk";
 import {
   BadRequestError,
@@ -31,10 +32,16 @@ import {
   isInactive,
   loadCommuteRangesForCaller,
 } from "../../utils";
+import {
+  getCallerOrganizationScope,
+  getCallerReadableAgentIds,
+} from "../../utils/data/get-caller-organization-scope";
+import { resolveGroupCoordinatorScope } from "../../utils/data/group-scope";
 import { requestLanguage } from "../../utils/data/request-language";
 import { deleteMatch } from "../../utils/data/sync-volunteer-engagement";
 import { translateOpportunities } from "../../utils/data/translate-opportunities";
 import { maskForCaller } from "../../utils/pii/pre-serialization";
+import { resolveVolunteerVisibility } from "../../utils/pii/volunteer-visibility";
 
 const msg400 = "URL param must ba a positive number";
 
@@ -72,12 +79,50 @@ export default function volunteerOpportunityVolunteerRoutes(
       const opportunityVolunteerRepository =
         fastify.db.opportunityVolunteerRepository;
 
-      const opportunities = await opportunityVolunteerRepository.find({
+      let opportunities = await opportunityVolunteerRepository.find({
         where: {
           volunteerId,
         },
         relations: ["opportunity"],
       });
+
+      if (request.authUser?.role === UserRole.AGENT) {
+        const orgScope = await getCallerOrganizationScope(
+          request,
+          request.authUser.personId,
+        );
+        if (orgScope.organizationIds.length > 0) {
+          const [visibility, volunteer] = await Promise.all([
+            resolveVolunteerVisibility(request),
+            fastify.db.volunteerRepository.findOne({
+              select: { id: true, personId: true, ownerAgentId: true },
+              where: { id: volunteerId },
+            }),
+          ]);
+          const isOrgScopedVolunteer =
+            !!visibility?.excludePlatformPool ||
+            (!!volunteer &&
+              !visibility?.personIds.has(volunteer.personId) &&
+              volunteer.ownerAgentId !== null &&
+              !!visibility?.orgScopeAgentIds?.has(volunteer.ownerAgentId));
+          if (isOrgScopedVolunteer) {
+            const [readableAgentIds, groupScope] = await Promise.all([
+              getCallerReadableAgentIds(request, request.authUser.personId),
+              resolveGroupCoordinatorScope(request),
+            ]);
+            const allowedAgentIds = new Set([
+              ...readableAgentIds,
+              ...(groupScope?.agentIds ?? []),
+            ]);
+            opportunities = opportunities.filter(
+              ({ opportunity }) =>
+                opportunity?.agentId !== null &&
+                opportunity?.agentId !== undefined &&
+                allowedAgentIds.has(opportunity.agentId),
+            );
+          }
+        }
+      }
 
       const [, commutes] = await Promise.all([
         translateOpportunities(

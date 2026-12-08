@@ -3,11 +3,13 @@ import {
   AgentEngagementStatusType,
   AgentMembershipStatus,
   AgentRoleType,
+  DocumentStatusType,
   EntityTableName,
   OpportunityStatusType,
   OpportunityType,
   OpportunityVolunteerStatusType,
   UserRole,
+  VolunteerStateCGCType,
   VolunteerStateEngagementType,
   VolunteerStateTypeType,
 } from "need4deed-sdk";
@@ -20,6 +22,7 @@ import Address from "../../../data/entity/location/address.entity";
 import Postcode from "../../../data/entity/location/postcode.entity";
 import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
+import DealSkill from "../../../data/entity/m2m/deal-skill";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import OrganizationPerson from "../../../data/entity/m2m/organization-person";
 import Accompanying from "../../../data/entity/opportunity/accompanying.entity";
@@ -28,6 +31,7 @@ import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import Organization from "../../../data/entity/organization.entity";
 import Person from "../../../data/entity/person.entity";
 import Post from "../../../data/entity/post.entity";
+import Skill from "../../../data/entity/profile/skill.entity";
 import User from "../../../data/entity/user.entity";
 import VolunteerGroup from "../../../data/entity/volunteer-group.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
@@ -43,6 +47,7 @@ const MASKED = /^[a-z]\*\*\*$/;
 
 describe("Träger members, /me organizationMemberships, and scoped read access", () => {
   let fastify: FastifyInstance;
+  let passwordHash: string;
   const suffix = randomNumericSuffix();
 
   let adminCookie: string;
@@ -50,6 +55,7 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
   let volunteerCookie: string;
   let traegerCookie: string;
   let emptyTraegerCookie: string;
+  let plainNgoCookie: string;
   let multiLocalityCookie: string;
   let mixedCookie: string;
   let memberTargetCookie: string;
@@ -66,6 +72,8 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
   let need4deedAgentId: number | null;
   let mapDistrictId: number;
   let mapPostcode: Postcode;
+  let otherDistrictPostcode: Postcode;
+  let testSkill: Skill;
 
   let oppA1: Opportunity;
   let oppA1Accompanying: Opportunity;
@@ -87,6 +95,8 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
   let traegerPerson: Person;
   let emptyTraegerPerson: Person;
   let multiLocalityPerson: Person;
+  let multiLocalityUser: User;
+  let plainNgoPerson: Person;
   let mixedPerson: Person;
   let memberTargetPerson: Person;
   let memberTargetUser: User;
@@ -136,7 +146,7 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
     const user = await fastify.db.userRepository.save(
       new User({
         email,
-        password: await hashPassword(PASSWORD),
+        password: passwordHash,
         role,
         isActive: opts.isActive ?? true,
         personId: person.id,
@@ -173,6 +183,9 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       new Deal({ type: DealType.VOLUNTEER, postcodeId }),
     );
     createdDealIds.push(deal.id);
+    await dataSource
+      .getRepository(DealSkill)
+      .save(new DealSkill({ dealId: deal.id, skillId: testSkill.id }));
     const volunteer = await fastify.db.volunteerRepository.save(
       new Volunteer({
         personId: person.id,
@@ -182,6 +195,12 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
         statusType: VolunteerStateTypeType.REGULAR,
         infoAbout: `Private about ${label} ${suffix}`,
         infoExperience: `Private experience ${label} ${suffix}`,
+        statusCGC: DocumentStatusType.YES,
+        statusVaccination: DocumentStatusType.YES,
+        statusCgcProcess: VolunteerStateCGCType.UPLOADED,
+        statusCGCDate: new Date("2026-01-10"),
+        statusCGCApplicationDate: new Date("2026-01-01"),
+        statusVaccinationDate: new Date("2026-02-15"),
       }),
     );
     createdVolunteerIds.push(volunteer.id);
@@ -250,6 +269,7 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
   beforeAll(async () => {
     fastify = await createServer();
     await fastify.ready();
+    passwordHash = await hashPassword(PASSWORD);
 
     const [geocodedRow]: { postcodeId: number; districtId: number }[] =
       await fastify.db.districtRepository.manager.query(
@@ -283,6 +303,34 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
     mapPostcode = await fastify.db.postcodeRepository.findOneByOrFail({
       id: geocodedRow.postcodeId,
     });
+    const [otherDistrictRow]: { postcodeId: number }[] =
+      await fastify.db.districtRepository.manager.query(
+        `SELECT dp.postcode_id AS "postcodeId"
+           FROM district_postcode dp
+           JOIN postcode p ON p.id = dp.postcode_id
+          WHERE dp.district_id <> $1
+            AND p.latitude IS NOT NULL
+            AND p.longitude IS NOT NULL
+          ORDER BY dp.id ASC
+          LIMIT 1`,
+        [mapDistrictId],
+      );
+    otherDistrictPostcode = await fastify.db.postcodeRepository.findOneByOrFail(
+      {
+        id: otherDistrictRow.postcodeId,
+      },
+    );
+    const agentA1Address = await dataSource.getRepository(Address).save(
+      new Address({
+        street: `AgentA1Street ${suffix}`,
+        city: "Berlin",
+        postcodeId: otherDistrictPostcode.id,
+      }),
+    );
+    createdAddressIds.push(agentA1Address.id);
+    testSkill = await dataSource
+      .getRepository(Skill)
+      .save(new Skill({ title: `TraegerTestSkill-${suffix}` }));
     const postcode = mapPostcode;
     need4deedAgentId = await resolveNeed4deedAgentId(dataSource.manager);
 
@@ -298,7 +346,11 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
 
     const [a1, a2, aUnclaimed, aInactive, aOther] =
       await fastify.db.agentRepository.save([
-        new Agent({ title: `NGO A1 ${suffix}`, organizationId: orgMain.id }),
+        new Agent({
+          title: `NGO A1 ${suffix}`,
+          organizationId: orgMain.id,
+          addressId: agentA1Address.id,
+        }),
         new Agent({ title: `NGO A2 ${suffix}`, organizationId: orgMain.id }),
         new Agent({
           title: `NGO Unclaimed ${suffix}`,
@@ -346,7 +398,12 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
 
     const multi = await makeUser("multi-loc", UserRole.AGENT);
     multiLocalityPerson = multi.person;
+    multiLocalityUser = multi.user;
     multiLocalityCookie = multi.cookie;
+
+    const plainNgo = await makeUser("plain-ngo", UserRole.AGENT);
+    plainNgoPerson = plainNgo.person;
+    plainNgoCookie = plainNgo.cookie;
 
     const mixed = await makeUser("mixed", UserRole.AGENT);
     mixedPerson = mixed.person;
@@ -400,6 +457,12 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
         agentId: agentA2.id,
         personId: multiLocalityPerson.id,
         role: AgentRoleType.SOCIAL_WORKER,
+        status: AgentMembershipStatus.ACTIVE,
+      }),
+      new AgentPerson({
+        agentId: agentA1.id,
+        personId: plainNgoPerson.id,
+        role: AgentRoleType.VOLUNTEER_COORDINATOR,
         status: AgentMembershipStatus.ACTIVE,
       }),
       new AgentPerson({
@@ -523,6 +586,9 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
     }
     if (createdDealIds.length) {
       await fastify.db.dealRepository.delete(createdDealIds);
+    }
+    if (testSkill) {
+      await dataSource.getRepository(Skill).delete(testSkill.id);
     }
     if (createdUserIds.length) {
       await fastify.db.userRepository.delete(createdUserIds);
@@ -728,8 +794,8 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       expect(meAfterDel.json().data.organizationMemberships).toEqual([]);
     });
 
-    it("supports deleting a single role via ?role=... without removing other roles for the same person", async () => {
-      for (const role of [AgentRoleType.MANAGER, AgentRoleType.OTHER]) {
+    it("dedupes /me organizationMemberships by organizationId (preferring MANAGER) and supports deleting a single role via ?role=...", async () => {
+      for (const role of [AgentRoleType.OTHER, AgentRoleType.MANAGER]) {
         const res = await fastify.inject({
           method: "POST",
           url: `/organization/${orgMain.id}/member`,
@@ -738,6 +804,20 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
         });
         expect(res.statusCode).toBe(201);
       }
+
+      const meWithBothRoles = await fastify.inject({
+        method: "GET",
+        url: "/user/me",
+        cookies: { [accessCookieName]: memberTargetCookie },
+      });
+      expect(meWithBothRoles.statusCode).toBe(200);
+      expect(meWithBothRoles.json().data.organizationMemberships).toEqual([
+        {
+          organizationId: orgMain.id,
+          organizationTitle: orgMain.title,
+          role: AgentRoleType.MANAGER,
+        },
+      ]);
 
       const delOne = await fastify.inject({
         method: "DELETE",
@@ -772,6 +852,51 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
         cookies: { [accessCookieName]: adminCookie },
       });
       expect(delRest.statusCode).toBe(204);
+
+      for (const [orgId, role] of [
+        [orgMain.id, AgentRoleType.MANAGER],
+        [orgMain.id, AgentRoleType.OTHER],
+        [orgEmpty.id, AgentRoleType.OTHER],
+      ] as const) {
+        const res = await fastify.inject({
+          method: "POST",
+          url: `/organization/${orgId}/member`,
+          cookies: { [accessCookieName]: adminCookie },
+          payload: { email: memberTargetUser.email, role },
+        });
+        expect(res.statusCode).toBe(201);
+      }
+
+      const meMultiOrg = await fastify.inject({
+        method: "GET",
+        url: "/user/me",
+        cookies: { [accessCookieName]: memberTargetCookie },
+      });
+      expect(meMultiOrg.statusCode).toBe(200);
+      expect(meMultiOrg.json().data.organizationMemberships).toEqual([
+        {
+          organizationId: orgMain.id,
+          organizationTitle: orgMain.title,
+          role: AgentRoleType.MANAGER,
+        },
+        {
+          organizationId: orgEmpty.id,
+          organizationTitle: orgEmpty.title,
+          role: AgentRoleType.OTHER,
+        },
+      ]);
+
+      for (const orgId of [orgMain.id, orgEmpty.id]) {
+        expect(
+          (
+            await fastify.inject({
+              method: "DELETE",
+              url: `/organization/${orgId}/member/${memberTargetPerson.id}`,
+              cookies: { [accessCookieName]: adminCookie },
+            })
+          ).statusCode,
+        ).toBe(204);
+      }
     });
   });
 
@@ -779,7 +904,7 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
     it("covers only claimed NGOs linked to their Träger, respects filter[agent], and masks PII", async () => {
       const res = await fastify.inject({
         method: "GET",
-        url: "/opportunity?limit=100",
+        url: `/opportunity?filter[search]=${encodeURIComponent(suffix)}&limit=100`,
         cookies: { [accessCookieName]: traegerCookie },
       });
       expect(res.statusCode).toBe(200);
@@ -902,22 +1027,38 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       expect(traegerMarker.lat).toBeCloseTo(centroid!.latitude!);
       expect(traegerMarker.lon).toBeCloseTo(centroid!.longitude!);
 
-      const memberMap = await fastify.inject({
+      const volunteerMap = await fastify.inject({
         method: "GET",
         url: `/opportunity/map?districtId=${mapDistrictId}&language=de&filter[agentId]=${agentA1.id}`,
-        cookies: { [accessCookieName]: multiLocalityCookie },
+        cookies: { [accessCookieName]: volunteerCookie },
       });
-      expect(memberMap.statusCode).toBe(200);
-      const memberMarker = memberMap
+      expect(volunteerMap.statusCode).toBe(200);
+      const volunteerAcc = volunteerMap
         .json()
         .data.markers.find((m: { children: { id: number }[] }) =>
           m.children.some((c) => c.id === oppA1Accompanying.id),
         );
-      expect(memberMarker).toBeDefined();
-      expect(memberMarker.lat).toBeCloseTo(Number(mapPostcode.latitude));
-      expect(memberMarker.lon).toBeCloseTo(Number(mapPostcode.longitude));
+      expect(volunteerAcc).toBeDefined();
+      expect(volunteerAcc.lat).toBeCloseTo(centroid!.latitude!);
+      expect(volunteerAcc.lon).toBeCloseTo(centroid!.longitude!);
 
-      // Non-accompanying opportunities keep their own coordinates for volunteer and Träger callers.
+      for (const cookie of [multiLocalityCookie, coordinatorCookie]) {
+        const ownerMap = await fastify.inject({
+          method: "GET",
+          url: `/opportunity/map?districtId=${mapDistrictId}&language=de&filter[agentId]=${agentA1.id}`,
+          cookies: { [accessCookieName]: cookie },
+        });
+        expect(ownerMap.statusCode).toBe(200);
+        const ownerMarker = ownerMap
+          .json()
+          .data.markers.find((m: { children: { id: number }[] }) =>
+            m.children.some((c) => c.id === oppA1Accompanying.id),
+          );
+        expect(ownerMarker).toBeDefined();
+        expect(ownerMarker.lat).toBeCloseTo(Number(mapPostcode.latitude));
+        expect(ownerMarker.lon).toBeCloseTo(Number(mapPostcode.longitude));
+      }
+
       for (const cookie of [volunteerCookie, traegerCookie]) {
         const nonOwnerMap = await fastify.inject({
           method: "GET",
@@ -936,8 +1077,9 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       }
     });
 
-    it("does not leak Träger NGO opportunity comments via search to a group coordinator who is also a Träger member", async () => {
+    it("does not leak Träger NGO or staff-authored opportunity comments via search to a group coordinator who is also a Träger member", async () => {
       const ownSecret = `OwnGroupCommentToken${suffix}`;
+      const staffSecret = `StaffGroupCommentToken${suffix}`;
       const traegerSecret = `TraegerCommentToken${suffix}`;
       const group = await fastify.db.volunteerGroupRepository.save(
         new VolunteerGroup({
@@ -945,19 +1087,25 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
           agentId: agentA1.id,
         }),
       );
-      const [ownComment, traegerComment] =
+      const [ownComment, staffComment, traegerComment] =
         await fastify.db.commentRepository.save([
           new Comment({
             entityType: EntityTableName.OPPORTUNITY,
             entityId: oppA1.id,
             text: `Note containing ${ownSecret}`,
+            userId: multiLocalityUser.id,
+          }),
+          new Comment({
+            entityType: EntityTableName.OPPORTUNITY,
+            entityId: oppA1.id,
+            text: `Staff note containing ${staffSecret}`,
             userId: coordinatorUser.id,
           }),
           new Comment({
             entityType: EntityTableName.OPPORTUNITY,
             entityId: oppA2.id,
             text: `Note containing ${traegerSecret}`,
-            userId: coordinatorUser.id,
+            userId: multiLocalityUser.id,
           }),
         ]);
 
@@ -969,6 +1117,26 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
         });
         expect(ownHit.statusCode).toBe(200);
         expect(ownHit.json().data.map((o: { id: number }) => o.id)).toContain(
+          oppA1.id,
+        );
+
+        const staffMiss = await fastify.inject({
+          method: "GET",
+          url: `/opportunity?filter[search]=${encodeURIComponent(staffSecret)}`,
+          cookies: { [accessCookieName]: mixedCookie },
+        });
+        expect(staffMiss.statusCode).toBe(200);
+        expect(
+          staffMiss.json().data.map((o: { id: number }) => o.id),
+        ).not.toContain(oppA1.id);
+
+        const staffHit = await fastify.inject({
+          method: "GET",
+          url: `/opportunity?filter[search]=${encodeURIComponent(staffSecret)}`,
+          cookies: { [accessCookieName]: coordinatorCookie },
+        });
+        expect(staffHit.statusCode).toBe(200);
+        expect(staffHit.json().data.map((o: { id: number }) => o.id)).toContain(
           oppA1.id,
         );
 
@@ -984,6 +1152,7 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       } finally {
         await fastify.db.commentRepository.delete([
           ownComment.id,
+          staffComment.id,
           traegerComment.id,
         ]);
         await fastify.db.volunteerGroupRepository.delete(group.id);
@@ -1107,7 +1276,7 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
     it("covers only volunteers owned by their Träger's NGOs, never the need4deed pool or other NGOs, with PII masked", async () => {
       const res = await fastify.inject({
         method: "GET",
-        url: "/volunteer?limit=100",
+        url: `/volunteer?filter[skill]=${testSkill.id}&limit=100`,
         cookies: { [accessCookieName]: traegerCookie },
       });
       expect(res.statusCode).toBe(200);
@@ -1171,6 +1340,12 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       expect(person.phone).toMatch(MASKED);
       expect(volData.infoAbout).toBe("");
       expect(volData.infoExperience).toBe("");
+      expect(volData.goodConductCertificate).toBe(DocumentStatusType.UNDEFINED);
+      expect(volData.measlesVaccination).toBe(DocumentStatusType.UNDEFINED);
+      expect(volData.statusCgcProcess).toBeUndefined();
+      expect(volData.statusCGCDate ?? null).toBeNull();
+      expect(volData.statusCGCApplicationDate ?? null).toBeNull();
+      expect(volData.statusVaccinationDate ?? null).toBeNull();
 
       expect(
         (
@@ -1218,7 +1393,7 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
     it("never exposes the need4deed pool to a Träger with no linked NGOs", async () => {
       const res = await fastify.inject({
         method: "GET",
-        url: "/volunteer?limit=100",
+        url: `/volunteer?filter[skill]=${testSkill.id}&limit=100`,
         cookies: { [accessCookieName]: emptyTraegerCookie },
       });
       expect(res.statusCode).toBe(200);
@@ -1227,6 +1402,24 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
   });
 
   describe("Multi-locality NGO members and Posts chat remain unchanged", () => {
+    it("plain NGO members still read infoAbout, infoExperience, CGC, and vaccination for pool volunteers while person PII stays masked", async () => {
+      const volPoolRes = await fastify.inject({
+        method: "GET",
+        url: `/volunteer/${volPoolNull.id}`,
+        cookies: { [accessCookieName]: plainNgoCookie },
+      });
+      expect(volPoolRes.statusCode).toBe(200);
+      const volData = volPoolRes.json().data;
+      expect(volData.person.firstName).toMatch(MASKED);
+      expect(volData.infoAbout).toBe(`Private about PoolNull ${suffix}`);
+      expect(volData.infoExperience).toBe(
+        `Private experience PoolNull ${suffix}`,
+      );
+      expect(volData.goodConductCertificate).toBe(DocumentStatusType.YES);
+      expect(volData.measlesVaccination).toBe(DocumentStatusType.YES);
+      expect(volData.statusCgcProcess).toBe(VolunteerStateCGCType.UPLOADED);
+    });
+
     it("multi-locality NGO members still see their NGOs unmasked and the need4deed pool masked", async () => {
       const oppRes = await fastify.inject({
         method: "GET",
@@ -1252,6 +1445,12 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       expect(volOwnRes.json().data.infoExperience).toBe(
         `Private experience A1 ${suffix}`,
       );
+      expect(volOwnRes.json().data.goodConductCertificate).toBe(
+        DocumentStatusType.YES,
+      );
+      expect(volOwnRes.json().data.measlesVaccination).toBe(
+        DocumentStatusType.YES,
+      );
 
       const volPoolRes = await fastify.inject({
         method: "GET",
@@ -1260,12 +1459,18 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       });
       expect(volPoolRes.statusCode).toBe(200);
       expect(volPoolRes.json().data.person.firstName).toMatch(MASKED);
+      expect(volPoolRes.json().data.infoAbout).toBe(
+        `Private about PoolNull ${suffix}`,
+      );
+      expect(volPoolRes.json().data.infoExperience).toBe(
+        `Private experience PoolNull ${suffix}`,
+      );
     });
 
     it("mixed NGO + Träger members keep need4deed pool access while also reading their Träger's other NGOs masked", async () => {
       const listRes = await fastify.inject({
         method: "GET",
-        url: "/volunteer?limit=100",
+        url: `/volunteer?filter[skill]=${testSkill.id}&limit=100`,
         cookies: { [accessCookieName]: mixedCookie },
       });
       expect(listRes.statusCode).toBe(200);
@@ -1282,6 +1487,12 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       });
       expect(ownRes.statusCode).toBe(200);
       expect(ownRes.json().data.person.firstName).toBe("VolFirstA1");
+      expect(ownRes.json().data.goodConductCertificate).toBe(
+        DocumentStatusType.YES,
+      );
+      expect(ownRes.json().data.measlesVaccination).toBe(
+        DocumentStatusType.YES,
+      );
 
       const traegerVolRes = await fastify.inject({
         method: "GET",
@@ -1290,6 +1501,15 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       });
       expect(traegerVolRes.statusCode).toBe(200);
       expect(traegerVolRes.json().data.person.firstName).toMatch(MASKED);
+      expect(traegerVolRes.json().data.infoAbout).toBe("");
+      expect(traegerVolRes.json().data.infoExperience).toBe("");
+      expect(traegerVolRes.json().data.goodConductCertificate).toBe(
+        DocumentStatusType.UNDEFINED,
+      );
+      expect(traegerVolRes.json().data.measlesVaccination).toBe(
+        DocumentStatusType.UNDEFINED,
+      );
+      expect(traegerVolRes.json().data.statusCgcProcess).toBeUndefined();
 
       const poolRes = await fastify.inject({
         method: "GET",
@@ -1298,6 +1518,72 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       });
       expect(poolRes.statusCode).toBe(200);
       expect(poolRes.json().data.person.firstName).toMatch(MASKED);
+      expect(poolRes.json().data.infoAbout).toBe(
+        `Private about PoolNull ${suffix}`,
+      );
+      expect(poolRes.json().data.infoExperience).toBe(
+        `Private experience PoolNull ${suffix}`,
+      );
+
+      const nonSharingSuggestion = await fastify.inject({
+        method: "POST",
+        url: `/volunteer/${volA2.id}/suggestion-request`,
+        cookies: { [accessCookieName]: mixedCookie },
+        payload: { opportunityId: oppA1.id },
+      });
+      expect(nonSharingSuggestion.statusCode).toBe(404);
+    });
+
+    it("keeps notes and CGC/vaccination for a mixed NGO + Träger member when the Träger peer is also a live sharing peer", async () => {
+      await fastify.db.agentRepository.update([agentA1.id, agentA2.id], {
+        sharesVolunteers: true,
+      });
+      try {
+        const res = await fastify.inject({
+          method: "GET",
+          url: `/volunteer/${volA2.id}`,
+          cookies: { [accessCookieName]: mixedCookie },
+        });
+        expect(res.statusCode).toBe(200);
+        const data = res.json().data;
+        expect(data.person.firstName).toMatch(MASKED);
+        expect(data.infoAbout).toBe(`Private about A2 ${suffix}`);
+        expect(data.infoExperience).toBe(`Private experience A2 ${suffix}`);
+        expect(data.goodConductCertificate).toBe(DocumentStatusType.YES);
+        expect(data.measlesVaccination).toBe(DocumentStatusType.YES);
+      } finally {
+        await fastify.db.agentRepository.update([agentA1.id, agentA2.id], {
+          sharesVolunteers: false,
+        });
+      }
+    });
+
+    it("filters out-of-scope opportunities from GET /volunteer/:id/opportunity-linked for Träger callers", async () => {
+      const externalMatch =
+        await fastify.db.opportunityVolunteerRepository.save(
+          new OpportunityVolunteer({
+            opportunityId: oppOther.id,
+            volunteerId: volA1.id,
+            status: OpportunityVolunteerStatusType.MATCHED,
+          }),
+        );
+      try {
+        const traegerLinked = await fastify.inject({
+          method: "GET",
+          url: `/volunteer/${volA1.id}/opportunity-linked`,
+          cookies: { [accessCookieName]: traegerCookie },
+        });
+        expect(traegerLinked.statusCode).toBe(200);
+        const oppIds = (
+          traegerLinked.json().data as { opportunityId: number }[]
+        ).map((item) => item.opportunityId);
+        expect(oppIds).toContain(oppA1.id);
+        expect(oppIds).not.toContain(oppOther.id);
+      } finally {
+        await fastify.db.opportunityVolunteerRepository.delete(
+          externalMatch.id,
+        );
+      }
     });
 
     it("Posts chat remains shared by everyone including Träger users", async () => {

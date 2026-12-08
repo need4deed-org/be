@@ -792,7 +792,7 @@ export async function opportunityDistrictRoutes(fastify: FastifyInstance) {
         const postcode =
           opportunity.type === OpportunityType.ACCOMPANYING &&
           !isOwnAddressVisible(callerMask, opportunity.id)
-            ? opportunity.agent?.address?.postcode
+            ? undefined
             : rawPostcode;
         const coordinates = getCoordinates(postcode);
         const centroid = centroids.get(request.query.districtId);

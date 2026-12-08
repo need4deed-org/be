@@ -1,7 +1,9 @@
 import {
+  DocumentStatusType,
   EntityTableName,
   OpportunityStatusType,
   UserRole,
+  VolunteerStateCGCType,
 } from "need4deed-sdk";
 import Comment from "../../../data/entity/comment.entity";
 import Address from "../../../data/entity/location/address.entity";
@@ -109,6 +111,25 @@ function isCommentVisible(comment: Comment, ctx: CallerVisibility): boolean {
     return false;
   }
   return isEntityVisible(comment.entityType, comment.entityId, ctx);
+}
+
+function isOrgScopedOnlyVolunteer(
+  volunteer: Volunteer,
+  ctx: CallerVisibility,
+): boolean {
+  if (!ctx.orgScopeAgentIds?.size) {
+    return false;
+  }
+  const personId = volunteer.personId ?? volunteer.person?.id;
+  if (personId !== undefined && ctx.personIds.has(personId)) {
+    return false;
+  }
+  const ownerAgentId = volunteer.ownerAgentId ?? volunteer.ownerAgent?.id;
+  return (
+    ownerAgentId !== null &&
+    ownerAgentId !== undefined &&
+    ctx.orgScopeAgentIds.has(ownerAgentId)
+  );
 }
 
 function collectAddresses(
@@ -246,10 +267,15 @@ function walk(
       }
     }
   } else if (node instanceof Volunteer) {
-    const personId = node.personId ?? node.person?.id;
-    if (personId === undefined || !ctx.personIds.has(personId)) {
+    if (isOrgScopedOnlyVolunteer(node, ctx)) {
       node.infoAbout = "";
       node.infoExperience = "";
+      node.statusCGC = DocumentStatusType.UNDEFINED;
+      node.statusVaccination = DocumentStatusType.UNDEFINED;
+      node.statusCGCDate = null;
+      node.statusCGCApplicationDate = null;
+      node.statusVaccinationDate = null;
+      node.statusCgcProcess = undefined as unknown as VolunteerStateCGCType;
     }
   } else if (node instanceof Comment) {
     if (!isCommentVisible(node, ctx)) {

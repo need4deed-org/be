@@ -20,6 +20,7 @@ import {
   areAgentsInSameGroup,
   resolveGroupCoordinatorScope,
 } from "./group-scope";
+import { getLiveSharingAgentIds } from "./live-sharing-agents";
 import { getNeed4deedAgentId } from "./need4deed-agent";
 import { OPEN_OPPORTUNITY_STATUSES } from "./open-opportunity-statuses";
 import { ngoOwnerId } from "./platform-pool";
@@ -123,6 +124,16 @@ export async function requestVolunteerSuggestion(
     throw new BadRequestError(
       "This volunteer is your NGO's own: suggest them directly.",
     );
+  }
+  const sharing = await getLiveSharingAgentIds(request, [
+    opportunity.agentId,
+    ownerAgentId,
+  ]);
+  if (
+    !sharing.includes(opportunity.agentId) ||
+    !sharing.includes(ownerAgentId)
+  ) {
+    throw new NotFoundError(`Volunteer (id:${volunteerId}) not found.`);
   }
 
   const opportunityTag = `(opportunity #${opportunityId})`;

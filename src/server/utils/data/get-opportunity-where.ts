@@ -23,6 +23,7 @@ import {
 import { commentMatch } from "./comment-search-sql";
 import { normalizeStringArrayInput } from "./for-routes";
 import { dealIdIn } from "./get-availability-deal-ids";
+import { STAFF_ROLES } from "./is-staff-role";
 import { dealOptionMatch } from "./option-search-sql";
 import { parseDateOnly } from "./parse-date-only";
 import { escapeLikePattern } from "./person-name-ilike";
@@ -87,7 +88,7 @@ const getProfileSearchSql =
       OR ${commentMatch(EntityTableName.OPPORTUNITY, "op.id")}`
         : Array.isArray(searchComments) && searchComments.length > 0
           ? `
-      OR (op.agent_id = ANY(:commentSearchAgentIds) AND ${commentMatch(EntityTableName.OPPORTUNITY, "op.id")})`
+      OR (op.agent_id = ANY(:commentSearchAgentIds) AND ${commentMatch(EntityTableName.OPPORTUNITY, "op.id", { excludeStaffAuthors: true })})`
           : "";
     return `${alias} IN (
   SELECT op.id FROM opportunity op
@@ -106,6 +107,7 @@ function getProfileSearchBranch(
   const params: Record<string, unknown> = { searchPattern: pattern };
   if (Array.isArray(searchComments) && searchComments.length > 0) {
     params.commentSearchAgentIds = searchComments;
+    params.commentSearchStaffRoles = [...STAFF_ROLES];
   }
   return {
     id: Raw(getProfileSearchSql(searchComments), params),

@@ -23,6 +23,7 @@ export interface CallerVisibility {
   agentIds: Set<number>;
   matchedAgentIds: Set<number>;
   ownerAgentIds: Set<number>;
+  orgScopeAgentIds?: Set<number>;
   need4deedAgentId?: number | null;
   excludePlatformPool?: boolean;
 }
@@ -41,6 +42,7 @@ export function anonymousVisibility(): CallerVisibility {
     agentIds: new Set<number>(),
     matchedAgentIds: new Set<number>(),
     ownerAgentIds: new Set<number>(),
+    orgScopeAgentIds: new Set<number>(),
   };
 }
 
@@ -127,9 +129,12 @@ export async function resolveCallerVisibility(
     if (!hasActiveDirectNgo) {
       visibility.excludePlatformPool = true;
     }
-    withoutPlatformAgent(orgScope.agentIds, need4deedAgentId).forEach((id) =>
-      ownerAgentIds.add(id),
-    );
+    withoutPlatformAgent(orgScope.agentIds, need4deedAgentId).forEach((id) => {
+      ownerAgentIds.add(id);
+      if (!agentIds.has(id)) {
+        visibility.orgScopeAgentIds!.add(id);
+      }
+    });
   }
 
   if (agentIds.size === 0) {
