@@ -22,7 +22,7 @@ function makeVolunteer(overrides = {}) {
   return {
     id: 1,
     statusEngagement: "active",
-    statusType: "regular",
+    statusTypes: ["regular"],
     statusCGC: "yes",
     statusVaccination: "yes",
     statusCgcProcess: null,

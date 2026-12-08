@@ -5,6 +5,7 @@ import {
 } from "need4deed-sdk";
 import { EntityManager } from "typeorm";
 import { berlinTimeZone } from "../../../config";
+import { legacyStatusTypeSql } from "./volunteer-types";
 
 export const OPPORTUNITY_STATUS_METRICS: {
   metric: StatisticsMetric;
@@ -91,7 +92,7 @@ export async function recordVolunteerSnapshots(
            extract(day FROM ${atBerlin("$2::timestamptz")}) AS day
        ),
        in_status AS (
-         SELECT v.deal_id, v.status_type, row_number() OVER (
+         SELECT v.deal_id, ${legacyStatusTypeSql("v.status_types")} AS status_type, row_number() OVER (
            PARTITION BY COALESCE(lower(NULLIF(p.email, '')), v.id::text)
            ORDER BY v.created_at, v.id
          ) AS registration

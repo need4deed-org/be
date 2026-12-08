@@ -31,6 +31,10 @@
         "statusType": {
           "$ref": "VolunteerStateTypeType#"
         },
+        "statusTypes": {
+          "type": "array",
+          "items": { "$ref": "OpportunityType#" }
+        },
         "statusMatch": {
           "$ref": "VolunteerStateMatchType#"
         },

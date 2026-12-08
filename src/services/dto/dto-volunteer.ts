@@ -4,12 +4,12 @@ import {
   ApiVolunteerGet,
   ApiVolunteerGetList,
   TimedText,
-  volunteerTypesFromStatusType,
 } from "need4deed-sdk";
 import Comment from "../../data/entity/comment.entity";
 import Timeline from "../../data/entity/timeline.entity";
 import Volunteer from "../../data/entity/volunteer/volunteer.entity";
 import logger from "../../logger";
+import { legacyStatusType } from "../../server/utils/data/volunteer-types";
 import { UNKNOWN_AUTHOR } from "./dto-comment";
 import {
   getAvailability,
@@ -24,7 +24,6 @@ export function volunteerListSerializer(
   try {
     const id = volunteer.id;
     const statusEngagement = volunteer.statusEngagement;
-    const statusType = volunteer.statusType;
     const statusMatch = volunteer.statusMatch ?? null;
     const statusCommunication = volunteer.statusCommunication ?? null;
     const name = volunteer.person.name;
@@ -45,8 +44,8 @@ export function volunteerListSerializer(
       id,
       ownerAgentId: volunteer.ownerAgentId ?? null,
       statusEngagement,
-      statusType,
-      statusTypes: volunteerTypesFromStatusType(statusType),
+      statusType: legacyStatusType(volunteer.statusTypes),
+      statusTypes: volunteer.statusTypes ?? [],
       statusMatch,
       statusCommunication,
       name,
@@ -140,8 +139,8 @@ export function volunteerSerializer(
     statusEngagement: volunteer.statusEngagement,
     statusCommunication: volunteer.statusCommunication,
     statusAppreciation: volunteer.statusAppreciation,
-    statusType: volunteer.statusType,
-    statusTypes: volunteerTypesFromStatusType(volunteer.statusType),
+    statusType: legacyStatusType(volunteer.statusTypes),
+    statusTypes: volunteer.statusTypes ?? [],
     statusMatch: volunteer.statusMatch,
     statusCgcProcess: volunteer.statusCgcProcess,
     dateReturn: volunteer.dateReturn,

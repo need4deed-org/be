@@ -93,7 +93,7 @@ describe("GET /agent/:id/volunteer-linked", () => {
       new Volunteer({
         personId: person.id,
         dealId: deal.id,
-        statusType: ProfileVolunteeringType.REGULAR,
+        statusTypes: [OpportunityType.REGULAR],
         statusEngagement: VolunteerStateEngagementType.ACTIVE,
         statusCommunication: VolunteerStateCommunicationType.CALLED,
       }),

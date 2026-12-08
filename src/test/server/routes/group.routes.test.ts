@@ -12,7 +12,6 @@ import {
   UserRole,
   VolunteerStateAppreciationType,
   VolunteerStateEngagementType,
-  VolunteerStateTypeType,
 } from "need4deed-sdk";
 import { In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -2162,7 +2161,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
       );
       await fastify.db.volunteerRepository.update(
         { id: volG1.id },
-        { statusType: VolunteerStateTypeType.REGULAR },
+        { statusTypes: [OpportunityType.REGULAR] },
       );
       const oppG1 = await createOpportunity("MultiGroupOppG1", agentG1.id);
       const oppG2 = await createOpportunity("MultiGroupOppG2", agentG2.id);
