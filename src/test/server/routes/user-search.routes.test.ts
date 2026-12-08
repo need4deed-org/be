@@ -144,7 +144,7 @@ describe("GET /user?search= matches email and full name", () => {
       await searchIds({ search: volunteer.email }, agentCookie),
     ).not.toContain(volunteer.id);
     expect(
-      await searchIds({ search: coordinator.email }, agentCookie),
+      await searchIds({ search: `${firstName} ${lastName}` }, agentCookie),
     ).toContain(coordinator.id);
   });
 });
