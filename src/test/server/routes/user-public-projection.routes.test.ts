@@ -1,7 +1,7 @@
 import { FastifyInstance } from "fastify";
 import { UserRole } from "need4deed-sdk";
 import { ILike } from "typeorm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { accessCookieName, emailFromContact } from "../../../config/constants";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
@@ -133,12 +133,24 @@ describe("GET /user for non-staff callers", () => {
   });
 
   describe("GET /user/contact", () => {
+    let hasRealContact = false;
+
     beforeAll(async () => {
-      const existing = await fastify.db.userRepository.findOneBy({
-        email: ILike(emailFromContact),
+      const existing = await fastify.db.userRepository.findOne({
+        where: { email: ILike(emailFromContact) },
+        relations: ["person"],
       });
-      if (existing) {
-        throw new Error(`${emailFromContact} already exists in the test DB`);
+      if (existing?.person?.lastName?.startsWith("Projection")) {
+        await fastify.db.userRepository.delete(existing.id);
+        await fastify.db.personRepository.delete(existing.person.id);
+      } else if (existing) {
+        hasRealContact = true;
+      }
+    });
+
+    beforeEach(({ skip }) => {
+      if (hasRealContact) {
+        skip(`${emailFromContact} is a real account in this DB`);
       }
     });
 

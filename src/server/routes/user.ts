@@ -38,8 +38,8 @@ import { hashPassword } from "../../data/utils";
 import logger from "../../logger";
 import {
   dtoUserPostReply,
+  dtoUserPublic,
   serializeUserToMeDTO,
-  serializeUserToPublicDTO,
 } from "../../services/dto/dto-user";
 import { signPasswordResetToken } from "../../services/notify";
 import { idParamSchema, responseSchema, userListQuerySchema } from "../schema";
@@ -51,6 +51,7 @@ import {
   registerWithInviteQuerySchema,
   selfRegisterUserBodySchema,
   signedLinkResponseSchema,
+  userListResponseSchema,
   userRegisterResponseSchema,
   userResponseSchema,
   userResponseSchemaIncludePerson,
@@ -112,7 +113,7 @@ export default async function userRoutes(
     {
       schema: {
         querystring: userListQuerySchema,
-        response: responseSchema("ApiUserMe#", true),
+        response: userListResponseSchema,
       },
       onRequest: [fastify.authenticate()],
     },
@@ -151,7 +152,7 @@ export default async function userRoutes(
 
       const data = isPrivileged
         ? users.map((user) => serializeUserToMeDTO(user))
-        : users.map(serializeUserToPublicDTO);
+        : users.map(dtoUserPublic);
 
       return reply.status(200).send({
         message: `List of users page:${page || 1}`,
@@ -181,7 +182,7 @@ export default async function userRoutes(
       }
       return reply.status(200).send({
         message: "Contact account",
-        data: serializeUserToPublicDTO(contact),
+        data: dtoUserPublic(contact),
       });
     },
   );

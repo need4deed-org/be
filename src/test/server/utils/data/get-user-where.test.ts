@@ -12,21 +12,21 @@ function rawSql(operator: unknown): string {
 
 describe("getUserWhere", () => {
   it("returns an empty object when neither search nor role is provided", () => {
-    expect(getUserWhere()).toEqual({});
+    expect(getUserWhere(undefined, undefined, true)).toEqual({});
   });
 
   it("ignores a whitespace-only search", () => {
-    expect(getUserWhere("   ")).toEqual({});
+    expect(getUserWhere("   ", undefined, true)).toEqual({});
   });
 
   it("returns just `role` when only role is provided", () => {
-    expect(getUserWhere(undefined, UserRole.COORDINATOR)).toEqual({
+    expect(getUserWhere(undefined, UserRole.COORDINATOR, true)).toEqual({
       role: UserRole.COORDINATOR,
     });
   });
 
   it("matches every word against email or full name", () => {
-    const where = getUserWhere("  Anna  Müller ");
+    const where = getUserWhere("  Anna  Müller ", undefined, true);
     expect(Object.keys(where)).toEqual(["id"]);
     const sql = rawSql(where.id);
     expect(sql).toContain('User.id IN (SELECT u.id FROM "public"."user" u');
@@ -38,9 +38,17 @@ describe("getUserWhere", () => {
     );
   });
 
+  it("matches names only when emails are off", () => {
+    const sql = rawSql(getUserWhere("Anna", undefined, false).id);
+    expect(sql).not.toContain("u.email");
+    expect(sql).toContain("ILIKE :userSearch0");
+  });
+
   it("uses at most the first 10 words", () => {
     const where = getUserWhere(
       Array.from({ length: 12 }, (_, i) => `w${i}`).join(" "),
+      undefined,
+      true,
     );
     const params = (where.id as FindOperator<unknown>).objectLiteralParameters;
     expect(Object.keys(params ?? {})).toHaveLength(10);
@@ -48,14 +56,14 @@ describe("getUserWhere", () => {
   });
 
   it("escapes LIKE wildcards", () => {
-    const where = getUserWhere("a_b%c");
+    const where = getUserWhere("a_b%c", undefined, true);
     expect((where.id as FindOperator<unknown>).objectLiteralParameters).toEqual(
       { userSearch0: "%a\\_b\\%c%" },
     );
   });
 
   it("combines role + search at the top level (AND semantics in TypeORM)", () => {
-    const where = getUserWhere("Bob", UserRole.AGENT);
+    const where = getUserWhere("Bob", UserRole.AGENT, true);
     expect(where.role).toBe(UserRole.AGENT);
     rawSql(where.id);
   });

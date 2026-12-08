@@ -574,7 +574,7 @@
         }
       },
       "additionalProperties": false,
-      "required": ["id", "role"]
+      "required": ["id", "email", "role"]
     },
     "ApiUserPublic": {
       "$id": "ApiUserPublic",

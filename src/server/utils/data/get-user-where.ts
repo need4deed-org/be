@@ -29,9 +29,9 @@ function searchUserIds(search: string, matchEmail: boolean) {
 }
 
 export function getUserWhere(
-  search?: string,
-  role?: UserRole,
-  matchEmail = true,
+  search: string | undefined,
+  role: UserRole | undefined,
+  matchEmail: boolean,
 ) {
   const id = search ? searchUserIds(search, matchEmail) : undefined;
   return {

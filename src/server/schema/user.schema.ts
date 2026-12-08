@@ -1,4 +1,5 @@
 import { existingPersonSchema, newPersonSchema } from "./person.schema";
+import { responseErrors } from "./responseErrors";
 
 export const createUserBodySchema = {
   type: "object",
@@ -212,4 +213,21 @@ export const changePasswordSchema = {
     newPassword: { type: "string", minLength: 8, maxLength: 50 },
   },
   required: ["password", "newPassword"],
+};
+
+export const userListResponseSchema = {
+  200: {
+    type: "object",
+    properties: {
+      message: { type: "string" },
+      count: { type: "number" },
+      data: {
+        type: "array",
+        items: { anyOf: [{ $ref: "ApiUserMe#" }, { $ref: "ApiUserPublic#" }] },
+      },
+    },
+    required: ["message", "data"],
+    additionalProperties: false,
+  },
+  ...responseErrors,
 };

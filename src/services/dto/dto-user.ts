@@ -33,7 +33,7 @@ export function serializeUserToMeDTO(
   };
 }
 
-export function serializeUserToPublicDTO(user: User): ApiUserPublic {
+export function dtoUserPublic(user: User): ApiUserPublic {
   return {
     id: user.id,
     personId: user.personId ?? undefined,
