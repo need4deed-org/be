@@ -116,7 +116,7 @@ export async function getVolunteerDistrictAggregate(
   return data;
 }
 
-export async function assertCanViewVolunteerMarkers(
+async function assertCanViewVolunteerMarkers(
   request: FastifyRequest,
 ): Promise<GroupCoordinatorScope | null> {
   const groupScope = await resolveGroupCoordinatorScope(request);
@@ -132,8 +132,8 @@ export async function getVolunteerDistrictMarkers(
   fastify: FastifyInstance,
   request: FastifyRequest,
   query: ApiVolunteerDistrictMarkerQuery,
-  groupScope: GroupCoordinatorScope | null,
 ): Promise<ApiDistrictMarkerGet> {
+  const groupScope = await assertCanViewVolunteerMarkers(request);
   const { districtId } = query;
   const where = await getCallerVolunteerWhere(
     request,

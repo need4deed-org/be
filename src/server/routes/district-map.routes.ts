@@ -18,7 +18,6 @@ import {
   getOpportunityDistrictMarkers,
 } from "../../services/district-map/opportunity-district-map";
 import {
-  assertCanViewVolunteerMarkers,
   getVolunteerDistrictAggregate,
   getVolunteerDistrictMarkers,
 } from "../../services/district-map/volunteer-district-map";
@@ -171,12 +170,10 @@ export async function volunteerDistrictRoutes(fastify: FastifyInstance) {
       },
     },
     async (request, reply) => {
-      const groupScope = await assertCanViewVolunteerMarkers(request);
       const data = await getVolunteerDistrictMarkers(
         fastify,
         request,
         request.query,
-        groupScope,
       );
       return reply.status(200).send({
         message: "Volunteer district markers (postcode centroids)",

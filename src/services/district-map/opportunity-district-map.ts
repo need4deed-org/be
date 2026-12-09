@@ -97,8 +97,7 @@ const opportunitySelect = {
   onetimer: { id: true, date: true },
 };
 
-// null: the caller is scoped to agents and has none, so nothing is visible.
-async function getCallerOpportunityWhere(
+async function getCallerOpportunityWhereOrNone(
   request: FastifyRequest,
   query: ApiOpportunityDistrictAggregateQuery,
 ): Promise<OpportunityWhere | null> {
@@ -221,7 +220,7 @@ export async function getOpportunityDistrictAggregate(
   request: FastifyRequest,
   query: ApiOpportunityDistrictAggregateQuery,
 ): Promise<ApiDistrictAggregate> {
-  const where = await getCallerOpportunityWhere(request, query);
+  const where = await getCallerOpportunityWhereOrNone(request, query);
   if (where === null) {
     return createDistrictAggregate(await listDistricts(fastify));
   }
@@ -253,7 +252,7 @@ export async function getOpportunityDistrictMarkers(
   query: ApiOpportunityDistrictMarkerQuery,
 ): Promise<ApiDistrictMarkerGet> {
   const { districtId } = query;
-  const baseWhere = await getCallerOpportunityWhere(request, query);
+  const baseWhere = await getCallerOpportunityWhereOrNone(request, query);
   if (baseWhere === null) {
     return {
       markers: [],
