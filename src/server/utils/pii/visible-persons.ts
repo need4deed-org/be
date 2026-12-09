@@ -11,6 +11,7 @@ import { getActiveAgentMemberships } from "../data/get-agent-memberships";
 import { getCallerAgentIds } from "../data/get-caller-agent-ids";
 import { getCallerOrganizationScope } from "../data/get-caller-organization-scope";
 import { resolveGroupCoordinatorScope } from "../data/group-scope";
+import { getSharingPeerAgentIds } from "../data/live-sharing-agents";
 import { getNeed4deedAgentId } from "../data/need4deed-agent";
 import { resolveOwnedVolunteerScope } from "../data/owned-volunteer-scope";
 import { platformPoolSql, withoutPlatformAgent } from "../data/platform-pool";
@@ -163,6 +164,14 @@ export async function resolveCallerVisibility(
         visibility.orgScopeAgentIds!.add(id);
       }
     });
+    if (
+      visibility.orgScopeAgentIds!.size > 0 &&
+      agentIds.size > 0 &&
+      !visibility.excludePlatformPool
+    ) {
+      const sharing = await getSharingPeerAgentIds(request, [...agentIds]);
+      sharing.forEach((id) => visibility.orgScopeAgentIds!.delete(id));
+    }
   }
 
   if (agentIds.size === 0) {

@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type User from "../../../../data/entity/user.entity";
 import { getActiveAgentMemberships } from "../../../../server/utils/data/get-agent-memberships";
 import { getCallerOrganizationScope } from "../../../../server/utils/data/get-caller-organization-scope";
+import { getSharingPeerAgentIds } from "../../../../server/utils/data/live-sharing-agents";
 import { resolveOwnedVolunteerScope } from "../../../../server/utils/data/owned-volunteer-scope";
 import {
   resolveCallerVisibility,
@@ -29,12 +30,17 @@ vi.mock("../../../../server/utils/data/need4deed-agent", () => ({
   getNeed4deedAgentId: async () => 106,
 }));
 
+vi.mock("../../../../server/utils/data/live-sharing-agents", () => ({
+  getSharingPeerAgentIds: vi.fn(),
+}));
+
 vi.mock("../../../../server/utils/data/owned-volunteer-scope", () => ({
   resolveOwnedVolunteerScope: vi.fn(),
 }));
 
 const mockMemberships = vi.mocked(getActiveAgentMemberships);
 const mockOrgScope = vi.mocked(getCallerOrganizationScope);
+const mockSharingPeers = vi.mocked(getSharingPeerAgentIds);
 const mockOwnedScope = vi.mocked(resolveOwnedVolunteerScope);
 
 const find = vi.fn();
@@ -56,6 +62,7 @@ beforeEach(() => {
   request.callerOrganizationScope = undefined;
   request.groupCoordinatorScope = undefined;
   mockOrgScope.mockResolvedValue({ organizationIds: [], agentIds: [] });
+  mockSharingPeers.mockResolvedValue([]);
 });
 
 const sorted = (s: Set<number>) => [...s].sort((a, b) => a - b);
@@ -320,6 +327,28 @@ describe("resolveCallerVisibility", () => {
       expect(v.excludePlatformPool).toBe(true);
       expect(sorted(v.ownerAgentIds)).toEqual([42, 43]);
       expect(sorted(v.orgScopeAgentIds!)).toEqual([43]);
+    });
+
+    it("excludes live-sharing peers from orgScopeAgentIds directly in resolveCallerVisibility", async () => {
+      mockMemberships.mockResolvedValueOnce([
+        { agentId: 42 },
+      ] as unknown as Awaited<ReturnType<typeof getActiveAgentMemberships>>);
+      mockOrgScope.mockResolvedValueOnce({
+        organizationIds: [10],
+        agentIds: [42, 43, 44],
+      });
+      mockSharingPeers.mockResolvedValueOnce([42, 43]);
+      find.mockResolvedValueOnce([{ personId: 1 }]);
+      query.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+
+      const v = await resolveCallerVisibility(
+        request,
+        makeUser(UserRole.AGENT, 1),
+      );
+
+      expect(mockSharingPeers).toHaveBeenCalledWith(request, [42]);
+      expect(sorted(v.ownerAgentIds)).toEqual([42, 43, 44]);
+      expect(sorted(v.orgScopeAgentIds!)).toEqual([44]);
     });
   });
 });

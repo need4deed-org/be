@@ -60,10 +60,7 @@ export async function resolveVolunteerVisibility(
   const sharing = await getSharingPeerAgentIds(request, [
     ...visibility.agentIds,
   ]);
-  sharing.forEach((id) => {
-    visibility.ownerAgentIds.add(id);
-    visibility.orgScopeAgentIds?.delete(id);
-  });
+  sharing.forEach((id) => visibility.ownerAgentIds.add(id));
   return visibility;
 }
 

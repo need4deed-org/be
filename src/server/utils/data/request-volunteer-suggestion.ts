@@ -15,12 +15,13 @@ import {
 import Comment from "../../../data/entity/comment.entity";
 import User from "../../../data/entity/user.entity";
 import logger from "../../../logger";
+import { isOrgScopedOnlyVolunteer } from "../pii/visible-persons";
+import { resolveVolunteerVisibility } from "../pii/volunteer-visibility";
 import { getCallerAgentIds } from "./get-caller-agent-ids";
 import {
   areAgentsInSameGroup,
   resolveGroupCoordinatorScope,
 } from "./group-scope";
-import { getLiveSharingAgentIds } from "./live-sharing-agents";
 import { getNeed4deedAgentId } from "./need4deed-agent";
 import { OPEN_OPPORTUNITY_STATUSES } from "./open-opportunity-statuses";
 import { ngoOwnerId } from "./platform-pool";
@@ -95,6 +96,7 @@ export async function requestVolunteerSuggestion(
     relations: { person: true, ownerAgent: true },
     select: {
       id: true,
+      personId: true,
       ownerAgentId: true,
       person: { id: true, firstName: true, middleName: true, lastName: true },
       ownerAgent: { id: true, title: true },
@@ -125,17 +127,13 @@ export async function requestVolunteerSuggestion(
       "This volunteer is your NGO's own: suggest them directly.",
     );
   }
-  if (!callerAgentIds.includes(ownerAgentId)) {
-    const sharing = await getLiveSharingAgentIds(request, [
-      opportunity.agentId,
-      ownerAgentId,
-    ]);
-    if (
-      !sharing.includes(opportunity.agentId) ||
-      !sharing.includes(ownerAgentId)
-    ) {
-      throw new NotFoundError(`Volunteer (id:${volunteerId}) not found.`);
-    }
+  if (
+    isOrgScopedOnlyVolunteer(
+      volunteer,
+      await resolveVolunteerVisibility(request),
+    )
+  ) {
+    throw new NotFoundError(`Volunteer (id:${volunteerId}) not found.`);
   }
 
   const opportunityTag = `(opportunity #${opportunityId})`;

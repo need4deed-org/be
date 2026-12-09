@@ -13,7 +13,7 @@ import Person from "../../../data/entity/person.entity";
 import { AgentPersonSource } from "../../../data/types";
 import { getRepository, normalizePostcode } from "../../../data/utils";
 import { getNameFields } from "../../../services/dto/utils";
-import { createAddress, isAddressShared } from "./for-routes";
+import { createAddress, isAddressShared } from "./address";
 import { findPersonsByEmail } from "./resolve-person-by-email";
 
 type SubmitterFields = Pick<

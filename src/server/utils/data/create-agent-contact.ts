@@ -9,8 +9,8 @@ import { dataSource } from "../../../data/data-source";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import Person from "../../../data/entity/person.entity";
 import { getRepository } from "../../../data/utils";
+import { createAddress, resolveAddressPostcode } from "./address";
 import { claimAgent } from "./claim-agent";
-import { createAddress, resolveAddressPostcode } from "./for-routes";
 import { isStaffRole } from "./is-staff-role";
 
 export type AgentContactResult = {

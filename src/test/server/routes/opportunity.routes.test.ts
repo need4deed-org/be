@@ -983,7 +983,11 @@ describe("DELETE /opportunity/:id", () => {
       type: "opportunity_status_changed",
     });
     expect(
-      removal.some((entry) => entry.detail.startsWith("Removed from")),
+      removal.some((entry) =>
+        entry.detail.startsWith(
+          `Removed from opportunity "${opportunity.title}"`,
+        ),
+      ),
     ).toBe(true);
   });
 });

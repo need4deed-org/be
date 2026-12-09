@@ -105,6 +105,22 @@ import {
   isPersonHiddenFromStaff,
 } from "../utils/pii/volunteer-visibility";
 
+const ORGANIZATION_ROLE_PRECEDENCE: readonly AgentRoleType[] = [
+  AgentRoleType.MANAGER,
+  AgentRoleType.VOLUNTEER_COORDINATOR,
+  AgentRoleType.PROJECT_COORDINATOR,
+  AgentRoleType.SOCIAL_WORKER,
+  AgentRoleType.PSYCHOLOGIST,
+  AgentRoleType.PROJECT_STAFF,
+  AgentRoleType.CHILDCARE_WORKER,
+  AgentRoleType.OTHER,
+];
+
+function organizationRoleRank(role: AgentRoleType): number {
+  const index = ORGANIZATION_ROLE_PRECEDENCE.indexOf(role);
+  return index === -1 ? ORGANIZATION_ROLE_PRECEDENCE.length : index;
+}
+
 export default async function userRoutes(
   fastify: FastifyInstance,
   _options: FastifyPluginOptions,
@@ -366,7 +382,10 @@ export default async function userRoutes(
           >();
           for (const m of orgMemberships) {
             const existing = orgMembershipsByOrgId.get(m.organizationId);
-            if (!existing || m.role === AgentRoleType.MANAGER) {
+            if (
+              !existing ||
+              organizationRoleRank(m.role) < organizationRoleRank(existing.role)
+            ) {
               orgMembershipsByOrgId.set(m.organizationId, {
                 organizationId: m.organizationId,
                 organizationTitle: m.organization?.title ?? "",

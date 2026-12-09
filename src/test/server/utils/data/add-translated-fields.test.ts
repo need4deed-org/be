@@ -12,7 +12,7 @@ import Language from "../../../../data/entity/profile/language.entity";
 import Volunteer from "../../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../../data/types/enums";
 import { createServer } from "../../../../server";
-import { addTranslatedFields } from "../../../../server/utils/data/for-routes";
+import { addTranslatedFields } from "../../../../server/utils/data/translation";
 import { randomNumericSuffix } from "../../../random";
 
 // Deliberately reuses existing, already-seeded reference rows (language,

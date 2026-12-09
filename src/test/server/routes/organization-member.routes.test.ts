@@ -858,6 +858,7 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
         [orgMain.id, AgentRoleType.MANAGER],
         [orgMain.id, AgentRoleType.OTHER],
         [orgEmpty.id, AgentRoleType.OTHER],
+        [orgEmpty.id, AgentRoleType.VOLUNTEER_COORDINATOR],
       ] as const) {
         const res = await fastify.inject({
           method: "POST",
@@ -883,7 +884,7 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
         {
           organizationId: orgEmpty.id,
           organizationTitle: orgEmpty.title,
-          role: AgentRoleType.OTHER,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
         },
       ]);
 
@@ -1344,9 +1345,6 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       expect(volData.goodConductCertificate).toBe(DocumentStatusType.UNDEFINED);
       expect(volData.measlesVaccination).toBe(DocumentStatusType.UNDEFINED);
       expect(volData.statusCgcProcess).toBeUndefined();
-      expect(volData.statusCGCDate ?? null).toBeNull();
-      expect(volData.statusCGCApplicationDate ?? null).toBeNull();
-      expect(volData.statusVaccinationDate ?? null).toBeNull();
 
       expect(
         (

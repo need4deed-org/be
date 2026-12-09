@@ -19,8 +19,11 @@ import CommentPerson from "../../../data/entity/m2m/comment-person";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
+import Organization from "../../../data/entity/organization.entity";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
+import VolunteerGroup from "../../../data/entity/volunteer-group.entity";
+import VolunteerAgentLink from "../../../data/entity/volunteer/volunteer-agent-link.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
 import { hashPassword } from "../../../data/utils";
@@ -333,6 +336,136 @@ describe("POST /volunteer/:id/suggestion-request (be#1317)", () => {
     expect(
       (await requestSuggestion("coordinator", "owned", "open")).statusCode,
     ).toBe(404);
+  });
+
+  it("allows requesting a suggestion for a non-sharing NGO's volunteer linked via volunteer_agent_link", async () => {
+    const pwHash = await hashPassword(PASSWORD);
+    const lonerMember = await fastify.db.personRepository.save(
+      new Person({ firstName: "Loner", lastName: `member${suffix}` }),
+    );
+    const lonerUser = await fastify.db.userRepository.save(
+      new User({
+        email: `request-loner-${suffix}@test.need4deed.org`,
+        password: pwHash,
+        role: UserRole.AGENT,
+        isActive: true,
+        personId: lonerMember.id,
+      }),
+    );
+    await fastify.db.agentPersonRepository.save(
+      new AgentPerson({
+        agentId: agents.loner.id,
+        personId: lonerMember.id,
+        role: AgentRoleType.VOLUNTEER_COORDINATOR,
+        status: AgentMembershipStatus.ACTIVE,
+      }),
+    );
+    const linkRepo =
+      fastify.db.volunteerRepository.manager.getRepository(VolunteerAgentLink);
+    await linkRepo.save(
+      new VolunteerAgentLink({
+        volunteerId: volunteers.loner.id,
+        agentId: agents.requester.id,
+      }),
+    );
+    try {
+      const res = await requestSuggestion("requester", "loner", "open");
+      expect(res.statusCode).toBe(201);
+    } finally {
+      const comments = await fastify.db.commentRepository.find({
+        where: {
+          entityType: EntityTableName.VOLUNTEER,
+          entityId: volunteers.loner.id,
+        },
+      });
+      if (comments.length > 0) {
+        const ids = comments.map(({ id }) => id);
+        await fastify.db.commentRepository.manager
+          .getRepository(CommentPerson)
+          .delete({ commentId: In(ids) });
+        await fastify.db.commentRepository.delete({ id: In(ids) });
+      }
+      await linkRepo.delete({
+        volunteerId: volunteers.loner.id,
+        agentId: agents.requester.id,
+      });
+      await fastify.db.agentPersonRepository.delete({
+        personId: lonerMember.id,
+      });
+      await fastify.db.userRepository.delete({ id: lonerUser.id });
+      await fastify.db.personRepository.delete({ id: lonerMember.id });
+    }
+  });
+
+  it("allows a group coordinator to request a sharing peer's volunteer for a non-sharing NGO in their group", async () => {
+    const postcode = await firstSeeded(fastify.db.postcodeRepository);
+    const org = await fastify.db.organizationRepository.save(
+      new Organization({ title: `Suggestion Group Org ${suffix}` }),
+    );
+    const group = await fastify.db.volunteerGroupRepository.save(
+      new VolunteerGroup({
+        title: `Suggestion Group ${suffix}`,
+        organizationId: org.id,
+      }),
+    );
+    const nonSharingGroupAgent = await fastify.db.agentRepository.save(
+      new Agent({
+        title: `NonSharing Group NGO ${suffix}`,
+        engagementStatus: AgentEngagementStatusType.ACTIVE,
+        sharesVolunteers: false,
+        organizationId: org.id,
+      }),
+    );
+    const nonSharingDeal = await fastify.db.dealRepository.save(
+      new Deal({ type: DealType.OPPORTUNITY, postcodeId: postcode.id }),
+    );
+    const nonSharingOpp = await fastify.db.opportunityRepository.save(
+      new Opportunity({
+        title: `NonSharing Group Opp ${suffix}`,
+        type: OpportunityType.REGULAR,
+        status: OpportunityStatusType.ACTIVE,
+        agentId: nonSharingGroupAgent.id,
+        dealId: nonSharingDeal.id,
+      }),
+    );
+    await fastify.db.agentRepository.update(agents.requester.id, {
+      organizationId: org.id,
+    });
+    try {
+      const res = await fastify.inject({
+        method: "POST",
+        url: `/volunteer/${volunteers.owned.id}/suggestion-request`,
+        cookies: { [accessCookieName]: cookies.requester },
+        payload: { opportunityId: nonSharingOpp.id },
+      });
+      expect(res.statusCode).toBe(201);
+    } finally {
+      const comments = await fastify.db.commentRepository.find({
+        where: {
+          entityType: EntityTableName.VOLUNTEER,
+          entityId: volunteers.owned.id,
+        },
+      });
+      const addedIds = comments
+        .filter(({ text }) =>
+          text.includes(`(opportunity #${nonSharingOpp.id})`),
+        )
+        .map(({ id }) => id);
+      if (addedIds.length > 0) {
+        await fastify.db.commentRepository.manager
+          .getRepository(CommentPerson)
+          .delete({ commentId: In(addedIds) });
+        await fastify.db.commentRepository.delete({ id: In(addedIds) });
+      }
+      await fastify.db.agentRepository.update(agents.requester.id, {
+        organizationId: null,
+      });
+      await fastify.db.opportunityRepository.delete({ id: nonSharingOpp.id });
+      await fastify.db.dealRepository.delete({ id: nonSharingDeal.id });
+      await fastify.db.agentRepository.delete({ id: nonSharingGroupAgent.id });
+      await fastify.db.volunteerGroupRepository.delete({ id: group.id });
+      await fastify.db.organizationRepository.delete({ id: org.id });
+    }
   });
 
   describe("comments on owned volunteers", () => {
