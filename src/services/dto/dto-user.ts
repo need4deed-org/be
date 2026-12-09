@@ -1,6 +1,7 @@
 import {
   ApiAgentMembershipSummary,
   ApiGroupMembershipSummary,
+  ApiOrganizationMembershipSummary,
   ApiUserGet,
   ApiUserPostReply,
   ApiUserPublic,
@@ -12,6 +13,7 @@ export function serializeUserToMeDTO(
   agentId?: number,
   agentMemberships?: ApiAgentMembershipSummary[],
   volunteerId?: number,
+  organizationMemberships?: ApiOrganizationMembershipSummary[],
   groupMemberships?: ApiGroupMembershipSummary[],
 ): ApiUserGet {
   return {
@@ -27,6 +29,7 @@ export function serializeUserToMeDTO(
     timezone: user.timezone || "CET",
     agentId,
     agentMemberships,
+    organizationMemberships,
     groupMemberships,
     volunteerId,
     deactivatedAt: user.deactivatedAt ?? null,

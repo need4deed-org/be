@@ -224,4 +224,19 @@ describe("getVolunteerWhere owner scoping (be#1056)", () => {
       visibleOwners: [4],
     });
   });
+
+  it("omits the platform pool clause when excludePlatformPool is set", () => {
+    const where = getVolunteerWhere(
+      {},
+      { ...visibility([7], [4, 5]), excludePlatformPool: true },
+    );
+    const scope = condition(where, "id");
+    expect(scope?._getSql("Volunteer.id")).toBe(
+      "Volunteer.id IN (SELECT id FROM volunteer WHERE owner_agent_id = ANY(:visibleOwners) OR person_id = ANY(:visiblePersons))",
+    );
+    expect(scope?._objectLiteralParameters).toEqual({
+      visibleOwners: [4, 5],
+      visiblePersons: [7],
+    });
+  });
 });

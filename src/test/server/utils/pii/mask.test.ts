@@ -1,7 +1,9 @@
 import {
+  DocumentStatusType,
   EntityTableName,
   OpportunityStatusType,
   UserRole,
+  VolunteerStateCGCType,
 } from "need4deed-sdk";
 import { describe, expect, it } from "vitest";
 import Comment from "../../../../data/entity/comment.entity";
@@ -10,6 +12,7 @@ import Accompanying from "../../../../data/entity/opportunity/accompanying.entit
 import Agent from "../../../../data/entity/opportunity/agent.entity";
 import Opportunity from "../../../../data/entity/opportunity/opportunity.entity";
 import Person from "../../../../data/entity/person.entity";
+import Volunteer from "../../../../data/entity/volunteer/volunteer.entity";
 import { maskPii, maskString } from "../../../../server/utils/pii/mask";
 import { CallerVisibility } from "../../../../server/utils/pii/visible-persons";
 
@@ -24,6 +27,7 @@ const ctx = (
     opportunityIds: number[];
     agentIds: number[];
     matchedAgentIds: number[];
+    orgScopeAgentIds: number[];
   }> = {},
 ): CallerVisibility => ({
   userId: p.userId ?? 0,
@@ -33,6 +37,7 @@ const ctx = (
   agentIds: new Set(p.agentIds ?? []),
   matchedAgentIds: new Set(p.matchedAgentIds ?? []),
   ownerAgentIds: new Set(),
+  orgScopeAgentIds: new Set(p.orgScopeAgentIds ?? []),
 });
 
 const makePerson = (id: number): Person =>
@@ -503,6 +508,83 @@ describe("maskPii", () => {
       });
       maskPii(c, ctx({ userId: 1, opportunityIds: [5], agentIds: [3] }));
       expect(c.text).toMatch(MASKED);
+    });
+  });
+
+  describe("Volunteer sensitive fields", () => {
+    const makeVolunteer = (personId: number, ownerAgentId: number | null) =>
+      Object.assign(new Volunteer(), {
+        id: 10,
+        personId,
+        ownerAgentId,
+        person: makePerson(personId),
+        infoAbout: "Lives near Alexanderplatz",
+        infoExperience: "Tutored kids for 3 years",
+        statusCGC: DocumentStatusType.YES,
+        statusVaccination: DocumentStatusType.YES,
+        statusCGCDate: new Date("2026-01-10"),
+        statusCGCApplicationDate: new Date("2026-01-01"),
+        statusVaccinationDate: new Date("2026-02-15"),
+        statusCgcProcess: VolunteerStateCGCType.UPLOADED,
+      });
+
+    it("blanks notes, CGC, and vaccination data when visible solely through Träger org scope", () => {
+      const v = makeVolunteer(2, 42);
+      maskPii(v, ctx({ personIds: [1], orgScopeAgentIds: [42] }));
+      expect(v.infoAbout).toBe("");
+      expect(v.infoExperience).toBe("");
+      expect(v.statusCGC).toBe(DocumentStatusType.UNDEFINED);
+      expect(v.statusVaccination).toBe(DocumentStatusType.UNDEFINED);
+      expect(v.statusCGCDate).toBeNull();
+      expect(v.statusCGCApplicationDate).toBeNull();
+      expect(v.statusVaccinationDate).toBeNull();
+      expect(v.statusCgcProcess).toBeUndefined();
+      expect(v.person.firstName).toMatch(MASKED);
+    });
+
+    it("keeps notes, CGC, and vaccination data for a plain NGO reading a pool or sharing-peer volunteer", () => {
+      const poolVol = makeVolunteer(2, null);
+      maskPii(
+        poolVol,
+        ctx({ role: UserRole.AGENT, personIds: [1], agentIds: [10] }),
+      );
+      expect(poolVol.infoAbout).toBe("Lives near Alexanderplatz");
+      expect(poolVol.infoExperience).toBe("Tutored kids for 3 years");
+      expect(poolVol.statusCGC).toBe(DocumentStatusType.YES);
+      expect(poolVol.statusVaccination).toBe(DocumentStatusType.YES);
+      expect(poolVol.statusCGCDate).toEqual(new Date("2026-01-10"));
+      expect(poolVol.statusCGCApplicationDate).toEqual(new Date("2026-01-01"));
+      expect(poolVol.statusVaccinationDate).toEqual(new Date("2026-02-15"));
+      expect(poolVol.statusCgcProcess).toBe(VolunteerStateCGCType.UPLOADED);
+      expect(poolVol.person.firstName).toMatch(MASKED);
+
+      const sharingPeerVol = makeVolunteer(3, 99);
+      maskPii(
+        sharingPeerVol,
+        ctx({
+          role: UserRole.AGENT,
+          personIds: [1],
+          agentIds: [10],
+          orgScopeAgentIds: [42],
+        }),
+      );
+      expect(sharingPeerVol.infoAbout).toBe("Lives near Alexanderplatz");
+      expect(sharingPeerVol.infoExperience).toBe("Tutored kids for 3 years");
+      expect(sharingPeerVol.statusCGC).toBe(DocumentStatusType.YES);
+      expect(sharingPeerVol.statusVaccination).toBe(DocumentStatusType.YES);
+      expect(sharingPeerVol.person.firstName).toMatch(MASKED);
+    });
+
+    it("keeps notes, CGC, and vaccination data when the volunteer's person is visible", () => {
+      const v = makeVolunteer(1, 42);
+      maskPii(v, ctx({ personIds: [1], orgScopeAgentIds: [42] }));
+      expect(v.infoAbout).toBe("Lives near Alexanderplatz");
+      expect(v.infoExperience).toBe("Tutored kids for 3 years");
+      expect(v.statusCGC).toBe(DocumentStatusType.YES);
+      expect(v.statusVaccination).toBe(DocumentStatusType.YES);
+      expect(v.statusCGCDate).toEqual(new Date("2026-01-10"));
+      expect(v.statusCgcProcess).toBe(VolunteerStateCGCType.UPLOADED);
+      expect(v.person.firstName).toBe("John");
     });
   });
 });

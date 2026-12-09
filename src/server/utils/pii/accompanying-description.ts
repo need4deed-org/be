@@ -9,6 +9,7 @@ export function canSeeOpportunityDescription(
   opportunityType: OpportunityType,
   role: UserRole | undefined,
   matchStatus: OpportunityVolunteerStatusType | null | undefined,
+  isOwnOpportunity = false,
 ): boolean {
   if (opportunityType !== OpportunityType.ACCOMPANYING) {
     return true;
@@ -16,8 +17,9 @@ export function canSeeOpportunityDescription(
   switch (role) {
     case UserRole.COORDINATOR:
     case UserRole.ADMIN:
-    case UserRole.AGENT:
       return true;
+    case UserRole.AGENT:
+      return isOwnOpportunity;
     case UserRole.VOLUNTEER:
       return Boolean(
         matchStatus && VISIBLE_MATCH_STATUSES.includes(matchStatus),

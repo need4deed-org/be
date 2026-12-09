@@ -15,6 +15,8 @@ import {
 import Comment from "../../../data/entity/comment.entity";
 import User from "../../../data/entity/user.entity";
 import logger from "../../../logger";
+import { isOrgScopedOnlyVolunteer } from "../pii/visible-persons";
+import { resolveVolunteerVisibility } from "../pii/volunteer-visibility";
 import { getCallerAgentIds } from "./get-caller-agent-ids";
 import {
   areAgentsInSameGroup,
@@ -94,6 +96,7 @@ export async function requestVolunteerSuggestion(
     relations: { person: true, ownerAgent: true },
     select: {
       id: true,
+      personId: true,
       ownerAgentId: true,
       person: { id: true, firstName: true, middleName: true, lastName: true },
       ownerAgent: { id: true, title: true },
@@ -123,6 +126,14 @@ export async function requestVolunteerSuggestion(
     throw new BadRequestError(
       "This volunteer is your NGO's own: suggest them directly.",
     );
+  }
+  if (
+    isOrgScopedOnlyVolunteer(
+      volunteer,
+      await resolveVolunteerVisibility(request),
+    )
+  ) {
+    throw new NotFoundError(`Volunteer (id:${volunteerId}) not found.`);
   }
 
   const opportunityTag = `(opportunity #${opportunityId})`;

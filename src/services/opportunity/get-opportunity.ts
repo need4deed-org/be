@@ -8,7 +8,7 @@ import logger from "../../logger";
 import {
   addAgentTypeServiceTranslations,
   addComments2Entity,
-  assertAgentOwnsOpportunity,
+  assertAgentCanReadOpportunity,
   getDistrictToAgentHandler,
   getDistrictToOpportunityHandler,
   getOpportunityOrphanageAgent,
@@ -64,7 +64,7 @@ export async function getOpportunityForCaller(
   if (!opportunity) {
     throw new NotFoundError(`Opportunity (id:${id}) not found.`);
   }
-  await assertAgentOwnsOpportunity(request, id, opportunity.agentId);
+  await assertAgentCanReadOpportunity(request, id, opportunity.agentId);
   await assertOwnedVolunteerSeesOpportunity(
     request,
     id,
@@ -127,7 +127,9 @@ export async function getOpportunityForCaller(
     ...dtoOpportunityGet(opportunityComments, districtCentroid),
     ...(myMatchStatus !== undefined && { myMatchStatus }),
   };
-  if (!isOwnAddressVisible(await resolveCallerMask(request), id)) {
+  const callerMask = await resolveCallerMask(request);
+  const isOwnOpportunity = isOwnAddressVisible(callerMask, id);
+  if (!isOwnOpportunity) {
     data.address = null;
   }
   if (
@@ -135,6 +137,7 @@ export async function getOpportunityForCaller(
       opportunityComments.type,
       request.authUser?.role,
       myMatchStatus,
+      isOwnOpportunity,
     )
   ) {
     data.description = "";

@@ -19,7 +19,7 @@ export async function getOpportunityListWhere(
   filter: QuerystringOpportunityFiltering["filter"],
   lang: Lang,
   appointment?: OpportunityAppointmentFilter,
-  searchComments = false,
+  searchComments: boolean | number[] = false,
 ): Promise<FindOptionsWhere<Opportunity> | FindOptionsWhere<Opportunity>[]> {
   const [searchLanguageId, availabilityDealIds, commute] = await Promise.all([
     filter?.search ? languageIdOf(dataSource.manager, lang) : undefined,

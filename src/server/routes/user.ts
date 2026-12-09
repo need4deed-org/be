@@ -4,11 +4,13 @@ import {
   FastifyPluginOptions,
 } from "fastify";
 import {
+  AgentRoleType,
   ApiAgentMembershipSummary,
   ApiCoordinatorInvitePost,
   ApiCoordinatorInviteResponse,
   ApiCoordinatorRegisterWithInvite,
   ApiGroupMembershipSummary,
+  ApiOrganizationMembershipSummary,
   ApiUserGet,
   ApiUserPost,
   ApiUserPostReply,
@@ -87,6 +89,7 @@ import { deactivateVolunteerProfile } from "../utils/data/deactivate-volunteer-p
 import { notErasedEmail } from "../utils/data/erase-person-pii";
 import { getActiveAgentMemberships } from "../utils/data/get-agent-memberships";
 import { pickRepresentativeMembership } from "../utils/data/get-agent-person-representative";
+import { getActiveOrganizationMemberships } from "../utils/data/get-organization-memberships";
 import { getVolunteerIdByPersonId } from "../utils/data/get-volunteer-id-by-person-id";
 import { getGroupMemberships } from "../utils/data/group-memberships";
 import { isAgentDomainAllowed } from "../utils/data/is-agent-domain-allowed";
@@ -101,6 +104,22 @@ import {
   excludeHiddenVolunteerUsers,
   isPersonHiddenFromStaff,
 } from "../utils/pii/volunteer-visibility";
+
+const ORGANIZATION_ROLE_PRECEDENCE: readonly AgentRoleType[] = [
+  AgentRoleType.MANAGER,
+  AgentRoleType.VOLUNTEER_COORDINATOR,
+  AgentRoleType.PROJECT_COORDINATOR,
+  AgentRoleType.SOCIAL_WORKER,
+  AgentRoleType.PSYCHOLOGIST,
+  AgentRoleType.PROJECT_STAFF,
+  AgentRoleType.CHILDCARE_WORKER,
+  AgentRoleType.OTHER,
+];
+
+function organizationRoleRank(role: AgentRoleType): number {
+  const index = ORGANIZATION_ROLE_PRECEDENCE.indexOf(role);
+  return index === -1 ? ORGANIZATION_ROLE_PRECEDENCE.length : index;
+}
 
 export default async function userRoutes(
   fastify: FastifyInstance,
@@ -337,13 +356,17 @@ export default async function userRoutes(
 
         let agentId: number | undefined;
         let agentMemberships: ApiAgentMembershipSummary[] | undefined;
+        let organizationMemberships:
+          | ApiOrganizationMembershipSummary[]
+          | undefined;
         let groupMemberships: ApiGroupMembershipSummary[] | undefined;
         if (user.role === UserRole.AGENT && user.personId) {
-          groupMemberships = await getGroupMemberships(
-            userRepository.manager,
-            user.personId,
-          );
-          const memberships = await getActiveAgentMemberships(user.personId);
+          const [memberships, orgMemberships, groups] = await Promise.all([
+            getActiveAgentMemberships(user.personId),
+            getActiveOrganizationMemberships(user.personId),
+            getGroupMemberships(userRepository.manager, user.personId),
+          ]);
+          groupMemberships = groups;
           agentId = pickRepresentativeMembership(memberships)?.agentId;
 
           const membershipsByAgentId = new Map(
@@ -353,6 +376,24 @@ export default async function userRoutes(
             ]),
           );
           agentMemberships = Array.from(membershipsByAgentId.values());
+          const orgMembershipsByOrgId = new Map<
+            number,
+            ApiOrganizationMembershipSummary
+          >();
+          for (const m of orgMemberships) {
+            const existing = orgMembershipsByOrgId.get(m.organizationId);
+            if (
+              !existing ||
+              organizationRoleRank(m.role) < organizationRoleRank(existing.role)
+            ) {
+              orgMembershipsByOrgId.set(m.organizationId, {
+                organizationId: m.organizationId,
+                organizationTitle: m.organization?.title ?? "",
+                role: m.role,
+              });
+            }
+          }
+          organizationMemberships = Array.from(orgMembershipsByOrgId.values());
         }
 
         let volunteerId: number | undefined;
@@ -365,6 +406,7 @@ export default async function userRoutes(
           agentId,
           agentMemberships,
           volunteerId,
+          organizationMemberships,
           groupMemberships,
         );
         return reply

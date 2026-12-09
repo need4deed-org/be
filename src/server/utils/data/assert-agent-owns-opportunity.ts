@@ -2,6 +2,7 @@ import { FastifyRequest } from "fastify";
 import { UserRole } from "need4deed-sdk";
 import { NotFoundError } from "../../../config";
 import { getCallerAgentIds } from "./get-caller-agent-ids";
+import { getCallerReadableAgentIds } from "./get-caller-organization-scope";
 import {
   isAgentInGroupScope,
   resolveGroupCoordinatorScope,
@@ -35,6 +36,27 @@ export async function assertAgentOwnsOpportunity(
     return;
   }
   if (!(await agentOwnsOpportunity(request, opportunityAgentId))) {
+    throw new NotFoundError(`Opportunity (id:${opportunityId}) not found.`);
+  }
+}
+
+export async function assertAgentCanReadOpportunity(
+  request: FastifyRequest,
+  opportunityId: number,
+  opportunityAgentId: number | null | undefined,
+): Promise<void> {
+  if (request.authUser?.role !== UserRole.AGENT) {
+    return;
+  }
+  const [groupScope, agentIds] = await Promise.all([
+    resolveGroupCoordinatorScope(request),
+    getCallerReadableAgentIds(request, request.authUser?.personId),
+  ]);
+  const allowed =
+    (groupScope !== null &&
+      isAgentInGroupScope(groupScope, opportunityAgentId)) ||
+    (!!opportunityAgentId && agentIds.includes(opportunityAgentId));
+  if (!allowed) {
     throw new NotFoundError(`Opportunity (id:${opportunityId}) not found.`);
   }
 }
