@@ -1,0 +1,1522 @@
+import { FastifyInstance } from "fastify";
+import {
+  AgentEngagementStatusType,
+  AgentMembershipStatus,
+  AgentRoleType,
+  CommunicationType,
+  ContactMethodType,
+  ContactType,
+  DocumentType,
+  LangProficiency,
+  LangPurpose,
+  OpportunityStatusType,
+  OpportunityType,
+  OpportunityVolunteerStatusType,
+  UserRole,
+  VolunteerStateCommunicationType,
+  VolunteerStateEngagementType,
+} from "need4deed-sdk";
+import { In } from "typeorm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { accessCookieName, CDNBaseUrl } from "../../../config/constants";
+import { dataSource } from "../../../data/data-source";
+import Communication from "../../../data/entity/communication.entity";
+import Deal from "../../../data/entity/deal.entity";
+import Document from "../../../data/entity/document.entity";
+import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
+import AgentPerson from "../../../data/entity/m2m/agent-person";
+import DealActivity from "../../../data/entity/m2m/deal-activity";
+import DealDistrict from "../../../data/entity/m2m/deal-district";
+import DealLanguage from "../../../data/entity/m2m/deal-language";
+import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
+import Agent from "../../../data/entity/opportunity/agent.entity";
+import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
+import Person from "../../../data/entity/person.entity";
+import Activity from "../../../data/entity/profile/activity.entity";
+import User from "../../../data/entity/user.entity";
+import VolunteerAuditLog from "../../../data/entity/volunteer/volunteer-audit-log.entity";
+import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
+import { DealType } from "../../../data/types";
+import { getRepository, hashPassword } from "../../../data/utils";
+import { createServer } from "../../../server";
+import { randomNumericSuffix } from "../../random";
+import { firstSeeded } from "../../seeded";
+
+const PASSWORD = "test_password";
+
+type AgentKey = "home" | "other" | "dormant";
+type OpportunityKey =
+  | "homeMatch"
+  | "homeSearching"
+  | "otherSearching"
+  | "dormantMatch";
+type Caller =
+  | "home"
+  | "colleague"
+  | "other"
+  | "dormant"
+  | "coordinator"
+  | "admin"
+  | "volunteerSelf"
+  | "volunteerOther"
+  | "plainUser";
+type VolunteerKey =
+  | "owned"
+  | "matched"
+  | "active"
+  | "past"
+  | "pending"
+  | "stranger"
+  | "otherOwned"
+  | "dormantOwned";
+
+const MEMBERSHIPS: Partial<Record<Caller, AgentKey>> = {
+  home: "home",
+  colleague: "home",
+  other: "other",
+  dormant: "dormant",
+};
+
+const ROLES: Record<Caller, UserRole> = {
+  home: UserRole.AGENT,
+  colleague: UserRole.AGENT,
+  other: UserRole.AGENT,
+  dormant: UserRole.AGENT,
+  coordinator: UserRole.COORDINATOR,
+  admin: UserRole.ADMIN,
+  volunteerSelf: UserRole.VOLUNTEER,
+  volunteerOther: UserRole.VOLUNTEER,
+  plainUser: UserRole.USER,
+};
+
+describe("NGO volunteer profile sections (be#1501)", () => {
+  let fastify: FastifyInstance;
+  const suffix = randomNumericSuffix();
+
+  const agents = {} as Record<AgentKey, Agent>;
+  const opportunities = {} as Record<OpportunityKey, Opportunity>;
+  const volunteers = {} as Record<VolunteerKey, Volunteer>;
+  const volunteerPersons = {} as Record<VolunteerKey, Person>;
+  const matches = {} as Partial<Record<VolunteerKey, OpportunityVolunteer>>;
+  const cookies = {} as Record<Caller, string>;
+  const userIds = {} as Record<Caller, number>;
+  const persons: Person[] = [];
+  const deals: Deal[] = [];
+  let homeAgentComm: Communication;
+  let ownedCoordComm: Communication;
+  let ownedUnauthoredComm: Communication;
+  let matchedCoordComm: Communication;
+  let matchedOwnOppComm: Communication;
+  let matchedOtherOppComm: Communication;
+
+  const inject = (
+    method: "GET" | "POST" | "PATCH" | "DELETE",
+    url: string,
+    as: Caller,
+    payload?: object,
+  ) =>
+    fastify.inject({
+      method,
+      url,
+      ...(payload ? { payload } : {}),
+      cookies: { [accessCookieName]: cookies[as] },
+    });
+
+  const login = async (email: string) => {
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email, password: PASSWORD },
+    });
+    const cookie = res.cookies.find((c) => c.name === accessCookieName)?.value;
+    if (!cookie) {
+      throw new Error(`Login failed for ${email}`);
+    }
+    return cookie;
+  };
+
+  beforeAll(async () => {
+    fastify = await createServer();
+    await fastify.ready();
+    const postcode = await firstSeeded(fastify.db.postcodeRepository);
+    const district = await firstSeeded(fastify.db.districtRepository);
+    const rareLanguages = await fastify.db.languageRepository.find({
+      where: { isoCode: In(["uk", "ar", "fa"]) },
+    });
+    const nonGermanActivity = (
+      await getRepository(dataSource, Activity).find({
+        relations: ["category"],
+      })
+    ).find((a) => a.category?.title !== "de-lng-support")!;
+
+    const attachMatchingSignals = async (
+      dealId: number,
+      purpose: LangPurpose,
+    ) => {
+      await getRepository(dataSource, DealLanguage).save(
+        rareLanguages.map(
+          (l) =>
+            new DealLanguage({
+              dealId,
+              languageId: l.id,
+              purpose,
+              proficiency: LangProficiency.FLUENT,
+            }),
+        ),
+      );
+      await getRepository(dataSource, DealDistrict).save(
+        new DealDistrict({ dealId, districtId: district.id }),
+      );
+      await getRepository(dataSource, DealActivity).save(
+        new DealActivity({ dealId, activityId: nonGermanActivity.id }),
+      );
+    };
+
+    for (const key of ["home", "other", "dormant"] as AgentKey[]) {
+      agents[key] = await fastify.db.agentRepository.save(
+        new Agent({
+          title: `Profile Sections Agent ${key} ${suffix}`,
+          engagementStatus:
+            key === "dormant"
+              ? AgentEngagementStatusType.INACTIVE
+              : AgentEngagementStatusType.ACTIVE,
+        }),
+      );
+    }
+
+    const oppSpecs: Record<
+      OpportunityKey,
+      { agent: AgentKey; status: OpportunityStatusType }
+    > = {
+      homeMatch: { agent: "home", status: OpportunityStatusType.ACTIVE },
+      homeSearching: { agent: "home", status: OpportunityStatusType.SEARCHING },
+      otherSearching: {
+        agent: "other",
+        status: OpportunityStatusType.SEARCHING,
+      },
+      dormantMatch: { agent: "dormant", status: OpportunityStatusType.ACTIVE },
+    };
+    for (const [key, spec] of Object.entries(oppSpecs) as [
+      OpportunityKey,
+      { agent: AgentKey; status: OpportunityStatusType },
+    ][]) {
+      const deal = await fastify.db.dealRepository.save(
+        new Deal({ type: DealType.OPPORTUNITY, postcodeId: postcode.id }),
+      );
+      deals.push(deal);
+      if (spec.status === OpportunityStatusType.SEARCHING) {
+        await attachMatchingSignals(deal.id, LangPurpose.GENERAL);
+      }
+      opportunities[key] = await fastify.db.opportunityRepository.save(
+        new Opportunity({
+          title: `Profile Sections Opp ${key} ${suffix}`,
+          type: OpportunityType.REGULAR,
+          status: spec.status,
+          agentId: agents[spec.agent].id,
+          dealId: deal.id,
+        }),
+      );
+    }
+
+    const owners: Record<VolunteerKey, number | null> = {
+      owned: agents.home.id,
+      matched: null,
+      active: null,
+      past: null,
+      pending: null,
+      stranger: null,
+      otherOwned: agents.other.id,
+      dormantOwned: agents.dormant.id,
+    };
+    for (const [key, ownerAgentId] of Object.entries(owners) as [
+      VolunteerKey,
+      number | null,
+    ][]) {
+      const person = await fastify.db.personRepository.save(
+        new Person({
+          firstName: `Vol${key}`,
+          lastName: `Sec${suffix}`,
+          email: `vol-${key}-${suffix}@test.need4deed.org`,
+        }),
+      );
+      persons.push(person);
+      volunteerPersons[key] = person;
+      const deal = await fastify.db.dealRepository.save(
+        new Deal({ type: DealType.VOLUNTEER, postcodeId: postcode.id }),
+      );
+      deals.push(deal);
+      await attachMatchingSignals(deal.id, LangPurpose.GENERAL);
+      volunteers[key] = await fastify.db.volunteerRepository.save(
+        new Volunteer({
+          dealId: deal.id,
+          personId: person.id,
+          ownerAgentId,
+          statusEngagement: VolunteerStateEngagementType.AVAILABLE,
+          statusTypes: [OpportunityType.REGULAR],
+        }),
+      );
+    }
+
+    const pwHash = await hashPassword(PASSWORD);
+    for (const caller of Object.keys(ROLES) as Caller[]) {
+      let person: Person;
+      if (caller === "volunteerSelf") {
+        person = volunteerPersons.matched;
+      } else if (caller === "volunteerOther") {
+        person = volunteerPersons.stranger;
+      } else {
+        person = await fastify.db.personRepository.save(
+          new Person({ firstName: "Caller", lastName: `${caller}${suffix}` }),
+        );
+        persons.push(person);
+      }
+      const email = `profile-sec-${caller}-${suffix}@test.need4deed.org`;
+      const user = await fastify.db.userRepository.save(
+        new User({
+          email,
+          password: pwHash,
+          role: ROLES[caller],
+          isActive: true,
+          personId: person.id,
+        }),
+      );
+      userIds[caller] = user.id;
+      const agentKey = MEMBERSHIPS[caller];
+      if (agentKey) {
+        await fastify.db.agentPersonRepository.save(
+          new AgentPerson({
+            agentId: agents[agentKey].id,
+            personId: person.id,
+            role: AgentRoleType.VOLUNTEER_COORDINATOR,
+            status: AgentMembershipStatus.ACTIVE,
+          }),
+        );
+      }
+      cookies[caller] = await login(email);
+    }
+
+    const matchSpecs: [
+      VolunteerKey,
+      OpportunityKey,
+      OpportunityVolunteerStatusType,
+    ][] = [
+      ["owned", "homeMatch", OpportunityVolunteerStatusType.ACTIVE],
+      ["matched", "homeMatch", OpportunityVolunteerStatusType.MATCHED],
+      ["active", "homeMatch", OpportunityVolunteerStatusType.ACTIVE],
+      ["past", "homeMatch", OpportunityVolunteerStatusType.PAST],
+      ["pending", "homeMatch", OpportunityVolunteerStatusType.PENDING],
+      ["dormantOwned", "dormantMatch", OpportunityVolunteerStatusType.ACTIVE],
+    ];
+    for (const [volKey, oppKey, status] of matchSpecs) {
+      matches[volKey] = await fastify.db.opportunityVolunteerRepository.save(
+        new OpportunityVolunteer({
+          volunteerId: volunteers[volKey].id,
+          opportunityId: opportunities[oppKey].id,
+          status,
+        }),
+      );
+    }
+
+    for (const key of ["owned", "matched", "active", "past"] as const) {
+      await fastify.db.documentRepository.save(
+        new Document({
+          volunteerId: volunteers[key].id,
+          type: DocumentType.CGC,
+          originalName: `${key}-cgc.pdf`,
+          mimeType: "application/pdf",
+          s3Key: `dev/${volunteers[key].id}/cgc.pdf`,
+        }),
+      );
+      await fastify.db.volunteerAuditLogRepository.save(
+        new VolunteerAuditLog({
+          volunteerId: volunteers[key].id,
+          type: "contact_details_changed",
+          detail: `Seeded audit for ${key} ${suffix}`,
+          occurredAt: new Date(),
+        }),
+      );
+    }
+
+    homeAgentComm = await fastify.db.communicationRepository.save(
+      new Communication({
+        agentId: agents.home.id,
+        userId: userIds.home,
+        contactType: ContactType.CALL,
+        contactMethod: ContactMethodType.PHONE,
+        communicationType: CommunicationType.STATUS_UPDATE,
+      }),
+    );
+    ownedCoordComm = await fastify.db.communicationRepository.save(
+      new Communication({
+        volunteerId: volunteers.owned.id,
+        userId: userIds.coordinator,
+        contactType: ContactType.CALL,
+        contactMethod: ContactMethodType.PHONE,
+        communicationType: CommunicationType.STATUS_UPDATE,
+      }),
+    );
+    ownedUnauthoredComm = await fastify.db.communicationRepository.save(
+      new Communication({
+        volunteerId: volunteers.owned.id,
+        contactType: ContactType.CALL,
+        contactMethod: ContactMethodType.PHONE,
+        communicationType: CommunicationType.STATUS_UPDATE,
+      }),
+    );
+    matchedCoordComm = await fastify.db.communicationRepository.save(
+      new Communication({
+        volunteerId: volunteers.matched.id,
+        userId: userIds.coordinator,
+        contactType: ContactType.TEXT_EMAIL,
+        contactMethod: ContactMethodType.EMAIL,
+        communicationType: CommunicationType.STATUS_UPDATE,
+      }),
+    );
+    matchedOwnOppComm = await fastify.db.communicationRepository.save(
+      new Communication({
+        volunteerId: volunteers.matched.id,
+        opportunityId: opportunities.homeMatch.id,
+        userId: userIds.coordinator,
+        contactType: ContactType.TEXT_EMAIL,
+        contactMethod: ContactMethodType.EMAIL,
+        communicationType: CommunicationType.MATCHED,
+      }),
+    );
+    matchedOtherOppComm = await fastify.db.communicationRepository.save(
+      new Communication({
+        volunteerId: volunteers.matched.id,
+        opportunityId: opportunities.otherSearching.id,
+        userId: userIds.coordinator,
+        contactType: ContactType.TEXT_EMAIL,
+        contactMethod: ContactMethodType.EMAIL,
+        communicationType: CommunicationType.FIRST_INQUIRY,
+      }),
+    );
+    await fastify.db.volunteerAuditLogRepository.save([
+      new VolunteerAuditLog({
+        volunteerId: volunteers.matched.id,
+        type: "opportunity_status_changed",
+        detail: `Linked to opportunity "${opportunities.homeMatch.title}" as matched.`,
+        occurredAt: new Date(),
+      }),
+      new VolunteerAuditLog({
+        volunteerId: volunteers.matched.id,
+        type: "opportunity_status_changed",
+        detail: `Linked to opportunity "${opportunities.otherSearching.title}" as pending.`,
+        occurredAt: new Date(),
+      }),
+      new VolunteerAuditLog({
+        volunteerId: volunteers.matched.id,
+        type: "agent_linked",
+        detail: `Connected to ${agents.other.title} (id:${agents.other.id}).`,
+        occurredAt: new Date(),
+      }),
+      new VolunteerAuditLog({
+        volunteerId: volunteers.matched.id,
+        type: "owner_changed",
+        detail: `Owner changed from need4deed to ${agents.other.title} (id:${agents.other.id}).`,
+        occurredAt: new Date(),
+      }),
+    ]);
+  });
+
+  afterAll(async () => {
+    if (!fastify) {
+      return;
+    }
+    const volunteerIds = Object.values(volunteers).map(({ id }) => id);
+    const opportunityIds = Object.values(opportunities).map(({ id }) => id);
+    const matchIds = Object.values(matches)
+      .filter((m): m is OpportunityVolunteer => Boolean(m))
+      .map(({ id }) => id);
+    if (matchIds.length) {
+      await fastify.db.activityLogRepository.delete({
+        opportunityVolunteerId: In(matchIds),
+      });
+    }
+    await fastify.db.documentRepository.delete({
+      volunteerId: In(volunteerIds),
+    });
+    await fastify.db.communicationRepository.delete({
+      volunteerId: In(volunteerIds),
+    });
+    await fastify.db.communicationRepository.delete({
+      agentId: In(Object.values(agents).map(({ id }) => id)),
+    });
+    await fastify.db.volunteerAuditLogRepository.delete({
+      volunteerId: In(volunteerIds),
+    });
+    await fastify.db.opportunityVolunteerRepository.delete({
+      volunteerId: In(volunteerIds),
+    });
+    await fastify.db.volunteerRepository.delete({ id: In(volunteerIds) });
+    await fastify.db.opportunityRepository.delete({ id: In(opportunityIds) });
+    await fastify.db.dealRepository.delete({
+      id: In(deals.map(({ id }) => id)),
+    });
+    const personIds = persons.map(({ id }) => id);
+    await fastify.db.agentPersonRepository.delete({
+      personId: In(personIds),
+    });
+    await fastify.db.userRepository.delete({ personId: In(personIds) });
+    await fastify.db.personRepository.delete({ id: In(personIds) });
+    await fastify.db.agentRepository.delete({
+      id: In(Object.values(agents).map(({ id }) => id)),
+    });
+    await fastify.close();
+  });
+
+  describe("documents", () => {
+    it.each(["owned", "matched", "active", "past"] as VolunteerKey[])(
+      "lets an active NGO read GET /volunteer/:id/doc for %s volunteer",
+      async (key) => {
+        const res = await inject(
+          "GET",
+          `/volunteer/${volunteers[key].id}/doc`,
+          "home",
+        );
+        expect(res.statusCode, res.body).toBe(200);
+        const docs = res.json().data as { originalName: string; url: string }[];
+        expect(docs.map((d) => d.originalName)).toContain(`${key}-cgc.pdf`);
+        expect(docs[0].url).toContain(
+          `/volunteer/${volunteers[key].id}/doc/download`,
+        );
+      },
+    );
+
+    it("rejects GET /volunteer/:id/doc for pending, stranger, other-NGO, and inactive-NGO callers", async () => {
+      expect(
+        (await inject("GET", `/volunteer/${volunteers.pending.id}/doc`, "home"))
+          .statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.stranger.id}/doc`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.otherOwned.id}/doc`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (await inject("GET", `/volunteer/${volunteers.owned.id}/doc`, "other"))
+          .statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.matched.id}/doc`,
+            "other",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.dormantOwned.id}/doc`,
+            "dormant",
+          )
+        ).statusCode,
+      ).toBe(403);
+    });
+
+    it("preserves staff and volunteer-self access on GET /volunteer/:id/doc", async () => {
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.matched.id}/doc`,
+            "coordinator",
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.owned.id}/doc`,
+            "coordinator",
+          )
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.matched.id}/doc`,
+            "volunteerSelf",
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.matched.id}/doc`,
+            "volunteerOther",
+          )
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.matched.id}/doc`,
+            "plainUser",
+          )
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await fastify.inject({
+            method: "GET",
+            url: `/volunteer/${volunteers.matched.id}/doc`,
+          })
+        ).statusCode,
+      ).toBe(401);
+    });
+
+    it("allows GET /volunteer/:id/doc/download for own and matched NGOs and rejects non-CDN URLs and unauthorized callers", async () => {
+      const validUrl = encodeURIComponent(`${CDNBaseUrl}/dev/test_pdf.pdf`);
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(
+          async () => new Response("pdf-bytes", { status: 200 }),
+        );
+      try {
+        for (const key of ["owned", "matched", "past"] as VolunteerKey[]) {
+          const res = await inject(
+            "GET",
+            `/volunteer/${volunteers[key].id}/doc/download?url=${validUrl}`,
+            "home",
+          );
+          expect(res.statusCode).toBe(200);
+        }
+        const badUrl = encodeURIComponent("https://evil.example.com/secret");
+        expect(
+          (
+            await inject(
+              "GET",
+              `/volunteer/${volunteers.owned.id}/doc/download?url=${badUrl}`,
+              "home",
+            )
+          ).statusCode,
+        ).toBe(400);
+        const otherCdnUrl = encodeURIComponent(
+          `${CDNBaseUrl}/other/secret.pdf`,
+        );
+        expect(
+          (
+            await inject(
+              "GET",
+              `/volunteer/${volunteers.owned.id}/doc/download?url=${otherCdnUrl}`,
+              "home",
+            )
+          ).statusCode,
+        ).toBe(404);
+        expect(
+          (
+            await inject(
+              "GET",
+              `/volunteer/${volunteers.pending.id}/doc/download?url=${validUrl}`,
+              "home",
+            )
+          ).statusCode,
+        ).toBe(403);
+        expect(
+          (
+            await inject(
+              "GET",
+              `/volunteer/${volunteers.matched.id}/doc/download?url=${validUrl}`,
+              "other",
+            )
+          ).statusCode,
+        ).toBe(403);
+        expect(
+          (
+            await inject(
+              "GET",
+              `/volunteer/${volunteers.dormantOwned.id}/doc/download?url=${validUrl}`,
+              "dormant",
+            )
+          ).statusCode,
+        ).toBe(403);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
+    it("allows document upload-meta and delete only for own active NGO volunteers", async () => {
+      const query = `mimeType=application/pdf&originalName=id.pdf&type=${DocumentType.PASSPORT_ID}`;
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.owned.id}/doc/upload-meta?${query}`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.matched.id}/doc/upload-meta?${query}`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.past.id}/doc/upload-meta?${query}`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.dormantOwned.id}/doc/upload-meta?${query}`,
+            "dormant",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.matched.id}/doc/upload-meta?${query}`,
+            "volunteerSelf",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.matched.id}/doc/upload-meta?${query}`,
+            "coordinator",
+          )
+        ).statusCode,
+      ).toBe(200);
+
+      const passport = await fastify.db.documentRepository.save(
+        new Document({
+          volunteerId: volunteers.owned.id,
+          type: DocumentType.PASSPORT_ID,
+          originalName: "owned-passport.pdf",
+          mimeType: "application/pdf",
+          s3Key: `dev/${volunteers.owned.id}/passport.pdf`,
+        }),
+      );
+      expect(
+        (
+          await inject(
+            "DELETE",
+            `/volunteer/${volunteers.matched.id}/doc/${DocumentType.CGC}`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "DELETE",
+            `/volunteer/${volunteers.matched.id}/doc`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "DELETE",
+            `/volunteer/${volunteers.dormantOwned.id}/doc`,
+            "dormant",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "POST",
+            `/volunteer/not-an-id/doc/s3-upload-mock`,
+            "home",
+            {},
+          )
+        ).statusCode,
+      ).toBe(400);
+      expect(
+        (
+          await inject(
+            "DELETE",
+            `/volunteer/${volunteers.owned.id}/doc/${DocumentType.PASSPORT_ID}`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        await fastify.db.documentRepository.existsBy({ id: passport.id }),
+      ).toBe(false);
+    });
+
+    it("keeps POST /volunteer/:id/doc/application-email staff-only", async () => {
+      expect(
+        (
+          await inject(
+            "POST",
+            `/volunteer/${volunteers.owned.id}/doc/application-email`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "POST",
+            `/volunteer/${volunteers.matched.id}/doc/application-email`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(403);
+    });
+  });
+
+  describe("communications", () => {
+    it.each(["owned", "matched", "active", "past"] as VolunteerKey[])(
+      "lets an active NGO read GET /volunteer/:id/communication for %s volunteer",
+      async (key) => {
+        const res = await inject(
+          "GET",
+          `/volunteer/${volunteers[key].id}/communication`,
+          "home",
+        );
+        expect(res.statusCode, res.body).toBe(200);
+      },
+    );
+
+    it("rejects GET /volunteer/:id/communication for pending, stranger, other-NGO, and inactive-NGO callers", async () => {
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.pending.id}/communication`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.stranger.id}/communication`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.otherOwned.id}/communication`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.matched.id}/communication`,
+            "other",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.dormantOwned.id}/communication`,
+            "dormant",
+          )
+        ).statusCode,
+      ).toBe(403);
+    });
+
+    it("filters out other NGOs' opportunity communications for matched NGOs", async () => {
+      const res = await inject(
+        "GET",
+        `/volunteer/${volunteers.matched.id}/communication`,
+        "home",
+      );
+      expect(res.statusCode, res.body).toBe(200);
+      const ids = (res.json().data as { id: number }[]).map((c) => c.id);
+      expect(ids).toContain(matchedCoordComm.id);
+      expect(ids).toContain(matchedOwnOppComm.id);
+      expect(ids).not.toContain(matchedOtherOppComm.id);
+    });
+
+    it("ignores extra id/agentId/opportunityId/userId fields on POST /volunteer/:id/communication", async () => {
+      const res = await inject(
+        "POST",
+        `/volunteer/${volunteers.owned.id}/communication`,
+        "home",
+        {
+          id: matchedCoordComm.id,
+          agentId: agents.other.id,
+          opportunityId: opportunities.otherSearching.id,
+          userId: userIds.coordinator,
+          contactType: ContactType.CALL,
+          contactMethod: ContactMethodType.PHONE,
+          date: new Date().toISOString(),
+        },
+      );
+      expect(res.statusCode, res.body).toBe(201);
+      const created = res.json().data;
+      expect(created.id).not.toBe(matchedCoordComm.id);
+      expect(created.volunteerId).toBe(volunteers.owned.id);
+      expect(created.userId).toBe(userIds.home);
+      expect(created.agentId).toBeUndefined();
+      expect(created.opportunityId).toBeUndefined();
+      const untouched =
+        await fastify.db.communicationRepository.findOneByOrFail({
+          id: matchedCoordComm.id,
+        });
+      expect(untouched.volunteerId).toBe(volunteers.matched.id);
+      expect(untouched.userId).toBe(userIds.coordinator);
+      await fastify.db.communicationRepository.delete({ id: created.id });
+    });
+
+    it("returns 404 for staff on hidden NGO volunteer communications and uniform 404 for other NGOs", async () => {
+      const staffRes = await inject(
+        "PATCH",
+        `/communication/${ownedCoordComm.id}`,
+        "coordinator",
+        { contactMethod: ContactMethodType.EMAIL },
+      );
+      expect(staffRes.statusCode).toBe(404);
+
+      const otherNgoRes = await inject(
+        "PATCH",
+        `/communication/${ownedCoordComm.id}`,
+        "other",
+        { contactMethod: ContactMethodType.EMAIL },
+      );
+      expect(otherNgoRes.statusCode).toBe(404);
+      expect(otherNgoRes.json().message).toBe(
+        `Communication with id:${ownedCoordComm.id} not found.`,
+      );
+    });
+
+    it("preserves staff and volunteer-self access on GET /volunteer/:id/communication", async () => {
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.matched.id}/communication`,
+            "coordinator",
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.owned.id}/communication`,
+            "coordinator",
+          )
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.matched.id}/communication`,
+            "volunteerSelf",
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.matched.id}/communication`,
+            "volunteerOther",
+          )
+        ).statusCode,
+      ).toBe(404);
+    });
+
+    it("allows POST/PATCH/DELETE communication only for own active NGO volunteers and own authored entries", async () => {
+      const payload = {
+        contactType: ContactType.CALL,
+        contactMethod: ContactMethodType.VIDEO_CALL,
+        communicationType: CommunicationType.BRIEF,
+        date: new Date().toISOString(),
+      };
+      const createdRes = await inject(
+        "POST",
+        `/volunteer/${volunteers.owned.id}/communication`,
+        "home",
+        payload,
+      );
+      expect(createdRes.statusCode, createdRes.body).toBe(201);
+      const createdId = createdRes.json().data.id as number;
+      expect(
+        (
+          await fastify.db.volunteerRepository.findOneByOrFail({
+            id: volunteers.owned.id,
+          })
+        ).statusCommunication,
+      ).toBe(VolunteerStateCommunicationType.BRIEFED);
+
+      expect(
+        (
+          await inject(
+            "POST",
+            `/volunteer/${volunteers.matched.id}/communication`,
+            "home",
+            payload,
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "POST",
+            `/volunteer/${volunteers.past.id}/communication`,
+            "home",
+            payload,
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "POST",
+            `/volunteer/${volunteers.pending.id}/communication`,
+            "home",
+            payload,
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "POST",
+            `/volunteer/${volunteers.dormantOwned.id}/communication`,
+            "dormant",
+            payload,
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "POST",
+            `/volunteer/${volunteers.matched.id}/communication`,
+            "volunteerSelf",
+            payload,
+          )
+        ).statusCode,
+      ).toBe(403);
+
+      expect(
+        (
+          await inject("PATCH", `/communication/${createdId}`, "home", {
+            contactMethod: ContactMethodType.PHONE,
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await inject("PATCH", `/communication/${createdId}`, "colleague", {
+            contactMethod: ContactMethodType.EMAIL,
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject("PATCH", `/communication/${ownedCoordComm.id}`, "home", {
+            contactMethod: ContactMethodType.EMAIL,
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "PATCH",
+            `/communication/${ownedUnauthoredComm.id}`,
+            "home",
+            { contactMethod: ContactMethodType.EMAIL },
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject("PATCH", `/communication/${homeAgentComm.id}`, "home", {
+            contactMethod: ContactMethodType.EMAIL,
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "PATCH",
+            `/communication/${matchedCoordComm.id}`,
+            "home",
+            { contactMethod: ContactMethodType.PHONE },
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "DELETE",
+            `/communication/${ownedUnauthoredComm.id}`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (await inject("DELETE", `/communication/${homeAgentComm.id}`, "home"))
+          .statusCode,
+      ).toBe(403);
+      expect(
+        (await inject("DELETE", `/communication/${createdId}`, "home"))
+          .statusCode,
+      ).toBe(200);
+    });
+  });
+
+  describe("volunteer activity log", () => {
+    it.each(["owned", "matched", "active", "past"] as VolunteerKey[])(
+      "lets an active NGO read GET /volunteer/:id/activity-log for %s volunteer",
+      async (key) => {
+        const res = await inject(
+          "GET",
+          `/volunteer/${volunteers[key].id}/activity-log`,
+          "home",
+        );
+        expect(res.statusCode, res.body).toBe(200);
+        expect(
+          (res.json().data as { detail: string }[]).map((e) => e.detail),
+        ).toContain(`Seeded audit for ${key} ${suffix}`);
+      },
+    );
+
+    it("filters out other NGOs' match, link, and owner entries from GET /volunteer/:id/activity-log for matched NGOs", async () => {
+      const res = await inject(
+        "GET",
+        `/volunteer/${volunteers.matched.id}/activity-log`,
+        "home",
+      );
+      expect(res.statusCode, res.body).toBe(200);
+      const details = (res.json().data as { detail: string }[]).map(
+        (e) => e.detail,
+      );
+      expect(details).toContain(`Seeded audit for matched ${suffix}`);
+      expect(details).toContain(
+        `Linked to opportunity "${opportunities.homeMatch.title}" as matched.`,
+      );
+      expect(details).not.toContain(
+        `Linked to opportunity "${opportunities.otherSearching.title}" as pending.`,
+      );
+      expect(details).not.toContain(
+        `Connected to ${agents.other.title} (id:${agents.other.id}).`,
+      );
+      expect(details).not.toContain(
+        `Owner changed from need4deed to ${agents.other.title} (id:${agents.other.id}).`,
+      );
+    });
+
+    it("rejects GET /volunteer/:id/activity-log for pending, stranger, other-NGO, and inactive-NGO callers", async () => {
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.pending.id}/activity-log`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.stranger.id}/activity-log`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.otherOwned.id}/activity-log`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.matched.id}/activity-log`,
+            "other",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.dormantOwned.id}/activity-log`,
+            "dormant",
+          )
+        ).statusCode,
+      ).toBe(403);
+    });
+
+    it("preserves staff and volunteer-self access on GET /volunteer/:id/activity-log", async () => {
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.matched.id}/activity-log`,
+            "coordinator",
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.owned.id}/activity-log`,
+            "coordinator",
+          )
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.matched.id}/activity-log`,
+            "volunteerSelf",
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.matched.id}/activity-log`,
+            "volunteerOther",
+          )
+        ).statusCode,
+      ).toBe(404);
+    });
+  });
+
+  describe("match hours PATCH and DELETE /activity-log/:id", () => {
+    it("lets an active NGO update and delete hours on their own opportunity matches", async () => {
+      const matchedLog = await fastify.db.activityLogRepository.save(
+        new ActivityLog({
+          opportunityVolunteerId: matches.matched!.id,
+          date: new Date("2026-10-10"),
+          hours: 2,
+        }),
+      );
+      const dormantLog = await fastify.db.activityLogRepository.save(
+        new ActivityLog({
+          opportunityVolunteerId: matches.dormantOwned!.id,
+          date: new Date("2026-10-10"),
+          hours: 2,
+        }),
+      );
+
+      const patched = await inject(
+        "PATCH",
+        `/activity-log/${matchedLog.id}`,
+        "home",
+        { hours: 4 },
+      );
+      expect(patched.statusCode, patched.body).toBe(200);
+      expect(patched.json().data.hours).toBe(4);
+
+      const otherPatch = await inject(
+        "PATCH",
+        `/activity-log/${matchedLog.id}`,
+        "other",
+        { hours: 5 },
+      );
+      expect(otherPatch.statusCode).toBe(404);
+      expect(otherPatch.json().message).toBe(
+        `Activity log entry id:${matchedLog.id} not found`,
+      );
+      expect(
+        (
+          await inject(
+            "PATCH",
+            `/activity-log/${matchedLog.id}`,
+            "volunteerSelf",
+            { hours: 5 },
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject("PATCH", `/activity-log/${dormantLog.id}`, "dormant", {
+            hours: 5,
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (await inject("DELETE", `/activity-log/${dormantLog.id}`, "dormant"))
+          .statusCode,
+      ).toBe(403);
+      expect(
+        (await inject("DELETE", `/activity-log/${matchedLog.id}`, "other"))
+          .statusCode,
+      ).toBe(404);
+      expect(
+        (await inject("DELETE", `/activity-log/${matchedLog.id}`, "home"))
+          .statusCode,
+      ).toBe(200);
+    });
+  });
+
+  describe("PATCH and DELETE /volunteer/:id", () => {
+    it("lets an active NGO edit profile and contact details of its own volunteer only", async () => {
+      const res = await inject(
+        "PATCH",
+        `/volunteer/${volunteers.owned.id}?language=en`,
+        "home",
+        {
+          infoAbout: `Updated by own NGO ${suffix}`,
+          person: {
+            id: volunteerPersons.owned.id,
+            firstName: `Edited${suffix}`,
+            email: volunteerPersons.owned.email,
+            phone: "+491701234567",
+          },
+        },
+      );
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().data.infoAbout).toBe(`Updated by own NGO ${suffix}`);
+      expect(res.json().data.person.firstName).toBe(`Edited${suffix}`);
+
+      expect(
+        (
+          await inject("PATCH", `/volunteer/${volunteers.owned.id}`, "home", {
+            ownerAgentId: agents.other.id,
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject("PATCH", `/volunteer/${volunteers.owned.id}`, "home", {
+            leadFromChanges: [{ action: "add", optionId: 1 }],
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject("PATCH", `/volunteer/${volunteers.matched.id}`, "home", {
+            infoAbout: "nope",
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject("PATCH", `/volunteer/${volunteers.active.id}`, "home", {
+            infoAbout: "nope",
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject("PATCH", `/volunteer/${volunteers.past.id}`, "home", {
+            infoAbout: "nope",
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject("PATCH", `/volunteer/${volunteers.pending.id}`, "home", {
+            infoAbout: "nope",
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "PATCH",
+            `/volunteer/${volunteers.otherOwned.id}`,
+            "home",
+            { infoAbout: "nope" },
+          )
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await inject(
+            "PATCH",
+            `/volunteer/${volunteers.dormantOwned.id}`,
+            "dormant",
+            { infoAbout: "nope" },
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (await inject("DELETE", `/volunteer/${volunteers.owned.id}`, "home"))
+          .statusCode,
+      ).toBe(403);
+    });
+
+    it("preserves staff and volunteer-self behavior on PATCH /volunteer/:id", async () => {
+      expect(
+        (
+          await inject(
+            "PATCH",
+            `/volunteer/${volunteers.matched.id}`,
+            "coordinator",
+            { infoAbout: "coord edit" },
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await inject(
+            "PATCH",
+            `/volunteer/${volunteers.owned.id}`,
+            "coordinator",
+            { infoAbout: "hidden" },
+          )
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await inject(
+            "PATCH",
+            `/volunteer/${volunteers.matched.id}`,
+            "volunteerSelf",
+            { infoAbout: "self edit" },
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await inject(
+            "PATCH",
+            `/volunteer/${volunteers.owned.id}`,
+            "volunteerSelf",
+            { infoAbout: "other" },
+          )
+        ).statusCode,
+      ).toBe(404);
+    });
+  });
+
+  describe("GET /volunteer/:id/recommended-opportunities", () => {
+    beforeAll(async () => {
+      await fastify.db.volunteerRepository.update(
+        { id: In([volunteers.owned.id, volunteers.active.id]) },
+        { statusEngagement: VolunteerStateEngagementType.AVAILABLE },
+      );
+    });
+
+    it.each(["owned", "matched", "active", "past"] as VolunteerKey[])(
+      "returns only the NGO's own opportunities for %s volunteer",
+      async (key) => {
+        const res = await inject(
+          "GET",
+          `/volunteer/${volunteers[key].id}/recommended-opportunities?limit=10`,
+          "home",
+        );
+        expect(res.statusCode, res.body).toBe(200);
+        const ids = (res.json().data as { id: number | string }[]).map((o) =>
+          Number(o.id),
+        );
+        expect(ids).toContain(opportunities.homeSearching.id);
+        expect(ids).not.toContain(opportunities.otherSearching.id);
+      },
+    );
+
+    it("rejects pending, stranger, other-NGO, inactive-NGO, and volunteer callers", async () => {
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.pending.id}/recommended-opportunities`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.stranger.id}/recommended-opportunities`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.otherOwned.id}/recommended-opportunities`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.dormantOwned.id}/recommended-opportunities`,
+            "dormant",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.matched.id}/recommended-opportunities`,
+            "volunteerSelf",
+          )
+        ).statusCode,
+      ).toBe(403);
+    });
+
+    it("keeps cross-NGO recommendations for coordinators", async () => {
+      const res = await inject(
+        "GET",
+        `/volunteer/${volunteers.matched.id}/recommended-opportunities?limit=10`,
+        "coordinator",
+      );
+      expect(res.statusCode, res.body).toBe(200);
+      const ids = (res.json().data as { id: number | string }[]).map((o) =>
+        Number(o.id),
+      );
+      expect(ids).toContain(opportunities.homeSearching.id);
+      expect(ids).toContain(opportunities.otherSearching.id);
+    });
+  });
+});
