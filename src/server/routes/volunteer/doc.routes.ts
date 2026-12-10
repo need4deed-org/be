@@ -10,11 +10,12 @@ import {
 import { Raw } from "typeorm";
 import {
   BadRequestError,
+  CDNBaseUrl,
   cgcApplicationResendGuardMs,
   ConflictError,
   EmailNotSentError,
   isProd,
-  UnauthorizedError,
+  NotFoundError,
 } from "../../../config";
 import Communication from "../../../data/entity/communication.entity";
 import Document from "../../../data/entity/document.entity";
@@ -36,10 +37,14 @@ import {
   volunteerDocSchemaUploadMeta,
 } from "../../schema";
 import {
+  getDocumentUrl,
   getVolunteerDocuments,
-  isStaffRole,
   runWithAdvisoryLock,
 } from "../../utils";
+import {
+  assertCanManageOwnedVolunteer,
+  assertCanReadVolunteerSection,
+} from "../../utils/data/agent-volunteer-access";
 import {
   logEmailCommunication,
   removeUnsentEmailLog,
@@ -81,22 +86,7 @@ export default async function volunteerDocRoutes(
     },
     async (request, reply) => {
       const id = request.params.id;
-      const role = request.authUser?.role;
-      if (!isStaffRole(role)) {
-        if (role !== UserRole.VOLUNTEER) {
-          throw new UnauthorizedError();
-        }
-        const volunteer = await fastify.db.volunteerRepository.findOneBy({
-          id,
-        });
-        const isSelf =
-          request.authUser?.personId !== undefined &&
-          request.authUser?.personId !== null &&
-          volunteer?.personId === request.authUser.personId;
-        if (!isSelf) {
-          throw new UnauthorizedError();
-        }
-      }
+      await assertCanReadVolunteerSection(request, id);
 
       const documents = await getVolunteerDocuments(id);
 
@@ -195,29 +185,68 @@ export default async function volunteerDocRoutes(
     },
   );
 
-  fastify.get(
+  fastify.get<{ Params: { id: number }; Querystring: { url: string } }>(
     "/download",
-    { onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }) },
+    {
+      schema: {
+        params: idParamSchema,
+        querystring: {
+          type: "object",
+          properties: { url: { type: "string" } },
+          required: ["url"],
+        },
+      },
+    },
     async (request, reply) => {
-      const { url } = request.query as { url: string };
+      const { id } = request.params;
+      await assertCanReadVolunteerSection(request, id);
+      const { url } = request.query;
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(url);
+      } catch {
+        throw new BadRequestError("Invalid document URL.");
+      }
+      if (parsedUrl.origin !== new URL(CDNBaseUrl).origin) {
+        throw new BadRequestError("Invalid document URL.");
+      }
+      const docs = await fastify.db.documentRepository.find({
+        select: { id: true, s3Key: true },
+        where: { volunteerId: id },
+      });
+      const ownsUrl = docs.some(
+        (doc) =>
+          new URL(
+            getDocumentUrl(doc.s3Key, id),
+            "http://localhost",
+          ).searchParams.get("url") === url,
+      );
+      if (!ownsUrl) {
+        throw new NotFoundError(`Document for volunteer ${id} not found.`);
+      }
       const fileName = "test_pdf.pdf";
 
-      const [urlObj, error] = await tryCatch(fetch(url));
+      const [urlObj, error] = await tryCatch(
+        fetch(parsedUrl.toString(), { redirect: "error" }),
+      );
 
-      if (error) {
-        logger.error(`Error fetching document from URL ${url}: ${error}`);
-        return reply.status(400).send({
-          message: `Error fetching document from URL: ${error}`,
+      if (error || !urlObj.ok || !urlObj.body) {
+        logger.error(
+          `Error fetching document for volunteer ${id}: ${errorSummary(error ?? new Error(`HTTP ${urlObj?.status}`))}`,
+        );
+        return reply.status(502).send({
+          message: "Error fetching document.",
         });
       }
 
-      reply.raw.writeHead(200, {
-        "Content-Disposition": `attachment; filename="${fileName}"`,
-        "Content-Type": "application/pdf",
-        "Content-Length": urlObj.headers.get("Content-Length") || "",
-      });
-
-      Readable.fromWeb(urlObj.body).pipe(reply.raw);
+      const contentLength = urlObj.headers.get("Content-Length");
+      reply
+        .header("Content-Disposition", `attachment; filename="${fileName}"`)
+        .header("Content-Type", "application/pdf");
+      if (contentLength) {
+        reply.header("Content-Length", contentLength);
+      }
+      return reply.status(200).send(Readable.fromWeb(urlObj.body));
     },
   );
 
@@ -227,7 +256,6 @@ export default async function volunteerDocRoutes(
   }>(
     "/upload-meta",
     {
-      onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }),
       schema: {
         params: idParamSchema,
         querystring: volunteerDocSchemaUploadMeta,
@@ -236,6 +264,7 @@ export default async function volunteerDocRoutes(
     },
     async (request, reply) => {
       const { id } = request.params;
+      await assertCanManageOwnedVolunteer(request, id);
       const { mimeType, originalName, type } = request.query;
       const bucket = process.env.AWS_S3_BUCKET_NAME || "need4deed-images";
       const [, ext] = mimeType?.split("/") || ["", "pdf"];
@@ -273,12 +302,14 @@ export default async function volunteerDocRoutes(
     }>(
       "/s3-upload-mock",
       {
-        preHandler: fastify.authenticate({ role: UserRole.COORDINATOR }),
+        schema: {
+          params: idParamSchema,
+        },
       },
       async (request, reply) => {
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-
         const volunteerId = Number(request.params.id);
+        await assertCanManageOwnedVolunteer(request, volunteerId);
+        await new Promise((resolve) => setTimeout(resolve, 2000));
         const {
           "x-amz-meta-original-name": originalName,
           "x-amz-meta-mime-type": mimeType,
@@ -337,7 +368,6 @@ export default async function volunteerDocRoutes(
   fastify.delete<{ Params: { id: number } }>(
     "/",
     {
-      onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }),
       schema: {
         params: idParamSchema,
         response: {
@@ -352,6 +382,7 @@ export default async function volunteerDocRoutes(
     },
     async (request, reply) => {
       const { id } = request.params;
+      await assertCanManageOwnedVolunteer(request, id);
       const documentRepository = fastify.db.documentRepository;
 
       const [{ affected }, error] = await tryCatch(
@@ -382,7 +413,6 @@ export default async function volunteerDocRoutes(
   fastify.delete<{ Params: { id: number; type: DocumentType } }>(
     "/:type",
     {
-      onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }),
       schema: {
         params: idTypeParamSchema,
         response: {
@@ -397,6 +427,7 @@ export default async function volunteerDocRoutes(
     },
     async (request, reply) => {
       const { id, type } = request.params;
+      await assertCanManageOwnedVolunteer(request, id);
       const documentRepository = fastify.db.documentRepository;
 
       const [{ affected }, error] = await tryCatch(

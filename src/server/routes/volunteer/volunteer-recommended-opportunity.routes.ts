@@ -3,6 +3,7 @@ import {
   ApiRecommendedMatchesQuery,
   ApiRecommendedOpportunity,
   OpportunityStatusType,
+  UserRole,
   VolunteerStateEngagementType,
 } from "need4deed-sdk";
 import { FindOptionsWhere, In, Raw } from "typeorm";
@@ -16,11 +17,13 @@ import {
 import { ParamsId, ReplyData } from "../../types";
 import {
   andIntoWhere,
-  assertCoordinatorOrGroupCoordinator,
   commuteOf,
   getGroupAgentIdsForAgent,
+  isStaffRole,
   loadCommuteRangesForCaller,
+  resolveGroupCoordinatorScope,
 } from "../../utils";
+import { resolveAgentVolunteerAccess } from "../../utils/data/agent-volunteer-access";
 import { closedForVolunteersIdWhere } from "../../utils/data/no-match-found";
 import {
   dtoOpportunityListForCaller,
@@ -54,28 +57,78 @@ export default function volunteerRecommendedOpportunityRoutes(
       },
     },
     async (request, reply) => {
-      const groupScope = await assertCoordinatorOrGroupCoordinator(request);
+      const role = request.authUser?.role;
+      const isStaff = isStaffRole(role);
+      if (!isStaff && role !== UserRole.AGENT) {
+        throw new UnauthorizedError("Permission denied");
+      }
       const { id } = request.params;
 
-      const volunteer = await fastify.db.volunteerRepository.findOne({
-        where: { id },
-        relations: recommendationVolunteerRelations,
-        relationLoadStrategy: "query",
-      });
+      const [groupScope, volunteer] = await Promise.all([
+        isStaff ? null : resolveGroupCoordinatorScope(request),
+        fastify.db.volunteerRepository.findOne({
+          where: { id },
+          relations: recommendationVolunteerRelations,
+          relationLoadStrategy: "query",
+        }),
+      ]);
       if (!volunteer) {
         throw new NotFoundError(`Volunteer (id:${id}) not found.`);
       }
-      const volunteerGroupAgentIds =
-        groupScope !== null
-          ? getGroupAgentIdsForAgent(groupScope, volunteer.ownerAgentId)
-          : null;
-      if (groupScope !== null && volunteerGroupAgentIds === null) {
-        throw new UnauthorizedError("Permission denied");
+
+      let allowedOpportunityAgentIds: number[] | null = null;
+      if (!isStaff) {
+        const access = await resolveAgentVolunteerAccess(
+          request,
+          id,
+          volunteer,
+        );
+        const activeAgentIdSet = new Set(access.activeAgentIds);
+        const volunteerGroupAgentIds =
+          groupScope !== null
+            ? getGroupAgentIdsForAgent(groupScope, volunteer.ownerAgentId)
+            : null;
+        if (volunteerGroupAgentIds !== null) {
+          if (
+            volunteer.ownerAgentId !== null &&
+            !activeAgentIdSet.has(volunteer.ownerAgentId)
+          ) {
+            throw new UnauthorizedError("This NGO is inactive.");
+          }
+          allowedOpportunityAgentIds = volunteerGroupAgentIds.filter(
+            (agentId) => activeAgentIdSet.has(agentId),
+          );
+        } else if (access.ownsVolunteer || access.isMatched) {
+          if (access.ownsDirectly) {
+            allowedOpportunityAgentIds = access.directAgentIds;
+          } else if (groupScope !== null) {
+            const scoped = new Set<number>();
+            for (const matchedAgentId of access.matchedOpportunityAgentIds) {
+              const matchedGroup = getGroupAgentIdsForAgent(
+                groupScope,
+                matchedAgentId,
+              );
+              if (matchedGroup) {
+                matchedGroup
+                  .filter((agentId) => activeAgentIdSet.has(agentId))
+                  .forEach((agentId) => scoped.add(agentId));
+              } else {
+                scoped.add(matchedAgentId);
+              }
+            }
+            allowedOpportunityAgentIds = [...scoped];
+          } else {
+            allowedOpportunityAgentIds = access.directAgentIds;
+          }
+        } else {
+          throw new UnauthorizedError("Permission denied");
+        }
       }
       const message = `Recommended opportunities for volunteer (id:${id}).`;
       if (
         volunteer.statusEngagement !== VolunteerStateEngagementType.AVAILABLE ||
-        (volunteerGroupAgentIds !== null && volunteerGroupAgentIds.length === 0)
+        (allowedOpportunityAgentIds !== null &&
+          allowedOpportunityAgentIds.length === 0)
       ) {
         return reply.status(200).send({ message, data: [] });
       }
@@ -84,8 +137,8 @@ export default function volunteerRecommendedOpportunityRoutes(
       const where: FindOptionsWhere<Opportunity> = {
         status: OpportunityStatusType.SEARCHING,
         type: In(types),
-        ...(volunteerGroupAgentIds !== null
-          ? { agentId: In(volunteerGroupAgentIds) }
+        ...(allowedOpportunityAgentIds !== null
+          ? { agentId: In(allowedOpportunityAgentIds) }
           : {}),
         id: Raw(
           (column) =>

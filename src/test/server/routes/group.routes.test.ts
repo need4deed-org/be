@@ -1124,11 +1124,18 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
           })
         ).statusCode,
       ).toBe(403);
-      // Cannot PATCH independent agent B's volunteer or DELETE B's opportunity via group powers
+      // Active member of independent agent B can PATCH B's own volunteer, but not platform volunteers or DELETE B's opportunity via group powers
       expect(
         (
           await inject("PATCH", `/volunteer/${outsideVol.id}`, dualCookie, {
-            infoAbout: "Should not edit independent NGO volunteer",
+            infoAbout: "Updated by own independent NGO member",
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await inject("PATCH", `/volunteer/${platformVol.id}`, dualCookie, {
+            infoAbout: "Should not edit platform volunteer",
           })
         ).statusCode,
       ).toBe(403);
