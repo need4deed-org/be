@@ -53,65 +53,47 @@ export default async function personRoutes(
   }>(
     "/",
     { schema, onRequest: [fastify.authenticate({ role: UserRole.ADMIN })] },
-    async (request, reply) => {
-      try {
-        const personRepository = fastify.db.personRepository;
-        const where: FindOptionsWhere<Person> = {};
-        await excludeHiddenPersons(request, where);
-        const persons = await personRepository.find({ where });
-        return { message: "List of persons", data: persons };
-      } catch (error) {
-        logger.error(`Error fetching persons: ${error}`);
-        return reply.status(500).send({
-          message: "Internal server error.",
-        });
-      }
+    async (request) => {
+      const personRepository = fastify.db.personRepository;
+      const where: FindOptionsWhere<Person> = {};
+      await excludeHiddenPersons(request, where);
+      const persons = await personRepository.find({ where });
+      return { message: "List of persons", data: persons };
     },
   );
 
   fastify.get(
     "/:id",
     { schema, onRequest: [fastify.authenticate()] },
-    async (request, reply) => {
-      try {
-        const personId = (request.params as { id: string }).id;
-        const parsedPersonId = Number(personId);
-        if (isNaN(parsedPersonId) || parsedPersonId <= 0) {
-          return reply
-            .status(400)
-            .send({ message: "Invalid person ID provided." });
-        }
-
-        const user = request.authUser!;
-
-        if (user.role !== UserRole.ADMIN && user.personId !== parsedPersonId) {
-          return reply
-            .status(403)
-            .send({ message: "Insufficient permissions." });
-        }
-
-        const person =
-          user.personId === parsedPersonId ||
-          !(await isPersonHiddenFromStaff(request, parsedPersonId))
-            ? await fastify.db.personRepository.findOne({
-                where: { id: parsedPersonId },
-              })
-            : null;
-
-        if (!person) {
-          return reply
-            .status(404)
-            .send(`Person id:${parsedPersonId} not found.`);
-        }
-
-        return {
-          message: `Details for person ${personId}`,
-          data: [person],
-        };
-      } catch (error) {
-        logger.error(`Authentication error: ${error.message}`);
-        return reply.status(500).send({ message: "Internal server error." });
+    async (request) => {
+      const personId = (request.params as { id: string }).id;
+      const parsedPersonId = Number(personId);
+      if (isNaN(parsedPersonId) || parsedPersonId <= 0) {
+        throw new BadRequestError("Invalid person ID provided.");
       }
+
+      const user = request.authUser!;
+
+      if (user.role !== UserRole.ADMIN && user.personId !== parsedPersonId) {
+        throw new UnauthorizedError("Insufficient permissions.");
+      }
+
+      const person =
+        user.personId === parsedPersonId ||
+        !(await isPersonHiddenFromStaff(request, parsedPersonId))
+          ? await fastify.db.personRepository.findOne({
+              where: { id: parsedPersonId },
+            })
+          : null;
+
+      if (!person) {
+        throw new NotFoundError(`Person id:${parsedPersonId} not found.`);
+      }
+
+      return {
+        message: `Details for person ${personId}`,
+        data: [person],
+      };
     },
   );
 
@@ -249,29 +231,16 @@ export default async function personRoutes(
             })),
           )}`,
         );
-        return reply.status(400).send({
-          message: "Entity validation failed during creation",
+        throw new BadRequestError("Entity validation failed during creation", {
           errors: errors.flatMap((err) => Object.values(err.constraints || {})),
         });
       }
 
-      try {
-        const savedPerson = await personRepository.save(newPerson);
-        return reply.status(201).send({
-          message: "Successfully created a new person",
-          data: savedPerson,
-        });
-      } catch (error) {
-        logger.error(`Error creating person: ${error}`);
-        if (error.code === "23505" && error.detail.includes("email")) {
-          return reply
-            .status(409)
-            .send({ message: "Person with this email already exists." });
-        }
-        return reply.status(500).send({
-          message: "Internal server error.",
-        });
-      }
+      const savedPerson = await personRepository.save(newPerson);
+      return reply.status(201).send({
+        message: "Successfully created a new person",
+        data: savedPerson,
+      });
     },
   );
 }
