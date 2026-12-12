@@ -797,12 +797,9 @@ export default async function volunteerRoutes(
         await resolveCommentReadScope(request),
         isStaffRole(role),
       );
-      if (!data) {
-        throw new Error(`Volunteer (id=${id}) not found after patch.`);
-      }
       return reply.status(200).send({
         message: `Volunteer (id=${id}) patched.`,
-        data,
+        ...(data ? { data } : {}),
       });
     },
   );
