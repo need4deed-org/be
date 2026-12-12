@@ -1,4 +1,3 @@
-import { Readable } from "stream";
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import {
   ApiVolunteerApplicationEmailPost,
@@ -10,6 +9,8 @@ import {
 import { Raw } from "typeorm";
 import {
   BadRequestError,
+  cdnFetchTimeoutMs,
+  CdnUnavailableError,
   cgcApplicationResendGuardMs,
   ConflictError,
   EmailNotSentError,
@@ -19,13 +20,14 @@ import {
 } from "../../../config";
 import Communication from "../../../data/entity/communication.entity";
 import Document from "../../../data/entity/document.entity";
+import { fetchFileFromUrl } from "../../../data/utils";
 import logger from "../../../logger";
 import {
   AttachmentUnavailableError,
   EmailSendError,
   SuspendedEmailError,
 } from "../../../services/notify";
-import { errorSummary, tryCatch } from "../../../services/utils";
+import { errorSummary } from "../../../services/utils";
 import {
   idParamSchema,
   idTypeParamSchema,
@@ -39,6 +41,7 @@ import {
 import {
   getVolunteerDocuments,
   isStaffRole,
+  mockDocumentUrl,
   runWithAdvisoryLock,
 } from "../../utils";
 import {
@@ -199,24 +202,19 @@ export default async function volunteerDocRoutes(
   fastify.get(
     "/download",
     { onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }) },
-    async (request, reply) => {
-      const { url } = request.query as { url: string };
-      const fileName = "test_pdf.pdf";
-
-      const [urlObj, error] = await tryCatch(fetch(url));
-
-      if (error) {
-        logger.error(`Error fetching document from URL ${url}: ${error}`);
-        throw new BadRequestError(`Error fetching document from URL: ${error}`);
-      }
-
-      reply.raw.writeHead(200, {
-        "Content-Disposition": `attachment; filename="${fileName}"`,
-        "Content-Type": "application/pdf",
-        "Content-Length": urlObj.headers.get("Content-Length") || "",
+    async (_request, reply) => {
+      const pdf = await fetchFileFromUrl(
+        mockDocumentUrl,
+        cdnFetchTimeoutMs,
+      ).catch((error) => {
+        logger.error(`Mock document fetch failed: ${errorSummary(error)}`);
+        throw new CdnUnavailableError();
       });
 
-      Readable.fromWeb(urlObj.body).pipe(reply.raw);
+      return reply
+        .header("Content-Disposition", 'attachment; filename="test_pdf.pdf"')
+        .type("application/pdf")
+        .send(pdf);
     },
   );
 
