@@ -128,6 +128,16 @@ describe("DELETE /volunteer/:id/doc", () => {
     ).toBe(0);
   });
 
+  it("has no URL-fetching download proxy", async () => {
+    const res = await fastify.inject({
+      method: "GET",
+      url: `/volunteer/${volunteer.id}/doc/download?url=${encodeURIComponent("http://127.0.0.1:1/")}`,
+      cookies: { [accessCookieName]: cookie },
+    });
+
+    expect(res.statusCode).toBe(404);
+  });
+
   it("deletes all documents of the volunteer", async () => {
     await saveDocument(DocumentType.CGC);
     await saveDocument(DocumentType.PASSPORT_ID);
