@@ -1,5 +1,6 @@
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import { ApiVolunteerCommunicationPatch, UserRole } from "need4deed-sdk";
+import { NotFoundError } from "../../config";
 import { dtoCommunication } from "../../services/dto/dto-communication";
 import { idParamSchema } from "../schema";
 import { assertCommunicationAuthor } from "../utils";
@@ -48,9 +49,7 @@ export default async function communicationRoutes(
       }
 
       if (!communication) {
-        return reply.status(404).send({
-          message: `Communication with id:${id} not found.`,
-        });
+        throw new NotFoundError(`Communication with id:${id} not found.`);
       }
 
       assertCommunicationAuthor(communication, request.authUser!, "update");
@@ -96,9 +95,7 @@ export default async function communicationRoutes(
       }
 
       if (!communication) {
-        return reply.status(404).send({
-          message: `Communication with id:${id} not found.`,
-        });
+        throw new NotFoundError(`Communication with id:${id} not found.`);
       }
 
       assertCommunicationAuthor(communication, request.authUser!, "delete");
