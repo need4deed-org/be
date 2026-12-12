@@ -1,7 +1,13 @@
 import { FastifyInstance, FastifyPluginOptions, FastifyReply } from "fastify";
 import fp from "fastify-plugin";
 import { ApiAuthRefreshPost, ApiAuthRefreshResponse } from "need4deed-sdk";
-import { AccountDeactivatedError, BadRequestError } from "../../config";
+import {
+  AccountDeactivatedError,
+  BadRequestError,
+  NotFoundError,
+  UnauthenticatedError,
+  UnauthorizedError,
+} from "../../config";
 import {
   ACCESS_LIFESPAN_MS,
   accessCookieName,
@@ -131,71 +137,60 @@ async function authRoutes(
 
       if (!email || !password) {
         logger.warn("Login failed: empty-field");
-        return reply
-          .status(400)
-          .send({ message: "Email and password are required." });
+        throw new BadRequestError("Email and password are required.");
       }
 
-      try {
-        const userRepository = fastify.db.userRepository;
-        if (!userRepository) {
-          throw new Error("User repository is not initialized.");
-        }
+      const userRepository = fastify.db.userRepository;
+      if (!userRepository) {
+        throw new Error("User repository is not initialized.");
+      }
 
-        const user = await userRepository.findOne({
-          where: { email },
-        });
-        if (!user) {
-          // same work and answer as a wrong password, so the reply doesn't reveal which emails exist
-          await verifyPassword(password, await getDummyPasswordHash());
-          loginAccountCap.release(request);
-          logger.warn("Login failed: unknown-email");
-          return reply.status(401).send({ message: "Bad credentials." });
-        }
-
-        const passwordMatches = user.password
-          ? await user.checkPassword(password)
-          : await verifyPassword(password, await getDummyPasswordHash()).then(
-              () => false,
-            );
-        if (!passwordMatches) {
-          logger.warn(`Login failed for user ${user.id}: wrong-password`);
-          return reply.status(401).send({ message: "Bad credentials." });
-        }
+      const user = await userRepository.findOne({
+        where: { email },
+      });
+      if (!user) {
+        // same work and answer as a wrong password, so the reply doesn't reveal which emails exist
+        await verifyPassword(password, await getDummyPasswordHash());
         loginAccountCap.release(request);
-
-        if (!user.isActive && !user.deactivatedAt) {
-          logger.warn(`Login failed for user ${user.id}: inactive`);
-          return reply.status(403).send({ message: "User is not active." });
-        }
-
-        if (user.deactivatedAt) {
-          logger.warn(`Login failed for user ${user.id}: deactivated`);
-          const deactivated = new AccountDeactivatedError();
-          return reply.status(deactivated.statusCode).send({
-            error: AccountDeactivatedError.name,
-            message: deactivated.message,
-          });
-        }
-
-        const previous = getRefreshPayload(request);
-        if (previous) {
-          await revokeRefreshSession(
-            fastify.db.refreshSessionRepository.manager,
-            user.id,
-            previous.sid,
-          );
-        }
-        const { access, refresh } = await issueSessionTokens(user, reply);
-
-        return reply.status(200).send({
-          message: "Login successful.",
-          data: { access, refresh },
-        });
-      } catch (error) {
-        logger.error(`Login failed: server-error: ${error.message}`);
-        return reply.status(500).send({ message: "Internal server error." });
+        logger.warn("Login failed: unknown-email");
+        throw new UnauthenticatedError("Bad credentials.");
       }
+
+      const passwordMatches = user.password
+        ? await user.checkPassword(password)
+        : await verifyPassword(password, await getDummyPasswordHash()).then(
+            () => false,
+          );
+      if (!passwordMatches) {
+        logger.warn(`Login failed for user ${user.id}: wrong-password`);
+        throw new UnauthenticatedError("Bad credentials.");
+      }
+      loginAccountCap.release(request);
+
+      if (!user.isActive && !user.deactivatedAt) {
+        logger.warn(`Login failed for user ${user.id}: inactive`);
+        throw new UnauthorizedError("User is not active.");
+      }
+
+      if (user.deactivatedAt) {
+        logger.warn(`Login failed for user ${user.id}: deactivated`);
+        throw new AccountDeactivatedError();
+      }
+
+      const previous = getRefreshPayload(request);
+      if (previous) {
+        await revokeRefreshSession(
+          fastify.db.refreshSessionRepository.manager,
+          user.id,
+          previous.sid,
+        );
+      }
+      const { access, refresh } = await issueSessionTokens(user, reply);
+
+      return reply.status(200).send({
+        message: "Login successful.",
+        data: { access, refresh },
+      });
     },
   );
 
@@ -237,12 +232,12 @@ async function authRoutes(
       });
       if (!user) {
         clearAuthCookies(reply);
-        return reply.status(404).send({ message: "User not found." });
+        throw new NotFoundError("User not found.");
       }
 
       if (!user.isActive) {
         clearAuthCookies(reply);
-        return reply.status(403).send({ message: "User is not active." });
+        throw new UnauthorizedError("User is not active.");
       }
       if (isSessionIssuedBeforeCutoff(user, decoded.iat, decoded.ts)) {
         clearAuthCookies(reply);
@@ -272,34 +267,29 @@ async function authRoutes(
         throw new BadRequestError("Invalid refresh token.");
       }
 
-      try {
-        const access = signAccessToken(fastify, user);
+      const access = signAccessToken(fastify, user);
 
-        if (!access) {
-          throw new Error("No token generated.");
-        }
-
-        const refresh = signRefreshToken(fastify, user, rotation.ids);
-
-        if (!refresh) {
-          throw new Error("No token generated.");
-        }
-
-        reply.setCookie(accessCookieName, access, {
-          ...cookieOptions,
-          expires: new Date(Date.now() + ACCESS_LIFESPAN_MS),
-        });
-
-        reply.setCookie(refreshCookieName, refresh, {
-          ...cookieOptions,
-          expires: new Date(Date.now() + REFRESH_LIFESPAN_MS),
-        });
-
-        return reply.status(200).send({ access, refresh });
-      } catch (error) {
-        logger.error(`Authentication error: ${error.message}`);
-        return reply.status(500).send({ message: "Internal server error." });
+      if (!access) {
+        throw new Error("No token generated.");
       }
+
+      const refresh = signRefreshToken(fastify, user, rotation.ids);
+
+      if (!refresh) {
+        throw new Error("No token generated.");
+      }
+
+      reply.setCookie(accessCookieName, access, {
+        ...cookieOptions,
+        expires: new Date(Date.now() + ACCESS_LIFESPAN_MS),
+      });
+
+      reply.setCookie(refreshCookieName, refresh, {
+        ...cookieOptions,
+        expires: new Date(Date.now() + REFRESH_LIFESPAN_MS),
+      });
+
+      return reply.status(200).send({ access, refresh });
     },
   );
 
@@ -393,11 +383,11 @@ async function authRoutes(
       try {
         payload = await fastify.jwt.verify(token);
       } catch {
-        return reply.status(400).send({ message: TOKEN_ERROR_MESSAGE });
+        throw new BadRequestError(TOKEN_ERROR_MESSAGE);
       }
 
       if (payload.type !== "reset") {
-        return reply.status(400).send({ message: TOKEN_ERROR_MESSAGE });
+        throw new BadRequestError(TOKEN_ERROR_MESSAGE);
       }
 
       const user = await fastify.db.userRepository.findOne({
@@ -411,7 +401,7 @@ async function authRoutes(
         !user.password ||
         payload.pwd !== passwordFingerprint(user.password)
       ) {
-        return reply.status(400).send({ message: TOKEN_ERROR_MESSAGE });
+        throw new BadRequestError(TOKEN_ERROR_MESSAGE);
       }
 
       const hashed = await hashPassword(newPassword);
@@ -430,7 +420,7 @@ async function authRoutes(
         },
       );
       if (!updated) {
-        return reply.status(400).send({ message: TOKEN_ERROR_MESSAGE });
+        throw new BadRequestError(TOKEN_ERROR_MESSAGE);
       }
       logger.info(`Password set for user ${user.id} via reset-password`);
 
@@ -466,9 +456,7 @@ async function authRoutes(
       const authUser = request.authUser!;
 
       if (!(await authUser.checkPassword(password))) {
-        return reply
-          .status(400)
-          .send({ message: "Current password is incorrect." });
+        throw new BadRequestError("Current password is incorrect.");
       }
 
       const hashed = await hashPassword(newPassword);

@@ -70,7 +70,10 @@ describe("POST /auth/login — inactive accounts", () => {
     const res = await login(user.email, "wrong_password");
 
     expect(res.statusCode).toBe(401);
-    expect(res.json()).not.toHaveProperty("error");
+    expect(res.json()).toEqual({
+      error: "UnauthenticatedError",
+      message: "Bad credentials.",
+    });
   });
 
   it("says nothing about an unverified account without the right password", async () => {
