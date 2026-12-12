@@ -141,14 +141,18 @@ export async function createServer({
   });
 
   await fastifyInstance.setErrorHandler((error, request, reply) => {
-    request.log.error(error);
-
     if (error.statusCode === 429) {
+      request.log.warn({ statusCode: 429 }, error.message);
       reply.status(429).send(error);
       return;
     }
 
     const { statusCode, body } = getErrorReply(error);
+    if (statusCode >= 500) {
+      request.log.error(error);
+    } else {
+      request.log.warn({ statusCode, error: body.error }, String(body.message));
+    }
     return reply.status(statusCode).send(body);
   });
 

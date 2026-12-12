@@ -224,8 +224,7 @@ export default async function volunteerRoutes(
     async (request, reply) => {
       const id = Number(request.params.id);
       if (isNaN(id)) {
-        logger.error(`${id} is not a valid id.`);
-        return reply.status(400).send({ message: `${id} is not a valid id.` });
+        throw new BadRequestError(`${request.params.id} is not a valid id.`);
       }
 
       const isoCode = getLanguageCode(request.query.language) || Lang.DE;
@@ -373,9 +372,7 @@ export default async function volunteerRoutes(
     async (request, reply) => {
       const id = Number(request.params.id);
       if (isNaN(id)) {
-        return reply
-          .status(400)
-          .send({ message: `${request.params.id}: is not a valid id.` });
+        throw new BadRequestError(`${request.params.id}: is not a valid id.`);
       }
 
       const volunteerRepository = fastify.db.volunteerRepository;
@@ -792,27 +789,21 @@ export default async function volunteerRoutes(
       const isoCode = getLanguageCode(request.query.language) || Lang.DE;
       resetCallerMask(request);
 
-      try {
-        const data = await fetchVolunteerById(
-          id,
-          isoCode,
-          relations,
-          await resolveCallerMask(request),
-          await resolveCommentReadScope(request),
-          isStaffRole(role),
-        );
-        if (!data) {
-          logger.error(`Failed fetching volunteer (id=${id}) after patch.`);
-          throw new Error(`Volunteer (id=${id}) not found after patch.`);
-        }
-        return reply.status(200).send({
-          message: `Volunteer (id=${id}) patched.`,
-          data,
-        });
-      } catch (error) {
-        logger.error(`Error fetching volunteer (id=${id}): ${error}`);
-        return reply.status(500).send({ message: "Internal server error." });
+      const data = await fetchVolunteerById(
+        id,
+        isoCode,
+        relations,
+        await resolveCallerMask(request),
+        await resolveCommentReadScope(request),
+        isStaffRole(role),
+      );
+      if (!data) {
+        throw new Error(`Volunteer (id=${id}) not found after patch.`);
       }
+      return reply.status(200).send({
+        message: `Volunteer (id=${id}) patched.`,
+        data,
+      });
     },
   );
 

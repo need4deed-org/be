@@ -1,6 +1,6 @@
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import { UserRole } from "need4deed-sdk";
-import { nidsToken } from "../../config";
+import { BadRequestError, nidsToken } from "../../config";
 import { responseSchema } from "../schema";
 import { ReplyMessage } from "../types";
 
@@ -27,9 +27,7 @@ export default async function workerRoutes(
     async (request, reply) => {
       const { nids } = request.query;
       if (!nids) {
-        return reply.status(400).send({
-          message: "Missing 'nids' query parameter.",
-        });
+        throw new BadRequestError("Missing 'nids' query parameter.");
       }
       if (nids === nidsToken) {
         return reply.status(200).send({
