@@ -135,7 +135,7 @@ async function authRoutes(
 
       const { email, password } = request.body;
 
-      let wrongPassword = false;
+      let holdSlot = false;
       try {
         if (!email || !password) {
           logger.warn("Login failed: empty-field");
@@ -152,16 +152,17 @@ async function authRoutes(
           throw new UnauthenticatedError("Bad credentials.");
         }
 
+        holdSlot = true;
         const passwordMatches = user.password
           ? await user.checkPassword(password)
           : await verifyPassword(password, await getDummyPasswordHash()).then(
               () => false,
             );
         if (!passwordMatches) {
-          wrongPassword = true;
           logger.warn(`Login failed for user ${user.id}: wrong-password`);
           throw new UnauthenticatedError("Bad credentials.");
         }
+        holdSlot = false;
 
         if (!user.isActive && !user.deactivatedAt) {
           logger.warn(`Login failed for user ${user.id}: inactive`);
@@ -188,7 +189,7 @@ async function authRoutes(
           data: { access, refresh },
         });
       } finally {
-        if (!wrongPassword) {
+        if (!holdSlot) {
           loginAccountCap.release(request);
         }
       }

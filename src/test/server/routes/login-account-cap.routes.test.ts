@@ -9,6 +9,26 @@ import { randomNumericSuffix } from "../../random";
 
 const PASSWORD = "right_password";
 
+const { failSession } = vi.hoisted(() => ({ failSession: { on: false } }));
+vi.mock(
+  "../../../server/utils/data/refresh-session",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../../server/utils/data/refresh-session")
+      >();
+    return {
+      ...actual,
+      createRefreshSession: (
+        ...args: Parameters<typeof actual.createRefreshSession>
+      ) =>
+        failSession.on
+          ? Promise.reject(new Error("db down"))
+          : actual.createRefreshSession(...args),
+    };
+  },
+);
+
 describe("Login per-account cap", () => {
   let fastify: FastifyInstance;
   const suffix = randomNumericSuffix();
@@ -88,15 +108,13 @@ describe("Login per-account cap", () => {
 
   it("doesn't count logins that fail with a server error", async () => {
     const email = await makeUser("outage");
-    const findOne = vi
-      .spyOn(fastify.db.userRepository, "findOne")
-      .mockRejectedValue(new Error("db down"));
+    failSession.on = true;
     try {
       for (let i = 0; i < 25; i++) {
         expect((await login(email, PASSWORD, i)).statusCode).toBe(500);
       }
     } finally {
-      findOne.mockRestore();
+      failSession.on = false;
     }
 
     expect((await login(email, PASSWORD, 25)).statusCode).toBe(200);
