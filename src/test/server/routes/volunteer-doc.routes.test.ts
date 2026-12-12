@@ -208,10 +208,21 @@ describe("GET /volunteer/:id/doc/download", () => {
     const res = await download("http://127.0.0.1:1/internal");
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(fetchSpy).toHaveBeenCalledWith(mockDocumentUrl);
+    expect(fetchSpy.mock.calls[0][0]).toBe(mockDocumentUrl);
+    expect(fetchSpy.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal);
     expect(res.statusCode).toBe(200);
     expect(res.headers["content-type"]).toBe("application/pdf");
     expect(res.body).toBe("%PDF-mock");
+    expect(res.headers["content-length"]).toBe("9");
+  });
+
+  it("answers 502 CdnUnavailableError when the CDN can't be reached", async () => {
+    fetchSpy.mockRejectedValue(new TypeError("fetch failed"));
+
+    const res = await download(mockDocumentUrl);
+
+    expect(res.statusCode).toBe(502);
+    expect(res.json()).toMatchObject({ error: "CdnUnavailableError" });
   });
 
   it("answers 502 CdnUnavailableError when the CDN fails", async () => {

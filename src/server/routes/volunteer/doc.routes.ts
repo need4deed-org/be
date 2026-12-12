@@ -1,4 +1,3 @@
-import { Readable } from "stream";
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import {
   ApiVolunteerApplicationEmailPost,
@@ -10,6 +9,7 @@ import {
 import { Raw } from "typeorm";
 import {
   BadRequestError,
+  cdnFetchTimeoutMs,
   CdnUnavailableError,
   cgcApplicationResendGuardMs,
   ConflictError,
@@ -20,6 +20,7 @@ import {
 } from "../../../config";
 import Communication from "../../../data/entity/communication.entity";
 import Document from "../../../data/entity/document.entity";
+import { fetchFileFromUrl } from "../../../data/utils";
 import logger from "../../../logger";
 import {
   AttachmentUnavailableError,
@@ -202,16 +203,18 @@ export default async function volunteerDocRoutes(
     "/download",
     { onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }) },
     async (_request, reply) => {
-      const response = await fetch(mockDocumentUrl);
-      if (!response.ok || !response.body) {
-        logger.error(`Mock document fetch failed: ${response.status}`);
+      const pdf = await fetchFileFromUrl(
+        mockDocumentUrl,
+        cdnFetchTimeoutMs,
+      ).catch((error) => {
+        logger.error(`Mock document fetch failed: ${errorSummary(error)}`);
         throw new CdnUnavailableError();
-      }
+      });
 
       return reply
         .header("Content-Disposition", 'attachment; filename="test_pdf.pdf"')
         .type("application/pdf")
-        .send(Readable.fromWeb(response.body));
+        .send(pdf);
     },
   );
 

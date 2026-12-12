@@ -175,6 +175,7 @@ export const cdnStorageConfig = {
   secretAccessKey: process.env.CDN_S3_SECRET_ACCESS_KEY || "",
 };
 export const cdnCacheSeconds = 5 * 60;
+export const cdnFetchTimeoutMs = 5000;
 export const emailTemplateFetchTimeoutMs =
   Number(process.env.EMAIL_TEMPLATE_FETCH_TIMEOUT_MS) || 5000;
 
