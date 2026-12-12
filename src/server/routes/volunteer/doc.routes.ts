@@ -14,6 +14,7 @@ import {
   ConflictError,
   EmailNotSentError,
   isProd,
+  NotFoundError,
   UnauthorizedError,
 } from "../../../config";
 import Communication from "../../../data/entity/communication.entity";
@@ -206,9 +207,7 @@ export default async function volunteerDocRoutes(
 
       if (error) {
         logger.error(`Error fetching document from URL ${url}: ${error}`);
-        return reply.status(400).send({
-          message: `Error fetching document from URL: ${error}`,
-        });
+        throw new BadRequestError(`Error fetching document from URL: ${error}`);
       }
 
       reply.raw.writeHead(200, {
@@ -305,18 +304,7 @@ export default async function volunteerDocRoutes(
           s3Key,
           type,
         });
-        const [, error] = await tryCatch(
-          fastify.db.documentRepository.save(document),
-        );
-
-        if (error) {
-          logger.error(
-            `Error saving document for volunteer ${volunteerId}: ${error}`,
-          );
-          return reply.status(400).send({
-            message: `Error saving document: ${error}`,
-          });
-        }
+        await fastify.db.documentRepository.save(document);
 
         return reply
           .code(201)
@@ -354,23 +342,10 @@ export default async function volunteerDocRoutes(
       const { id } = request.params;
       const documentRepository = fastify.db.documentRepository;
 
-      const [{ affected }, error] = await tryCatch(
-        documentRepository.delete({ volunteerId: id }),
-      );
-
-      if (error) {
-        logger.error(
-          `Error deleting documents for volunteer_id${id}: ${error}`,
-        );
-        return reply.status(400).send({
-          message: `Error deleting documents: ${error}`,
-        });
-      }
+      const { affected } = await documentRepository.delete({ volunteerId: id });
 
       if (affected === 0) {
-        return reply.status(404).send({
-          message: `Documents for volunteer_id:${id} not found.`,
-        });
+        throw new NotFoundError(`Documents for volunteer_id:${id} not found.`);
       }
 
       return reply.send({
@@ -399,21 +374,15 @@ export default async function volunteerDocRoutes(
       const { id, type } = request.params;
       const documentRepository = fastify.db.documentRepository;
 
-      const [{ affected }, error] = await tryCatch(
-        documentRepository.delete({ volunteerId: id, type }),
-      );
-
-      if (error) {
-        logger.error(`Error deleting document for volunteer ${id}: ${error}`);
-        return reply.status(400).send({
-          message: `Error deleting document: ${error}`,
-        });
-      }
+      const { affected } = await documentRepository.delete({
+        volunteerId: id,
+        type,
+      });
 
       if (affected === 0) {
-        return reply.status(404).send({
-          message: `Document of type:${type} for volunteer_id:${id} not found.`,
-        });
+        throw new NotFoundError(
+          `Document of type:${type} for volunteer_id:${id} not found.`,
+        );
       }
 
       return reply.send({
