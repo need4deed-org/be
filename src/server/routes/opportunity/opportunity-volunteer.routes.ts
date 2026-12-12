@@ -4,7 +4,7 @@ import { NotFoundError } from "../../../config/error/fastify";
 import { opportunityOpportunityVolunteerDTO } from "../../../services";
 import { idParamSchema, responseSchema } from "../../schema";
 import {
-  assertAgentOwnsOpportunity,
+  assertAgentCanReadOpportunity,
   assertRoleIn,
   commuteFor,
   loadCommuteRangesForCaller,
@@ -45,7 +45,7 @@ export default function opportunityOpportunityVolunteerRoutes(
             `Opportunity (id:${opportunityId}) not found.`,
           );
         }
-        await assertAgentOwnsOpportunity(
+        await assertAgentCanReadOpportunity(
           request,
           opportunityId,
           opportunity.agentId,

@@ -234,7 +234,7 @@ export default async function volunteerRoutes(
         id,
         isoCode,
         relations,
-        await resolveCallerMask(request),
+        await resolveVolunteerVisibility(request),
         await resolveCommentReadScope(request),
         isStaffRole(request.authUser?.role),
       );

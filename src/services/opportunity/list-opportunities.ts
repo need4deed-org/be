@@ -10,7 +10,6 @@ import logger from "../../logger";
 import { QuerystringOpportunityList } from "../../server/types";
 import {
   andIntoWhere,
-  getCallerAgentIds,
   getOpportunityListWhere,
   getSkipTake,
   intersectAgentIds,
@@ -18,6 +17,7 @@ import {
   parseAgentIdsFilter,
   resolveGroupCoordinatorScope,
 } from "../../server/utils";
+import { getCallerReadableAgentIds } from "../../server/utils/data/get-caller-organization-scope";
 import {
   dtoOpportunityListForCaller,
   loadOpportunityList,
@@ -42,22 +42,27 @@ export async function listOpportunitiesForCaller(
         : undefined;
 
   const groupScope = await resolveGroupCoordinatorScope(request);
-  const callerAgentIds = groupScope
-    ? groupScope.agentIds
-    : request.authUser?.role === UserRole.AGENT
-      ? await getCallerAgentIds(request, request.authUser.personId)
+  const readableAgentIds =
+    request.authUser?.role === UserRole.AGENT
+      ? await getCallerReadableAgentIds(request, request.authUser.personId)
       : null;
+  const callerAgentIds = groupScope
+    ? [...new Set([...groupScope.agentIds, ...(readableAgentIds ?? [])])]
+    : readableAgentIds;
   const requestedAgentIds = parseAgentIdsFilter(query.filter?.agent);
   const agentIds = intersectAgentIds(callerAgentIds, requestedAgentIds);
   if (agentIds?.length === 0) {
     return { data: [], count: 0 };
   }
 
+  const searchComments = isStaffRole(request.authUser?.role)
+    ? true
+    : (groupScope?.agentIds ?? false);
   const where = await getOpportunityListWhere(
     query.filter,
     requestLanguage(query),
     query,
-    isStaffRole(request.authUser?.role) || groupScope !== null,
+    searchComments,
   );
   if (agentIds) {
     andIntoWhere(where, "agentId", In(agentIds));

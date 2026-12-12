@@ -18,7 +18,7 @@ import {
 import { ParamsId, ReplyData } from "../../types";
 import {
   andIntoWhere,
-  assertAgentOwnsOpportunity,
+  assertAgentCanReadOpportunity,
   assertRoleIn,
   commuteOf,
   getVolunteerWhere,
@@ -73,7 +73,7 @@ export default function opportunityRecommendedVolunteerRoutes(
       if (!opportunity) {
         throw new NotFoundError(`Opportunity (id:${id}) not found.`);
       }
-      await assertAgentOwnsOpportunity(request, id, opportunity.agentId);
+      await assertAgentCanReadOpportunity(request, id, opportunity.agentId);
 
       const openWhere: FindOptionsWhere<Opportunity> = { id };
       andIntoWhere(openWhere, "id", closedForVolunteersIdWhere());

@@ -23,13 +23,15 @@ import Opportunity from "../../data/entity/opportunity/opportunity.entity";
 import { getDistrictCentroids } from "../../data/utils/get-district";
 import { getDistrictLocationBucket } from "../../server/utils/data/district-map";
 import { findOpportunityAvailabilityDealIds } from "../../server/utils/data/get-availability-deal-ids";
-import { getCallerAgentIds } from "../../server/utils/data/get-caller-agent-ids";
+import { getCallerReadableAgentIds } from "../../server/utils/data/get-caller-organization-scope";
 import { getOpportunityWhere } from "../../server/utils/data/get-opportunity-where";
 import { resolveGroupCoordinatorScope } from "../../server/utils/data/group-scope";
 import { isStaffRole } from "../../server/utils/data/is-staff-role";
 import { mergeIntoWhere } from "../../server/utils/data/merge-into-where";
 import { applyVolunteerOpportunityScope } from "../../server/utils/data/owned-volunteer-scope";
 import { translateOpportunities } from "../../server/utils/data/translate-opportunities";
+import { isOwnAddressVisible } from "../../server/utils/pii/own-address";
+import { resolveCallerMask } from "../../server/utils/pii/pre-serialization";
 import {
   getOpportunityLocation,
   getOwnLocationPostcode,
@@ -106,17 +108,24 @@ async function getCallerOpportunityWhereOrNone(
     filter.availability,
   );
   const groupScope = await resolveGroupCoordinatorScope(request);
+  const searchComments = isStaffRole(request.authUser?.role)
+    ? true
+    : (groupScope?.agentIds ?? false);
   const where = getOpportunityWhere(
     filter,
     undefined,
     undefined,
     availabilityDealIds,
-    isStaffRole(request.authUser?.role) || groupScope !== null,
+    searchComments,
   );
   if (groupScope !== null || request.authUser?.role === UserRole.AGENT) {
+    const readableAgentIds =
+      request.authUser?.role === UserRole.AGENT
+        ? await getCallerReadableAgentIds(request, request.authUser.personId)
+        : [];
     const agentIds = groupScope
-      ? groupScope.agentIds
-      : await getCallerAgentIds(request, request.authUser!.personId);
+      ? [...new Set([...groupScope.agentIds, ...readableAgentIds])]
+      : readableAgentIds;
     if (agentIds.length === 0) {
       return null;
     }
@@ -274,25 +283,31 @@ export async function getOpportunityDistrictMarkers(
   ]);
 
   await translateOpportunities(fastify, opportunities, query.language);
-  const centroid = centroids.get(districtId);
-  const items = opportunities
+  const matching = opportunities
     .map((opportunity) => ({
       opportunity,
       location: getOpportunityPhysicalLocation(opportunity),
     }))
     .filter(({ location }) =>
       isInDistrict(getDistrictLocationBucket(location), districtId),
-    )
-    .map(({ opportunity, location }) => {
-      const child: ApiDistrictMarkerChild = {
-        id: opportunity.id,
-        title: opportunity.title,
-        languages: getLanguages(opportunity.deal?.dealLanguage ?? []),
-        availability: getAvailability(opportunity.deal?.dealTimeslot ?? []),
-      };
+    );
+  const callerMask = await resolveCallerMask(request);
+  const centroid = centroids.get(districtId);
+  const items = matching.map(({ opportunity, location }) => {
+    const postcode =
+      opportunity.type === OpportunityType.ACCOMPANYING &&
+      !isOwnAddressVisible(callerMask, opportunity.id)
+        ? undefined
+        : location.postcode;
+    const child: ApiDistrictMarkerChild = {
+      id: opportunity.id,
+      title: opportunity.title,
+      languages: getLanguages(opportunity.deal?.dealLanguage ?? []),
+      availability: getAvailability(opportunity.deal?.dealTimeslot ?? []),
+    };
 
-      return { child, ...markerCoordinates(location.postcode, centroid) };
-    });
+    return { child, ...markerCoordinates(postcode, centroid) };
+  });
 
   return {
     markers: groupMarkers(districtId, EntityTableName.OPPORTUNITY, items),

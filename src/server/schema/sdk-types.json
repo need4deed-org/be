@@ -551,6 +551,26 @@
             "required": ["agentId", "agentTitle"]
           }
         },
+        "organizationMemberships": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "organizationId": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "organizationTitle": {
+                "type": "string"
+              },
+              "role": {
+                "$ref": "AgentRoleType#"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["organizationId", "organizationTitle", "role"]
+          }
+        },
         "groupMemberships": {
           "type": "array",
           "items": {
@@ -1750,6 +1770,11 @@
         "other"
       ]
     },
+    "AgentMembershipStatus": {
+      "$id": "AgentMembershipStatus",
+      "type": "string",
+      "enum": ["active", "pending"]
+    },
     "AgentTrustType": {
       "$id": "AgentTrustType",
       "type": "string",
@@ -2244,6 +2269,28 @@
         }
       },
       "required": ["id", "title"],
+      "additionalProperties": false
+    },
+    "ApiOrganizationMemberPost": {
+      "$id": "ApiOrganizationMemberPost",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email" },
+        "role": { "$ref": "AgentRoleType#" }
+      },
+      "required": ["email", "role"],
+      "additionalProperties": false
+    },
+    "ApiOrganizationMember": {
+      "$id": "ApiOrganizationMember",
+      "type": "object",
+      "properties": {
+        "organizationId": { "type": "integer", "minimum": 1 },
+        "personId": { "type": "integer", "minimum": 1 },
+        "role": { "$ref": "AgentRoleType#" },
+        "status": { "$ref": "AgentMembershipStatus#" }
+      },
+      "required": ["organizationId", "personId", "role", "status"],
       "additionalProperties": false
     },
     "ApiCommentTaggedPerson": {

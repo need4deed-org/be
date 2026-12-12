@@ -15,6 +15,7 @@ import Postcode from "../../data/entity/location/postcode.entity";
 import ActivityLog from "../../data/entity/m2m/activity-log.entity";
 import AgentPerson from "../../data/entity/m2m/agent-person";
 import OpportunityVolunteer from "../../data/entity/m2m/opportunity-volunteer";
+import OrganizationPerson from "../../data/entity/m2m/organization-person";
 import PostBookmark from "../../data/entity/m2m/post-bookmark";
 import PostReaction from "../../data/entity/m2m/post-reaction";
 import Accompanying from "../../data/entity/opportunity/accompanying.entity";
@@ -74,6 +75,8 @@ const typeormPlugin: FastifyPluginAsync = async (fastify) => {
       accompanyingRepository: dataSource.getRepository(Accompanying),
       onetimerRepository: dataSource.getRepository(Onetimer),
       organizationRepository: dataSource.getRepository(Organization),
+      organizationPersonRepository:
+        dataSource.getRepository(OrganizationPerson),
       volunteerGroupRepository: dataSource.getRepository(VolunteerGroup),
       postcodeRepository: dataSource.getRepository(Postcode),
       postRepository: dataSource.getRepository(Post),

@@ -3,10 +3,12 @@ import {
   ApiOrganizationContact,
   ApiOrganizationGet,
   ApiOrganizationGetList,
+  ApiOrganizationMember,
   Lang,
   Service,
 } from "need4deed-sdk";
 import Address from "../../data/entity/location/address.entity";
+import OrganizationPerson from "../../data/entity/m2m/organization-person";
 import Organization from "../../data/entity/organization.entity";
 import Person from "../../data/entity/person.entity";
 import { getCoordinates } from "./utils";
@@ -43,6 +45,17 @@ function dtoOrganizationContact(person: Person): ApiOrganizationContact {
     lastName: person.lastName ?? null,
     email: person.email ?? null,
     phone: person.phone ?? null,
+  };
+}
+
+export function dtoOrganizationMember(
+  membership: OrganizationPerson,
+): ApiOrganizationMember {
+  return {
+    organizationId: membership.organizationId,
+    personId: membership.personId,
+    role: membership.role,
+    status: membership.status,
   };
 }
 
