@@ -224,7 +224,7 @@ export default async function volunteerRoutes(
     async (request, reply) => {
       const id = Number(request.params.id);
       if (isNaN(id)) {
-        throw new BadRequestError(`${id} is not a valid id.`);
+        throw new BadRequestError(`${request.params.id} is not a valid id.`);
       }
 
       const isoCode = getLanguageCode(request.query.language) || Lang.DE;

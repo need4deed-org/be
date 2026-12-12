@@ -217,6 +217,7 @@ export default async function userRoutes(
     "/:id",
     {
       schema: {
+        params: idParamSchema,
         response: {
           200: {
             type: "object",
@@ -232,10 +233,10 @@ export default async function userRoutes(
       onRequest: [fastify.authenticate({ allowSelf: true })],
     },
     async (request, reply) => {
-      const userId = (request.params as { id: string }).id;
+      const userId = (request.params as ParamsId).id;
       const userRepository = fastify.db.userRepository;
       const user = await userRepository.findOne({
-        where: { id: parseInt(userId) },
+        where: { id: userId },
       });
 
       if (

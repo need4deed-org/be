@@ -352,6 +352,14 @@ export default async function commentRoutes(
         });
       }
 
+      const tagger =
+        taggedPersonIds === undefined
+          ? undefined
+          : await fastify.db.userRepository.findOneOrFail({
+              where: { id: user.id },
+              relations: ["person"],
+            });
+
       let previousPersonIds: number[] = [];
       const reloaded = await commentRepository.manager
         .transaction(async (manager) => {
@@ -381,11 +389,7 @@ export default async function commentRoutes(
         throw new Error(`Failed to reload comment after update`);
       }
 
-      if (taggedPersonIds !== undefined) {
-        const tagger = await fastify.db.userRepository.findOneOrFail({
-          where: { id: user.id },
-          relations: ["person"],
-        });
+      if (tagger) {
         notifyCommentTags(
           fastify,
           reloaded,
