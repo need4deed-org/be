@@ -135,62 +135,63 @@ async function authRoutes(
 
       const { email, password } = request.body;
 
-      if (!email || !password) {
-        logger.warn("Login failed: empty-field");
-        throw new BadRequestError("Email and password are required.");
-      }
+      let wrongPassword = false;
+      try {
+        if (!email || !password) {
+          logger.warn("Login failed: empty-field");
+          throw new BadRequestError("Email and password are required.");
+        }
 
-      const userRepository = fastify.db.userRepository;
-      if (!userRepository) {
-        throw new Error("User repository is not initialized.");
-      }
+        const user = await fastify.db.userRepository.findOne({
+          where: { email },
+        });
+        if (!user) {
+          // same work and answer as a wrong password, so the reply doesn't reveal which emails exist
+          await verifyPassword(password, await getDummyPasswordHash());
+          logger.warn("Login failed: unknown-email");
+          throw new UnauthenticatedError("Bad credentials.");
+        }
 
-      const user = await userRepository.findOne({
-        where: { email },
-      });
-      if (!user) {
-        // same work and answer as a wrong password, so the reply doesn't reveal which emails exist
-        await verifyPassword(password, await getDummyPasswordHash());
-        loginAccountCap.release(request);
-        logger.warn("Login failed: unknown-email");
-        throw new UnauthenticatedError("Bad credentials.");
-      }
+        const passwordMatches = user.password
+          ? await user.checkPassword(password)
+          : await verifyPassword(password, await getDummyPasswordHash()).then(
+              () => false,
+            );
+        if (!passwordMatches) {
+          wrongPassword = true;
+          logger.warn(`Login failed for user ${user.id}: wrong-password`);
+          throw new UnauthenticatedError("Bad credentials.");
+        }
 
-      const passwordMatches = user.password
-        ? await user.checkPassword(password)
-        : await verifyPassword(password, await getDummyPasswordHash()).then(
-            () => false,
+        if (!user.isActive && !user.deactivatedAt) {
+          logger.warn(`Login failed for user ${user.id}: inactive`);
+          throw new UnauthorizedError("User is not active.");
+        }
+
+        if (user.deactivatedAt) {
+          logger.warn(`Login failed for user ${user.id}: deactivated`);
+          throw new AccountDeactivatedError();
+        }
+
+        const previous = getRefreshPayload(request);
+        if (previous) {
+          await revokeRefreshSession(
+            fastify.db.refreshSessionRepository.manager,
+            user.id,
+            previous.sid,
           );
-      if (!passwordMatches) {
-        logger.warn(`Login failed for user ${user.id}: wrong-password`);
-        throw new UnauthenticatedError("Bad credentials.");
-      }
-      loginAccountCap.release(request);
+        }
+        const { access, refresh } = await issueSessionTokens(user, reply);
 
-      if (!user.isActive && !user.deactivatedAt) {
-        logger.warn(`Login failed for user ${user.id}: inactive`);
-        throw new UnauthorizedError("User is not active.");
+        return reply.status(200).send({
+          message: "Login successful.",
+          data: { access, refresh },
+        });
+      } finally {
+        if (!wrongPassword) {
+          loginAccountCap.release(request);
+        }
       }
-
-      if (user.deactivatedAt) {
-        logger.warn(`Login failed for user ${user.id}: deactivated`);
-        throw new AccountDeactivatedError();
-      }
-
-      const previous = getRefreshPayload(request);
-      if (previous) {
-        await revokeRefreshSession(
-          fastify.db.refreshSessionRepository.manager,
-          user.id,
-          previous.sid,
-        );
-      }
-      const { access, refresh } = await issueSessionTokens(user, reply);
-
-      return reply.status(200).send({
-        message: "Login successful.",
-        data: { access, refresh },
-      });
     },
   );
 

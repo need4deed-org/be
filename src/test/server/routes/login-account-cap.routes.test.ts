@@ -1,6 +1,6 @@
 import { FastifyInstance } from "fastify";
 import { UserRole } from "need4deed-sdk";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
 import { hashPassword } from "../../../data/utils";
@@ -84,5 +84,30 @@ describe("Login per-account cap", () => {
 
     expect(statuses.filter((status) => status === 401)).toHaveLength(20);
     expect(statuses.filter((status) => status === 429)).toHaveLength(10);
+  });
+
+  it("doesn't count logins that fail with a server error", async () => {
+    const email = await makeUser("outage");
+    const findOne = vi
+      .spyOn(fastify.db.userRepository, "findOne")
+      .mockRejectedValue(new Error("db down"));
+    try {
+      for (let i = 0; i < 25; i++) {
+        expect((await login(email, PASSWORD, i)).statusCode).toBe(500);
+      }
+    } finally {
+      findOne.mockRestore();
+    }
+
+    expect((await login(email, PASSWORD, 25)).statusCode).toBe(200);
+  });
+
+  it("doesn't count logins rejected for an empty password", async () => {
+    const email = await makeUser("empty");
+    for (let i = 0; i < 25; i++) {
+      expect((await login(email, "", i)).statusCode).toBe(400);
+    }
+
+    expect((await login(email, PASSWORD, 25)).statusCode).toBe(200);
   });
 });
