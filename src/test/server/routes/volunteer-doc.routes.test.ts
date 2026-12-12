@@ -1,7 +1,15 @@
 import { FastifyInstance } from "fastify";
 import { DocumentType, UserRole } from "need4deed-sdk";
 import { In } from "typeorm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { accessCookieName } from "../../../config/constants";
 import Deal from "../../../data/entity/deal.entity";
 import Document from "../../../data/entity/document.entity";
@@ -11,6 +19,7 @@ import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
 import { hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
+import { mockDocumentUrl } from "../../../server/utils";
 import { randomNumericSuffix } from "../../random";
 import { firstSeeded } from "../../seeded";
 
@@ -128,16 +137,6 @@ describe("DELETE /volunteer/:id/doc", () => {
     ).toBe(0);
   });
 
-  it("has no URL-fetching download proxy", async () => {
-    const res = await fastify.inject({
-      method: "GET",
-      url: `/volunteer/${volunteer.id}/doc/download?url=${encodeURIComponent("http://127.0.0.1:1/")}`,
-      cookies: { [accessCookieName]: cookie },
-    });
-
-    expect(res.statusCode).toBe(404);
-  });
-
   it("deletes all documents of the volunteer", async () => {
     await saveDocument(DocumentType.CGC);
     await saveDocument(DocumentType.PASSPORT_ID);
@@ -148,5 +147,79 @@ describe("DELETE /volunteer/:id/doc", () => {
     expect(res.json()).toEqual({
       message: `2 documents for volunteer_id:${volunteer.id} successfully deleted.`,
     });
+  });
+});
+
+describe("GET /volunteer/:id/doc/download", () => {
+  let fastify: FastifyInstance;
+  const suffix = randomNumericSuffix();
+  let personId: number;
+  let cookie: string;
+  const realFetch = globalThis.fetch;
+  const fetchSpy = vi.fn<typeof fetch>();
+
+  const download = (url: string) =>
+    fastify.inject({
+      method: "GET",
+      url: `/volunteer/1/doc/download?url=${encodeURIComponent(url)}`,
+      cookies: { [accessCookieName]: cookie },
+    });
+
+  beforeAll(async () => {
+    fastify = await createServer();
+    await fastify.ready();
+    const person = await fastify.db.personRepository.save(
+      new Person({ firstName: "Coordinator", lastName: `DocDl${suffix}` }),
+    );
+    personId = person.id;
+    const email = `doc-download-${suffix}@test.need4deed.org`;
+    await fastify.db.userRepository.save(
+      new User({
+        email,
+        password: await hashPassword(PASSWORD),
+        role: UserRole.COORDINATOR,
+        isActive: true,
+        personId,
+      }),
+    );
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email, password: PASSWORD },
+    });
+    cookie = res.cookies.find((c) => c.name === accessCookieName)!.value;
+    globalThis.fetch = fetchSpy;
+  });
+
+  afterEach(() => {
+    fetchSpy.mockReset();
+  });
+
+  afterAll(async () => {
+    globalThis.fetch = realFetch;
+    await fastify.db.userRepository.delete({ personId });
+    await fastify.db.personRepository.delete({ id: personId });
+    await fastify.close();
+  });
+
+  it("fetches only the mock document, whatever url the caller passes", async () => {
+    fetchSpy.mockResolvedValue(new Response("%PDF-mock", { status: 200 }));
+
+    const res = await download("http://127.0.0.1:1/internal");
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledWith(mockDocumentUrl);
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toBe("application/pdf");
+    expect(res.body).toBe("%PDF-mock");
+  });
+
+  it("answers 502 CdnUnavailableError when the CDN fails", async () => {
+    fetchSpy.mockResolvedValue(new Response(null, { status: 404 }));
+
+    const res = await download(mockDocumentUrl);
+
+    expect(res.statusCode).toBe(502);
+    expect(res.json()).toMatchObject({ error: "CdnUnavailableError" });
   });
 });

@@ -1,3 +1,4 @@
+import { Readable } from "stream";
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import {
   ApiVolunteerApplicationEmailPost,
@@ -9,6 +10,7 @@ import {
 import { Raw } from "typeorm";
 import {
   BadRequestError,
+  CdnUnavailableError,
   cgcApplicationResendGuardMs,
   ConflictError,
   EmailNotSentError,
@@ -38,6 +40,7 @@ import {
 import {
   getVolunteerDocuments,
   isStaffRole,
+  mockDocumentUrl,
   runWithAdvisoryLock,
 } from "../../utils";
 import {
@@ -192,6 +195,23 @@ export default async function volunteerDocRoutes(
         message: `Application email sent to volunteer ${id}`,
         data,
       });
+    },
+  );
+
+  fastify.get(
+    "/download",
+    { onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }) },
+    async (_request, reply) => {
+      const response = await fetch(mockDocumentUrl);
+      if (!response.ok || !response.body) {
+        logger.error(`Mock document fetch failed: ${response.status}`);
+        throw new CdnUnavailableError();
+      }
+
+      return reply
+        .header("Content-Disposition", 'attachment; filename="test_pdf.pdf"')
+        .type("application/pdf")
+        .send(Readable.fromWeb(response.body));
     },
   );
 
