@@ -12,8 +12,8 @@ export class AdminActionError extends BaseError {
 }
 
 export class BadRequestError extends BaseError {
-  constructor(message = "Bad Request") {
-    super(message, 400);
+  constructor(message = "Bad Request", details?: Record<string, unknown>) {
+    super(message, 400, true, details);
   }
 }
 
