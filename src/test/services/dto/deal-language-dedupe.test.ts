@@ -30,6 +30,18 @@ describe("uniqueDealLanguages", () => {
     expect(uniqueDealLanguages(rows)).toEqual([rows[0], rows[2], rows[3]]);
   });
 
+  it("prefers the entry that has a proficiency", () => {
+    const rows = [
+      new DealLanguage({ language: language(4) }),
+      new DealLanguage({
+        language: language(4),
+        proficiency: LangProficiency.NATIVE,
+      }),
+    ];
+
+    expect(uniqueDealLanguages(rows)).toEqual([rows[1]]);
+  });
+
   it("treats a missing purpose as general, the column default", () => {
     const rows = [
       new DealLanguage({ language: language(3) }),

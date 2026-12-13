@@ -1,9 +1,5 @@
 import { MigrationInterface, QueryRunner } from "typeorm";
-
-export const dedupeDealLanguageSql = [
-  `UPDATE "public"."deal_language" SET "purpose" = 'general' WHERE "purpose" IS NULL`,
-  `DELETE FROM "public"."deal_language" d USING "public"."deal_language" k WHERE k."deal_id" = d."deal_id" AND k."language_id" = d."language_id" AND k."purpose" = d."purpose" AND k."id" < d."id"`,
-];
+import { dedupeDealLanguageSql } from "../utils/dedupe-deal-language";
 
 export class UniqueDealLanguage1797164935116 implements MigrationInterface {
   name = "UniqueDealLanguage1797164935116";
@@ -11,9 +7,9 @@ export class UniqueDealLanguage1797164935116 implements MigrationInterface {
   public async up(queryRunner: QueryRunner): Promise<void> {
     // The old pod keeps writing during a rolling deploy: hold writes until the constraint exists.
     await queryRunner.query(
-      `LOCK TABLE "public"."deal_language" IN SHARE ROW EXCLUSIVE MODE`,
+      `LOCK TABLE "public"."deal_language" IN ACCESS EXCLUSIVE MODE`,
     );
-    for (const sql of dedupeDealLanguageSql) {
+    for (const sql of dedupeDealLanguageSql()) {
       await queryRunner.query(sql);
     }
     await queryRunner.query(

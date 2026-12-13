@@ -275,15 +275,15 @@ export function formatScheduleLocalized(
 export function uniqueDealLanguages(
   dealLanguage: DealLanguage[],
 ): DealLanguage[] {
-  const seen = new Set<string>();
-  return dealLanguage.filter((item) => {
+  const byKey = new Map<string, DealLanguage>();
+  for (const item of dealLanguage) {
     const key = `${item.language?.id ?? item.languageId}:${item.purpose ?? LangPurpose.GENERAL}`;
-    if (seen.has(key)) {
-      return false;
+    const kept = byKey.get(key);
+    if (!kept || (!kept.proficiency && item.proficiency)) {
+      byKey.set(key, item);
     }
-    seen.add(key);
-    return true;
-  });
+  }
+  return [...byKey.values()];
 }
 
 export function getLanguages(dealLanguage: DealLanguage[]) {

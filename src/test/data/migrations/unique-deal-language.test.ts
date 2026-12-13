@@ -1,83 +1,62 @@
-import { LangPurpose } from "need4deed-sdk";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { LangProficiency, LangPurpose } from "need4deed-sdk";
+import { beforeAll, describe, expect, it } from "vitest";
 import { dataSource } from "../../../data/data-source";
-import Deal from "../../../data/entity/deal.entity";
-import Postcode from "../../../data/entity/location/postcode.entity";
-import Language from "../../../data/entity/profile/language.entity";
-import { dedupeDealLanguageSql } from "../../../data/migrations/1797164935116-unique-deal-language";
-import { DealType } from "../../../data/types";
+import { dedupeDealLanguageSql } from "../../../data/utils/dedupe-deal-language";
+
+type Row = [
+  id: number,
+  languageId: number,
+  purpose: LangPurpose | null,
+  proficiency: LangProficiency | null,
+];
 
 describe("UniqueDealLanguage migration data cleanup", () => {
-  let deal: Deal | undefined;
-  let german: Language;
-  let english: Language;
-
   beforeAll(async () => {
     if (!dataSource.isInitialized) {
       await dataSource.initialize();
     }
-    const postcode = await dataSource.manager.findOneByOrFail(Postcode, {
-      value: "10115",
-    });
-    deal = await dataSource.manager.save(
-      new Deal({ type: DealType.VOLUNTEER, postcodeId: postcode.id }),
-    );
-    german = await dataSource.manager.findOneByOrFail(Language, {
-      isoCode: "de",
-    });
-    english = await dataSource.manager.findOneByOrFail(Language, {
-      isoCode: "en",
-    });
   });
 
-  afterAll(async () => {
-    if (deal) {
-      await dataSource.manager.delete(Deal, { id: deal.id });
-    }
-  });
-
-  it("backfills NULL purposes and keeps the first row per deal, language and purpose", async () => {
+  it("backfills NULL purposes and keeps one row per deal, language and purpose, preferring one with a proficiency", async () => {
     const queryRunner = dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
     try {
-      const manager = queryRunner.manager;
-      const constraints: { conname: string }[] = await manager.query(
-        `SELECT conname FROM pg_constraint WHERE conrelid = '"public"."deal_language"'::regclass AND contype = 'u'`,
+      const table = "deal_language_copy";
+      await queryRunner.query(
+        `CREATE TEMP TABLE ${table} (LIKE "public"."deal_language") ON COMMIT DROP`,
       );
-      for (const { conname } of constraints) {
-        await manager.query(
-          `ALTER TABLE "public"."deal_language" DROP CONSTRAINT "${conname}"`,
+      await queryRunner.query(
+        `ALTER TABLE ${table} ALTER COLUMN "purpose" DROP NOT NULL`,
+      );
+      const rows: Row[] = [
+        [1, 10, LangPurpose.GENERAL, LangProficiency.BEGINNER],
+        [2, 10, LangPurpose.GENERAL, LangProficiency.NATIVE],
+        [3, 10, LangPurpose.TRANSLATION, null],
+        [4, 20, null, null],
+        [5, 20, LangPurpose.GENERAL, LangProficiency.NATIVE],
+        [6, 30, LangPurpose.GENERAL, null],
+        [7, 30, LangPurpose.GENERAL, LangProficiency.ADVANCED],
+      ];
+      for (const [id, languageId, purpose, proficiency] of rows) {
+        await queryRunner.query(
+          `INSERT INTO ${table} (id, deal_id, language_id, purpose, proficiency) VALUES ($1, 1, $2, $3, $4)`,
+          [id, languageId, purpose, proficiency],
         );
       }
-      await manager.query(
-        `ALTER TABLE "public"."deal_language" ALTER COLUMN "purpose" DROP NOT NULL`,
-      );
 
-      const add = (languageId: number, purpose: LangPurpose | null) =>
-        manager.query(
-          `INSERT INTO "public"."deal_language" (deal_id, language_id, purpose) VALUES ($1, $2, $3)`,
-          [deal!.id, languageId, purpose],
-        );
-      await add(german.id, LangPurpose.GENERAL);
-      await add(german.id, LangPurpose.GENERAL);
-      await add(german.id, LangPurpose.TRANSLATION);
-      await add(english.id, null);
-      await add(english.id, LangPurpose.GENERAL);
-
-      for (const sql of dedupeDealLanguageSql) {
-        await manager.query(sql);
+      for (const sql of dedupeDealLanguageSql(table)) {
+        await queryRunner.query(sql);
       }
 
-      const rows: { language_id: number; purpose: string }[] =
-        await manager.query(
-          `SELECT language_id, purpose FROM "public"."deal_language" WHERE deal_id = $1 ORDER BY id`,
-          [deal!.id],
-        );
-      expect(rows.map((row) => [row.language_id, row.purpose])).toEqual([
-        [german.id, LangPurpose.GENERAL],
-        [german.id, LangPurpose.TRANSLATION],
-        [english.id, LangPurpose.GENERAL],
+      const kept: { id: number; purpose: string }[] = await queryRunner.query(
+        `SELECT id, purpose FROM ${table} ORDER BY id`,
+      );
+      expect(kept).toEqual([
+        { id: 1, purpose: LangPurpose.GENERAL },
+        { id: 3, purpose: LangPurpose.TRANSLATION },
+        { id: 5, purpose: LangPurpose.GENERAL },
+        { id: 7, purpose: LangPurpose.GENERAL },
       ]);
     } finally {
       await queryRunner.rollbackTransaction();
