@@ -2,6 +2,7 @@ import {
   LangProficiency,
   LangPurpose,
   OpportunityLegacyFormData,
+  OpportunityLegacyType,
   VolunteerFormData,
 } from "need4deed-sdk";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -70,6 +71,24 @@ describe("legacy deal parsers", () => {
 
     expect(deal.dealLanguage).toHaveLength(1);
   });
+
+  it.each([
+    [OpportunityLegacyType.ACCOMPANYING, LangPurpose.RECIPIENT],
+    [OpportunityLegacyType.VOLUNTEERING, LangPurpose.GENERAL],
+  ])(
+    "saves a legacy %s opportunity's languages as %s",
+    async (opportunityType, purpose) => {
+      const deal = await dealParserOpportunity(
+        {
+          opportunity_type: opportunityType,
+          languages: ["de"],
+        } as unknown as OpportunityLegacyFormData,
+        "10115",
+      );
+
+      expect(deal.dealLanguage.map((row) => row.purpose)).toEqual([purpose]);
+    },
+  );
 
   it("saves a language listed twice on an opportunity form once", async () => {
     const deal = await dealParserOpportunity(
