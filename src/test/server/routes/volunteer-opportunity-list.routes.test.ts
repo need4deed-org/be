@@ -40,9 +40,11 @@ describe("GET /volunteer/opportunity activities and location", () => {
       cookies: { [accessCookieName]: cookie },
     });
     expect(res.statusCode, res.body).toBe(200);
-    return res
+    const row = res
       .json()
       .data.find((row: { id: number }) => row.id === opportunityId);
+    expect(row, res.body).toBeDefined();
+    return row;
   };
 
   const ids = (options: { id: number }[]) =>
@@ -118,12 +120,18 @@ describe("GET /volunteer/opportunity activities and location", () => {
   });
 
   afterAll(async () => {
-    await fastify.db.opportunityRepository.delete({ id: opportunityId });
-    await getRepository(dataSource, DealActivity).delete({ dealId });
-    await getRepository(dataSource, DealDistrict).delete({ dealId });
-    await fastify.db.dealRepository.delete({ id: dealId });
-    await fastify.db.userRepository.delete({ personId });
-    await fastify.db.personRepository.delete({ id: personId });
+    if (opportunityId) {
+      await fastify.db.opportunityRepository.delete({ id: opportunityId });
+    }
+    if (dealId) {
+      await getRepository(dataSource, DealActivity).delete({ dealId });
+      await getRepository(dataSource, DealDistrict).delete({ dealId });
+      await fastify.db.dealRepository.delete({ id: dealId });
+    }
+    if (personId) {
+      await fastify.db.userRepository.delete({ personId });
+      await fastify.db.personRepository.delete({ id: personId });
+    }
     await fastify.close();
   });
 
