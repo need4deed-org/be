@@ -1,7 +1,7 @@
 import { LangProficiency, LangPurpose } from "need4deed-sdk";
 import { beforeAll, describe, expect, it } from "vitest";
 import { dataSource } from "../../../data/data-source";
-import { dedupeDealLanguageSql } from "../../../data/utils/dedupe-deal-language";
+import { UniqueDealLanguage1797164935116 } from "../../../data/migrations/1797164935116-unique-deal-language";
 
 type Row = [
   id: number,
@@ -45,7 +45,7 @@ describe("UniqueDealLanguage migration data cleanup", () => {
         );
       }
 
-      for (const sql of dedupeDealLanguageSql(table)) {
+      for (const sql of UniqueDealLanguage1797164935116.cleanupSql(table)) {
         await queryRunner.query(sql);
       }
 
