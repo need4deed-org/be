@@ -595,7 +595,8 @@ export default async function volunteerRoutes(
         }
         if (
           locked.ownerAgentId !== volunteer.ownerAgentId ||
-          locked.statusEngagement !== volunteer.statusEngagement ||
+          (volunteerData?.statusEngagement !== undefined &&
+            locked.statusEngagement !== volunteer.statusEngagement) ||
           locked.personId !== volunteer.personId
         ) {
           throw new ConflictError(

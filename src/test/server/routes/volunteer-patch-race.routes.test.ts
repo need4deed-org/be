@@ -1,5 +1,9 @@
 import { FastifyInstance } from "fastify";
-import { OpportunityType, UserRole } from "need4deed-sdk";
+import {
+  OpportunityType,
+  UserRole,
+  VolunteerStateEngagementType,
+} from "need4deed-sdk";
 import { EntityManager, In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accessCookieName } from "../../../config/constants";
@@ -207,5 +211,47 @@ describe("PATCH /volunteer/:id racing other writes", () => {
     });
     expect(saved.statusTypes).toEqual(before.statusTypes);
     expect(saved.ownerAgentId).toBe(agent.id);
+  }, 20000);
+
+  it("answers 409 when the engagement status it sets changed between the first read and the lock", async () => {
+    const volunteer = await makeVolunteer("Engaged");
+
+    const res = await raceWith(
+      (manager) =>
+        manager.update(
+          Volunteer,
+          { id: volunteer.id },
+          { statusEngagement: VolunteerStateEngagementType.ACTIVE },
+        ),
+      () =>
+        patch(volunteer.id, {
+          statusEngagement: VolunteerStateEngagementType.INACTIVE,
+        }),
+    );
+
+    expect(res.statusCode, res.body).toBe(409);
+    const saved = await fastify.db.volunteerRepository.findOneByOrFail({
+      id: volunteer.id,
+    });
+    expect(saved.statusEngagement).toBe(VolunteerStateEngagementType.ACTIVE);
+  }, 20000);
+
+  it("saves a patch that doesn't touch an engagement status changed meanwhile", async () => {
+    const volunteer = await makeVolunteer("Unrelated");
+
+    const res = await raceWith(
+      (manager) =>
+        manager.update(
+          Volunteer,
+          { id: volunteer.id },
+          { statusEngagement: VolunteerStateEngagementType.ACTIVE },
+        ),
+      () => patch(volunteer.id, { statusTypes: [OpportunityType.EVENTS] }),
+    );
+
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().data.statusEngagement).toBe(
+      VolunteerStateEngagementType.ACTIVE,
+    );
   }, 20000);
 });
