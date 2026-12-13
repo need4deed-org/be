@@ -3,16 +3,16 @@ import { LangProficiency, LangPurpose } from "need4deed-sdk";
 import {
   Column,
   Entity,
-  Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
+  Unique,
 } from "typeorm";
 import Deal from "../deal.entity";
 import Language from "../profile/language.entity";
 
 @Entity()
-@Index(["dealId", "languageId"])
+@Unique(["dealId", "languageId", "purpose"])
 export default class DealLanguage {
   constructor(dealLanguage?: Partial<DealLanguage>) {
     if (dealLanguage) {
@@ -33,7 +33,6 @@ export default class DealLanguage {
   proficiency: LangProficiency;
 
   @Column({
-    nullable: true,
     type: "enum",
     enum: LangPurpose,
     default: LangPurpose.GENERAL,
