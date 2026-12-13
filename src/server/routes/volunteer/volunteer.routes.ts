@@ -376,10 +376,13 @@ export default async function volunteerRoutes(
       }
 
       const volunteerRepository = fastify.db.volunteerRepository;
-      const volunteer = await volunteerRepository.findOneOrFail({
+      const volunteer = await volunteerRepository.findOne({
         where: { id },
         relations: { ownerAgent: true },
       });
+      if (!volunteer) {
+        throw new NotFoundError(`Volunteer (id=${id}) not found.`);
+      }
       const dealId = volunteer.dealId;
 
       const role = request.authUser?.role;
@@ -748,35 +751,29 @@ export default async function volunteerRoutes(
         }
       };
 
-      try {
-        await dataSource.transaction(applyProfilePatch);
-      } catch (error) {
-        logger.error(`Error patching volunteer data (id=${dealId}): ${error}`);
-        throw error;
-      } finally {
-        if (snapshotBefore !== null) {
-          await alertOnChange(
-            async () => snapshotBefore !== (await takeSnapshot()),
-            async () => {
-              if (
-                await isNgoOwnedVolunteer(
-                  volunteerRepository.manager,
-                  volunteer.ownerAgentId,
-                )
-              ) {
-                return;
-              }
-              const editedName = Object.assign(
-                new Person(),
-                ownPerson,
-                personData,
-              ).name;
-              fastify.notify.arrival(
-                getVolunteerSelfEditNotificationText(editedName, id),
-              );
-            },
-          );
-        }
+      await dataSource.transaction(applyProfilePatch);
+      if (snapshotBefore !== null) {
+        await alertOnChange(
+          async () => snapshotBefore !== (await takeSnapshot()),
+          async () => {
+            if (
+              await isNgoOwnedVolunteer(
+                volunteerRepository.manager,
+                volunteer.ownerAgentId,
+              )
+            ) {
+              return;
+            }
+            const editedName = Object.assign(
+              new Person(),
+              ownPerson,
+              personData,
+            ).name;
+            fastify.notify.arrival(
+              getVolunteerSelfEditNotificationText(editedName, id),
+            );
+          },
+        );
       }
 
       if (

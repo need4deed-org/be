@@ -135,6 +135,7 @@ describe("PATCH /volunteer/:id when the re-read comes back empty", () => {
     await deletion.connect();
     await deletion.startTransaction();
     try {
+      const [{ pid }] = await deletion.query("SELECT pg_backend_pid() AS pid");
       await deletion.manager.delete(Volunteer, { id: volunteer.id });
 
       const pending = Promise.resolve(
@@ -150,7 +151,8 @@ describe("PATCH /volunteer/:id when the re-read comes back empty", () => {
         async () => {
           const [{ waiting }] = await dataSource.query(
             `SELECT count(*)::int AS waiting FROM pg_stat_activity
-              WHERE wait_event_type = 'Lock' AND datname = current_database()`,
+              WHERE $1 = ANY(pg_blocking_pids(pid))`,
+            [pid],
           );
           expect(waiting).toBeGreaterThan(0);
         },
