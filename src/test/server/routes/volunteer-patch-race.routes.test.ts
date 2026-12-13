@@ -1,6 +1,6 @@
 import { FastifyInstance } from "fastify";
 import { OpportunityType, UserRole } from "need4deed-sdk";
-import { In } from "typeorm";
+import { EntityManager, In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accessCookieName } from "../../../config/constants";
 import { dataSource } from "../../../data/data-source";
@@ -33,7 +33,7 @@ vi.mock("../../../server/utils/data/volunteer", async (importOriginal) => {
   };
 });
 
-describe("PATCH /volunteer/:id when the re-read comes back empty", () => {
+describe("PATCH /volunteer/:id racing other writes", () => {
   let fastify: FastifyInstance;
   const suffix = randomNumericSuffix();
   const personIds: number[] = [];
@@ -129,24 +129,17 @@ describe("PATCH /volunteer/:id when the re-read comes back empty", () => {
     expect(res.json().data.statusTypes).toEqual([OpportunityType.EVENTS]);
   });
 
-  it("waits for a concurrent delete and answers 404 without writing the person back", async () => {
-    const volunteer = await makeVolunteer("Erased");
-    const deletion = dataSource.createQueryRunner();
-    await deletion.connect();
-    await deletion.startTransaction();
+  async function raceWith(
+    concurrent: (manager: EntityManager) => Promise<unknown>,
+    send: () => ReturnType<typeof patch>,
+  ) {
+    const other = dataSource.createQueryRunner();
+    await other.connect();
+    await other.startTransaction();
     try {
-      const [{ pid }] = await deletion.query("SELECT pg_backend_pid() AS pid");
-      await deletion.manager.delete(Volunteer, { id: volunteer.id });
-
-      const pending = Promise.resolve(
-        patch(volunteer.id, {
-          person: {
-            id: volunteer.personId,
-            firstName: "Restored",
-            email: `reread-erased-${suffix}@test.need4deed.org`,
-          },
-        }),
-      );
+      const [{ pid }] = await other.query("SELECT pg_backend_pid() AS pid");
+      await concurrent(other.manager);
+      const pending = Promise.resolve(send());
       await vi.waitFor(
         async () => {
           const [{ waiting }] = await dataSource.query(
@@ -158,20 +151,61 @@ describe("PATCH /volunteer/:id when the re-read comes back empty", () => {
         },
         { timeout: 5000, interval: 50 },
       );
-      await deletion.commitTransaction();
-
-      const res = await pending;
-      expect(res.statusCode, res.body).toBe(404);
+      await other.commitTransaction();
+      return await pending;
     } finally {
-      if (deletion.isTransactionActive) {
-        await deletion.rollbackTransaction();
+      if (other.isTransactionActive) {
+        await other.rollbackTransaction();
       }
-      await deletion.release();
+      await other.release();
     }
+  }
 
+  it("waits for a concurrent delete and answers 404 without writing the person back", async () => {
+    const volunteer = await makeVolunteer("Erased");
+
+    const res = await raceWith(
+      (manager) => manager.delete(Volunteer, { id: volunteer.id }),
+      () =>
+        patch(volunteer.id, {
+          person: {
+            id: volunteer.personId,
+            firstName: "Restored",
+            email: `reread-erased-${suffix}@test.need4deed.org`,
+          },
+        }),
+    );
+
+    expect(res.statusCode, res.body).toBe(404);
     const person = await fastify.db.personRepository.findOneByOrFail({
       id: volunteer.personId,
     });
     expect(person.firstName).toBe("Erased");
+  }, 20000);
+
+  it("answers 409 without writing when the owner changes between the first read and the lock", async () => {
+    const volunteer = await makeVolunteer("Moved");
+    const agent = await firstSeeded(fastify.db.agentRepository);
+    const before = await fastify.db.volunteerRepository.findOneByOrFail({
+      id: volunteer.id,
+    });
+
+    const res = await raceWith(
+      (manager) =>
+        manager.update(
+          Volunteer,
+          { id: volunteer.id },
+          { ownerAgentId: agent.id },
+        ),
+      () => patch(volunteer.id, { statusTypes: [OpportunityType.EVENTS] }),
+    );
+
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json()).toMatchObject({ error: "ConflictError" });
+    const saved = await fastify.db.volunteerRepository.findOneByOrFail({
+      id: volunteer.id,
+    });
+    expect(saved.statusTypes).toEqual(before.statusTypes);
+    expect(saved.ownerAgentId).toBe(agent.id);
   }, 20000);
 });
