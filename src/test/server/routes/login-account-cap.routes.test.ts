@@ -82,16 +82,32 @@ describe("Login per-account cap", () => {
     expect(response.json().message).toBe("Rate limit exceeded");
   });
 
-  it("doesn't count successful logins or unknown emails", async () => {
+  it("doesn't count successful logins", async () => {
     const email = await makeUser("regular");
     for (let i = 0; i < 25; i++) {
       expect((await login(email, PASSWORD, i)).statusCode).toBe(200);
     }
-    for (let i = 0; i < 25; i++) {
-      expect(
-        (await login(`nobody-${suffix}@example.com`, "x", i)).statusCode,
-      ).toBe(401);
+  });
+
+  it("answers an unknown email exactly like an existing one, so the cap can't reveal accounts", async () => {
+    const existing = await makeUser("enumerated");
+    const unknown = `nobody-${suffix}@example.com`;
+    const answers = [];
+    for (const email of [existing, unknown]) {
+      const failures = [];
+      for (let i = 0; i < 20; i++) {
+        failures.push(await login(email, "wrong", i));
+      }
+      const capped = await login(email, "wrong", 20);
+      answers.push({
+        failures: failures.map((res) => [res.statusCode, res.json()]),
+        capped: [capped.statusCode, capped.json()],
+        retryAfter: Number(capped.headers["retry-after"]) > 0,
+      });
     }
+
+    expect(answers[0].capped[0]).toBe(429);
+    expect(answers[1]).toEqual(answers[0]);
   });
 
   it("holds a slot for every in-flight attempt, so parallel guesses can't pass the cap", async () => {

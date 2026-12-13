@@ -32,6 +32,15 @@ async function attempt(
   return reply.statusCode;
 }
 
+async function check(
+  cap: ReturnType<typeof createLoginAccountCap>,
+  req: FastifyRequest,
+) {
+  const reply = replyStub();
+  await cap.check(req, reply as unknown as FastifyReply);
+  return reply.statusCode;
+}
+
 describe("login rate limit", () => {
   it("keys by normalized email and IP, else by IP", () => {
     expect(loginRateLimitKey(request("10.0.0.1", { email: " A@X.org " }))).toBe(
@@ -100,14 +109,70 @@ describe("login rate limit", () => {
     );
   });
 
-  it("never blocks attempts that are released (successful or unknown-email logins)", async () => {
+  it("never blocks attempts that are released", async () => {
     const cap = createLoginAccountCap();
     for (let i = 0; i < 100; i++) {
-      expect(await attempt(cap.check, "10.0.0.1", { email: "a@x.org" })).toBe(
+      const req = request("10.0.0.1", { email: "a@x.org" });
+      expect(await check(cap, req)).toBe(200);
+      cap.release(req);
+    }
+  });
+
+  it("only releases a slot the same request took", async () => {
+    const cap = createLoginAccountCap();
+    for (let i = 0; i < 20; i++) {
+      await check(cap, request(`10.0.0.${i}`, { email: "a@x.org" }));
+    }
+    for (let i = 0; i < 5; i++) {
+      cap.release(request("10.0.1.1", { email: "a@x.org" }));
+    }
+    expect(await check(cap, request("10.0.1.1", { email: "a@x.org" }))).toBe(
+      429,
+    );
+  });
+
+  it("keeps a capped account when a flood of single attempts fills the tracker", async () => {
+    const cap = createLoginAccountCap();
+    for (let i = 0; i < 20; i++) {
+      await check(cap, request("10.0.0.1", { email: "a@x.org" }));
+    }
+    for (let i = 0; i < 6000; i++) {
+      await check(cap, request("10.0.0.1", { email: `junk-${i}@x.org` }));
+    }
+    expect(await check(cap, request("10.0.0.1", { email: "a@x.org" }))).toBe(
+      429,
+    );
+  });
+
+  it("keeps counting new emails once the tracker is full", async () => {
+    const cap = createLoginAccountCap();
+    for (let i = 0; i < 5000; i++) {
+      await check(cap, request("10.0.0.1", { email: `junk-${i}@x.org` }));
+    }
+    for (let i = 0; i < 20; i++) {
+      expect(await check(cap, request("10.0.0.1", { email: "a@x.org" }))).toBe(
         200,
       );
-      cap.release(request("10.0.0.1", { email: "a@x.org" }));
     }
+    expect(await check(cap, request("10.0.0.1", { email: "a@x.org" }))).toBe(
+      429,
+    );
+  });
+
+  it("keeps an account that is still being hit while other emails flood in", async () => {
+    const cap = createLoginAccountCap();
+    for (let i = 0; i < 20; i++) {
+      await check(cap, request("10.0.0.1", { email: "a@x.org" }));
+    }
+    for (let i = 0; i < 5000; i++) {
+      await check(cap, request("10.0.0.1", { email: `junk-${i}@x.org` }));
+      if (i % 1000 === 0) {
+        await check(cap, request("10.0.0.1", { email: "a@x.org" }));
+      }
+    }
+    expect(await check(cap, request("10.0.0.1", { email: "a@x.org" }))).toBe(
+      429,
+    );
   });
 
   it("leaves the account cap to the IP cap when there is no email", async () => {

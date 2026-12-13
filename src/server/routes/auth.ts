@@ -145,6 +145,7 @@ async function authRoutes(
         const user = await fastify.db.userRepository.findOne({
           where: { email },
         });
+        holdSlot = true;
         if (!user) {
           // same work and answer as a wrong password, so the reply doesn't reveal which emails exist
           await verifyPassword(password, await getDummyPasswordHash());
@@ -152,7 +153,6 @@ async function authRoutes(
           throw new UnauthenticatedError("Bad credentials.");
         }
 
-        holdSlot = true;
         const passwordMatches = user.password
           ? await user.checkPassword(password)
           : await verifyPassword(password, await getDummyPasswordHash()).then(
