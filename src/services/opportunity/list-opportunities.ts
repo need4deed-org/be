@@ -5,7 +5,8 @@ import {
   SortOrder,
   UserRole,
 } from "need4deed-sdk";
-import { In } from "typeorm";
+import { FindOptionsWhere, In } from "typeorm";
+import Opportunity from "../../data/entity/opportunity/opportunity.entity";
 import logger from "../../logger";
 import { QuerystringOpportunityList } from "../../server/types";
 import {
@@ -25,6 +26,42 @@ import {
 import { applyVolunteerOpportunityScope } from "../../server/utils/data/owned-volunteer-scope";
 import { requestLanguage } from "../../server/utils/data/request-language";
 
+export async function getOpportunityListWhereForCaller(
+  request: FastifyRequest,
+  query: Partial<QuerystringOpportunityList>,
+): Promise<
+  FindOptionsWhere<Opportunity> | FindOptionsWhere<Opportunity>[] | null
+> {
+  const groupScope = await resolveGroupCoordinatorScope(request);
+  const readableAgentIds =
+    request.authUser?.role === UserRole.AGENT
+      ? await getCallerReadableAgentIds(request, request.authUser.personId)
+      : null;
+  const callerAgentIds = groupScope
+    ? [...new Set([...groupScope.agentIds, ...(readableAgentIds ?? [])])]
+    : readableAgentIds;
+  const requestedAgentIds = parseAgentIdsFilter(query.filter?.agent);
+  const agentIds = intersectAgentIds(callerAgentIds, requestedAgentIds);
+  if (agentIds?.length === 0) {
+    return null;
+  }
+
+  const searchComments = isStaffRole(request.authUser?.role)
+    ? true
+    : (groupScope?.agentIds ?? false);
+  const where = await getOpportunityListWhere(
+    query.filter,
+    requestLanguage(query),
+    query,
+    searchComments,
+  );
+  if (agentIds) {
+    andIntoWhere(where, "agentId", In(agentIds));
+  }
+  await applyVolunteerOpportunityScope(request, where);
+  return where;
+}
+
 export async function listOpportunitiesForCaller(
   fastify: FastifyInstance,
   request: FastifyRequest,
@@ -41,33 +78,10 @@ export async function listOpportunitiesForCaller(
         ? { order: { createdAt: "ASC" } as const }
         : undefined;
 
-  const groupScope = await resolveGroupCoordinatorScope(request);
-  const readableAgentIds =
-    request.authUser?.role === UserRole.AGENT
-      ? await getCallerReadableAgentIds(request, request.authUser.personId)
-      : null;
-  const callerAgentIds = groupScope
-    ? [...new Set([...groupScope.agentIds, ...(readableAgentIds ?? [])])]
-    : readableAgentIds;
-  const requestedAgentIds = parseAgentIdsFilter(query.filter?.agent);
-  const agentIds = intersectAgentIds(callerAgentIds, requestedAgentIds);
-  if (agentIds?.length === 0) {
+  const where = await getOpportunityListWhereForCaller(request, query);
+  if (!where) {
     return { data: [], count: 0 };
   }
-
-  const searchComments = isStaffRole(request.authUser?.role)
-    ? true
-    : (groupScope?.agentIds ?? false);
-  const where = await getOpportunityListWhere(
-    query.filter,
-    requestLanguage(query),
-    query,
-    searchComments,
-  );
-  if (agentIds) {
-    andIntoWhere(where, "agentId", In(agentIds));
-  }
-  await applyVolunteerOpportunityScope(request, where);
 
   logger.debug(
     `GET /opportunities called. options: ${JSON.stringify({ where })}`,

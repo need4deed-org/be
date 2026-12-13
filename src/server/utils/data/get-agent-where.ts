@@ -1,3 +1,4 @@
+import { FastifyRequest } from "fastify";
 import { EntityTableName } from "need4deed-sdk";
 import { FindOptionsWhere, ILike, In, Raw } from "typeorm";
 import { dataSource } from "../../../data/data-source";
@@ -5,9 +6,11 @@ import AgentService from "../../../data/entity/m2m/agent-service";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import { getRepository } from "../../../data/utils";
 import { QuerystringAgentFiltering } from "../../types";
+import { resolveCallerMask } from "../pii/pre-serialization";
 import { CallerVisibility } from "../pii/visible-persons";
 import { commentMatch } from "./comment-search-sql";
 import { normalizeStringArrayInput } from "./common";
+import { isStaffRole } from "./is-staff-role";
 import { andIntoWhere } from "./merge-into-where";
 import { optionTitleMatch } from "./option-search-sql";
 import { escapeLikePattern } from "./person-name-ilike";
@@ -86,6 +89,21 @@ export async function getAgentWhere(
     );
   }
   return where;
+}
+
+export async function getAgentListWhereForCaller(
+  request: FastifyRequest,
+  filter: QuerystringAgentFiltering["filter"],
+): Promise<{
+  where: FindOptionsWhere<Agent>;
+  visibility: CallerVisibility | null;
+}> {
+  const visibility = await resolveCallerMask(request);
+  const where = await getAgentWhere(filter, visibility);
+  if (!isStaffRole(request.authUser?.role)) {
+    where.unclaimed = false;
+  }
+  return { where, visibility };
 }
 
 const getAgentSearchSql = (isStaff: boolean) => (column: string) =>

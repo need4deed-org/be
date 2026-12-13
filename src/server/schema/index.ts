@@ -23,4 +23,5 @@ export * from "./volunteer-doc.schema";
 export * from "./volunteer-register.schema";
 export * from "./translation.schema";
 export * from "./postcode.schema";
+export * from "./search.schema";
 export * from "./email-template.schema";
