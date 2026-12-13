@@ -205,7 +205,13 @@ describe("POST /opportunity resolves activities/skills/languages by id", () => {
 
   afterAll(async () => {
     if (createdWithMainId) {
+      const created = await fastify.db.opportunityRepository.findOneBy({
+        id: createdWithMainId,
+      });
       await fastify.db.opportunityRepository.delete({ id: createdWithMainId });
+      if (created?.dealId) {
+        await fastify.db.dealRepository.delete({ id: created.dealId });
+      }
     }
     if (createdOpportunityId) {
       await fastify.db.opportunityRepository.delete({
@@ -279,25 +285,26 @@ describe("POST /opportunity resolves activities/skills/languages by id", () => {
     const arrival = vi
       .spyOn(fastify.notify, "arrival")
       .mockResolvedValue(undefined);
-    const res = await fastify.inject({
-      method: "POST",
-      url: "/opportunity/",
-      cookies: { [accessCookieName]: coordinatorCookie },
-      payload: {
-        title: `Test Opportunity main ${suffix}`,
-        opportunity_type: OpportunityLegacyType.VOLUNTEERING,
-        volunteers_number: 1,
-        category: "",
-        category_id: "",
-        language: "en",
-        agent_id: agent.id,
-        activityIds: [],
-        skillIds: [],
-        mainLanguageIds: [german.id],
-        languageIds: [german.id, language.id],
-      },
-    });
-    arrival.mockRestore();
+    const res = await fastify
+      .inject({
+        method: "POST",
+        url: "/opportunity/",
+        cookies: { [accessCookieName]: coordinatorCookie },
+        payload: {
+          title: `Test Opportunity main ${suffix}`,
+          opportunity_type: OpportunityLegacyType.VOLUNTEERING,
+          volunteers_number: 1,
+          category: "",
+          category_id: "",
+          language: "en",
+          agent_id: agent.id,
+          activityIds: [],
+          skillIds: [],
+          mainLanguageIds: [german.id],
+          languageIds: [german.id, language.id],
+        },
+      })
+      .finally(() => arrival.mockRestore());
 
     expect(res.statusCode, res.body).toBe(201);
     createdWithMainId = res.json().data.id;
