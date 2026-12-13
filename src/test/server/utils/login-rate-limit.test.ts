@@ -131,7 +131,20 @@ describe("login rate limit", () => {
     );
   });
 
-  it("keeps counting new emails once the tracker is full, by evicting the least recently used", async () => {
+  it("keeps a capped account when a flood of single attempts fills the tracker", async () => {
+    const cap = createLoginAccountCap();
+    for (let i = 0; i < 20; i++) {
+      await check(cap, request("10.0.0.1", { email: "a@x.org" }));
+    }
+    for (let i = 0; i < 6000; i++) {
+      await check(cap, request("10.0.0.1", { email: `junk-${i}@x.org` }));
+    }
+    expect(await check(cap, request("10.0.0.1", { email: "a@x.org" }))).toBe(
+      429,
+    );
+  });
+
+  it("keeps counting new emails once the tracker is full", async () => {
     const cap = createLoginAccountCap();
     for (let i = 0; i < 5000; i++) {
       await check(cap, request("10.0.0.1", { email: `junk-${i}@x.org` }));

@@ -77,12 +77,24 @@ export function createLoginAccountCap() {
     { key: string; window: Window }
   >();
 
-  const dropExpired = (now: number) => {
+  // an attacker flooding junk emails must pay as many attempts per junk window as the target has, so evict the fewest-attempts window
+  const makeRoom = (now: number) => {
+    let victim: string | undefined;
+    let fewest = Infinity;
     for (const [key, window] of attempts) {
       if (now - window.startedAt >= LOGIN_ACCOUNT_WINDOW_MS) {
-        attempts.delete(key);
+        victim = key;
+        break;
+      }
+      if (window.count < fewest) {
+        victim = key;
+        fewest = window.count;
+        if (fewest <= 1) {
+          break;
+        }
       }
     }
+    attempts.delete(victim!);
   };
 
   const touch = (key: string, now: number): Window => {
@@ -93,10 +105,7 @@ export function createLoginAccountCap() {
       return window;
     }
     if (attempts.size >= LOGIN_MAX_TRACKED) {
-      dropExpired(now);
-    }
-    if (attempts.size >= LOGIN_MAX_TRACKED) {
-      attempts.delete(attempts.keys().next().value!);
+      makeRoom(now);
     }
     const fresh = { count: 0, startedAt: now };
     attempts.set(key, fresh);
