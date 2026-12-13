@@ -7,6 +7,10 @@ import {
   UserRole,
 } from "need4deed-sdk";
 import { FindOptionsWhere, ObjectLiteral, Repository } from "typeorm";
+import {
+  dtoSearchSuggestion,
+  SearchSuggestionRow,
+} from "../../../services/dto/dto-search-suggestion";
 import { getOpportunityListWhereForCaller } from "../../../services/opportunity/list-opportunities";
 import { resolveCallerMask } from "../pii/pre-serialization";
 import { CallerVisibility } from "../pii/visible-persons";
@@ -34,13 +38,6 @@ type ScopedQueries = {
 };
 
 const SCOPED_IDS = "SELECT scoped_id FROM scoped_ids";
-
-type SuggestionRow = {
-  category: SearchSuggestionCategory;
-  filter_key: string | null;
-  id: number;
-  label: string;
-};
 
 function scopedIdsSql<Entity extends ObjectLiteral>(
   repository: Repository<Entity>,
@@ -140,12 +137,13 @@ async function volunteerQueries(
       {
         category: SearchSuggestionCategory.NGO,
         filterKey: QueryParamsKeys.OWNER_AGENT,
-        sql: `SELECT a.id, a.title AS label FROM agent a WHERE a.title ILIKE :searchPattern ${ngoTitleVisibility(visibility)} AND EXISTS (SELECT 1 FROM volunteer v WHERE v.owner_agent_id = a.id AND v.id IN (${SCOPED_IDS}))`,
+        sql: `SELECT a.id, a.title AS label FROM agent a WHERE a.title ILIKE :searchPattern ${ngoTitleVisibility(visibility)} AND (EXISTS (SELECT 1 FROM volunteer v WHERE v.owner_agent_id = a.id AND v.id IN (${SCOPED_IDS})) OR EXISTS (SELECT 1 FROM volunteer_agent_link l WHERE l.agent_id = a.id AND l.volunteer_id IN (${SCOPED_IDS})${visibility ? " AND l.agent_id = ANY(:suggestLinkAgentIds)" : ""}))`,
       },
     ],
     params: {
       ...scoped.params,
       ...ngoTitleParams(visibility),
+      suggestLinkAgentIds: visibility ? [...visibility.agentIds] : [],
       suggestPersonIds: visibility ? [...visibility.personIds] : [],
       suggestDigits: `%${search.replace(/\D/g, "")}%`,
     },
@@ -251,12 +249,7 @@ export async function suggestSearch(
     params,
     {},
   );
-  const rows: SuggestionRow[] = await manager.query(query, values);
+  const rows: SearchSuggestionRow[] = await manager.query(query, values);
 
-  return rows.map(({ category, filter_key: filterKey, id, label }) => ({
-    category,
-    label,
-    id,
-    ...(filterKey ? { filterKey, filterValue: String(id) } : {}),
-  }));
+  return rows.map(dtoSearchSuggestion);
 }

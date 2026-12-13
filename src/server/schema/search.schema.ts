@@ -9,7 +9,11 @@ export const searchSuggestQuerySchema = {
   required: ["scope", "q"],
   properties: {
     scope: { type: "string", enum: Object.values(SearchScope) },
-    q: { type: "string", maxLength: 100, pattern: "\\S" },
+    q: {
+      type: "string",
+      maxLength: 100,
+      pattern: "^[^\\u0000]*[^\\s\\u0000][^\\u0000]*$",
+    },
     limit: {
       type: "integer",
       minimum: 1,

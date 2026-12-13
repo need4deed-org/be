@@ -21,6 +21,7 @@ import Person from "../../../data/entity/person.entity";
 import AgentType from "../../../data/entity/profile/agent-type.entity";
 import Skill from "../../../data/entity/profile/skill.entity";
 import User from "../../../data/entity/user.entity";
+import VolunteerAgentLink from "../../../data/entity/volunteer/volunteer-agent-link.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
 import { getRepository, hashPassword } from "../../../data/utils";
@@ -124,6 +125,9 @@ describe("GET /search/suggest", () => {
         dealId: opportunityDeal.id,
       }),
     );
+    await getRepository(dataSource, VolunteerAgentLink).save(
+      new VolunteerAgentLink({ volunteerId: volunteer.id, agentId: agent.id }),
+    );
     await getRepository(dataSource, DealSkill).save([
       new DealSkill({ dealId: volunteerDeal.id, skillId: skill.id }),
       new DealSkill({ dealId: opportunityDeal.id, skillId: skill.id }),
@@ -172,6 +176,9 @@ describe("GET /search/suggest", () => {
       await fastify.db.opportunityRepository.delete({ id: opportunity.id });
     }
     if (volunteer) {
+      await getRepository(dataSource, VolunteerAgentLink).delete({
+        volunteerId: volunteer.id,
+      });
       await fastify.db.volunteerRepository.delete({ id: volunteer.id });
     }
     for (const dealId of dealIds) {
@@ -242,7 +249,20 @@ describe("GET /search/suggest", () => {
         SearchSuggestionCategory.NAME,
         SearchSuggestionCategory.CONTACT,
         SearchSuggestionCategory.SKILL,
+        SearchSuggestionCategory.NGO,
       ]);
+    });
+
+    it("suggests an NGO a visible volunteer is linked to, not only its owner", async () => {
+      expect(
+        await suggestions(coordinatorCookie, SearchScope.VOLUNTEER, agentTitle),
+      ).toContainEqual({
+        category: SearchSuggestionCategory.NGO,
+        id: agent!.id,
+        label: agentTitle,
+        filterKey: "ownerAgent",
+        filterValue: String(agent!.id),
+      });
     });
 
     it("hides names and contacts of persons a masked caller can't see, but keeps their skills", async () => {
@@ -379,6 +399,7 @@ describe("GET /search/suggest", () => {
     ["an unknown scope", "nope", "x", ""],
     ["a blank query", SearchScope.AGENT, "   ", ""],
     ["a limit above 20", SearchScope.AGENT, "x", "&limit=21"],
+    ["a NUL character", SearchScope.AGENT, "a\u0000b", ""],
   ])("rejects %s", async (_label, scope, q, extra) => {
     expect((await suggest(coordinatorCookie, scope, q, extra)).statusCode).toBe(
       400,
