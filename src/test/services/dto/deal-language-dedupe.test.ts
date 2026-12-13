@@ -29,6 +29,15 @@ describe("uniqueDealLanguages", () => {
 
     expect(uniqueDealLanguages(rows)).toEqual([rows[0], rows[2], rows[3]]);
   });
+
+  it("treats a missing purpose as general, the column default", () => {
+    const rows = [
+      new DealLanguage({ language: language(3) }),
+      new DealLanguage({ language: language(3), purpose: LangPurpose.GENERAL }),
+    ];
+
+    expect(uniqueDealLanguages(rows)).toEqual([rows[0]]);
+  });
 });
 
 describe("legacy deal parsers", () => {

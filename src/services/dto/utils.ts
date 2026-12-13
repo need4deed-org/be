@@ -2,6 +2,7 @@ import {
   ApiAvailability,
   ByDay,
   Lang,
+  LangPurpose,
   Occasionally,
   OccasionalType,
   OptionItem,
@@ -276,7 +277,7 @@ export function uniqueDealLanguages(
 ): DealLanguage[] {
   const seen = new Set<string>();
   return dealLanguage.filter((item) => {
-    const key = `${item.language?.id ?? item.languageId}:${item.purpose ?? ""}`;
+    const key = `${item.language?.id ?? item.languageId}:${item.purpose ?? LangPurpose.GENERAL}`;
     if (seen.has(key)) {
       return false;
     }

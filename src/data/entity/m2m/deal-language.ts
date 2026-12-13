@@ -33,7 +33,6 @@ export default class DealLanguage {
   proficiency: LangProficiency;
 
   @Column({
-    nullable: true,
     type: "enum",
     enum: LangPurpose,
     default: LangPurpose.GENERAL,
