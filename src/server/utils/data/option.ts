@@ -1,7 +1,9 @@
 import {
+  ApiLanguage,
   ApiOptionLists,
   EntityTableName,
   Lang,
+  LangPurpose,
   OptionItem,
 } from "need4deed-sdk";
 import { DataSource, FindOptionsWhere, In } from "typeorm";
@@ -13,6 +15,7 @@ import Option from "../../../data/entity/option.entity";
 import Language from "../../../data/entity/profile/language.entity";
 import { getRepository } from "../../../data/utils";
 import logger from "../../../logger";
+import { dealLanguageKey } from "../../../services/dto/utils";
 import {
   getTranslatedEntity,
   isTranslatedEntityType,
@@ -198,12 +201,20 @@ export async function updateOptionList<
         await m2mRepository.delete(currentList.map(({ id }) => id));
       }
 
-      const seen = new Set<L["id"]>();
+      const purposeOf = (item: L) =>
+        (item as unknown as Pick<ApiLanguage, "purpose">).purpose ??
+        LangPurpose.GENERAL;
+      const itemKey = (item: L) =>
+        listName === "language"
+          ? dealLanguageKey(item.id, purposeOf(item))
+          : `${item.id}`;
+      const seen = new Set<string>();
       const uniqueList = list.filter((item) => {
-        if (seen.has(item.id)) {
+        const key = itemKey(item);
+        if (seen.has(key)) {
           return false;
         }
-        seen.add(item.id);
+        seen.add(key);
         return true;
       });
 
@@ -215,7 +226,7 @@ export async function updateOptionList<
             ? {
                 proficiency: (item as unknown as { proficiency: string })
                   .proficiency,
-                purpose: (item as unknown as { purpose: string }).purpose,
+                purpose: purposeOf(item),
               }
             : {}),
         });

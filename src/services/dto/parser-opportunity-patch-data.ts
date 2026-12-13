@@ -13,6 +13,7 @@ import Language from "../../data/entity/profile/language.entity";
 import { DataId } from "../../server/types";
 import { getEmptyPropsNull } from "../../server/utils/common";
 import { assertMaxTextLength, getDateObj } from "../utils";
+import { dealLanguageKey } from "./utils";
 
 type LanguagePatchItem = { id: number | string; purpose: LangPurpose };
 
@@ -65,7 +66,7 @@ export async function assertValidMainCommunicationLanguages(
 function dedupeLanguages(items: LanguagePatchItem[]): LanguagePatchItem[] {
   const seen = new Set<string>();
   return items.filter(({ id, purpose }) => {
-    const key = `${id}:${purpose}`;
+    const key = dealLanguageKey(id, purpose);
     if (seen.has(key)) {
       return false;
     }
