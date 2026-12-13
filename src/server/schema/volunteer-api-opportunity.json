@@ -29,10 +29,16 @@
           }
         },
         "activities": {
-          "$ref": "OptionById#"
+          "type": "array",
+          "items": {
+            "$ref": "OptionById#"
+          }
         },
         "location": {
-          "$ref": "OptionById#"
+          "type": "array",
+          "items": {
+            "$ref": "OptionById#"
+          }
         },
         "availability": {
           "type": "array",
