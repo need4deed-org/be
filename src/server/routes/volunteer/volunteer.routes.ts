@@ -12,6 +12,7 @@ import {
 import { EntityManager, FindOptionsOrder, In } from "typeorm";
 import {
   BadRequestError,
+  ConflictError,
   NotFoundError,
   UnauthorizedError,
 } from "../../../config";
@@ -579,13 +580,29 @@ export default async function volunteerRoutes(
 
       const applyProfilePatch = async (manager: EntityManager) => {
         // a concurrent DELETE erases the person's PII; patching after it would write it back
-        const stillExists = await manager.findOne(Volunteer, {
-          select: { id: true },
+        const locked = await manager.findOne(Volunteer, {
+          select: {
+            id: true,
+            ownerAgentId: true,
+            statusEngagement: true,
+            personId: true,
+          },
           where: { id },
           lock: { mode: "pessimistic_write" },
         });
-        if (!stillExists) {
+        if (!locked) {
           throw new NotFoundError(`Volunteer (id=${id}) not found.`);
+        }
+        if (
+          locked.ownerAgentId !== volunteer.ownerAgentId ||
+          (volunteerData?.statusEngagement !== undefined &&
+            locked.statusEngagement !== volunteer.statusEngagement) ||
+          locked.personId !== volunteer.personId
+        ) {
+          throw new ConflictError(
+            `volunteer ${id}`,
+            `Volunteer (id=${id}) changed while saving; reload and retry.`,
+          );
         }
         if (leadFromChanges?.length) {
           await changeVolunteerLeadFrom(
