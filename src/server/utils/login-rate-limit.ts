@@ -68,18 +68,14 @@ function createLoginCap(
 export const createLoginIpCap = () =>
   createLoginCap(LOGIN_IP_MAX, LOGIN_WINDOW_MS, clientIp, "rate-limited-ip");
 
-// each attempt holds a slot until it turns out not to be a wrong password, so parallel guesses can't slip past
+// each attempt holds a slot until it turns out not to be a failed login, so parallel guesses can't slip past
 export function createLoginAccountCap() {
-  const attempts = new Map<string, { count: number; startedAt: number }>();
-
-  const current = (key: string, now: number) => {
-    const window = attempts.get(key);
-    if (window && now - window.startedAt < LOGIN_ACCOUNT_WINDOW_MS) {
-      return window;
-    }
-    attempts.delete(key);
-    return undefined;
-  };
+  type Window = { count: number; startedAt: number };
+  const attempts = new Map<string, Window>();
+  const counted = new WeakMap<
+    FastifyRequest,
+    { key: string; window: Window }
+  >();
 
   const dropExpired = (now: number) => {
     for (const [key, window] of attempts) {
@@ -89,23 +85,31 @@ export function createLoginAccountCap() {
     }
   };
 
+  const touch = (key: string, now: number): Window => {
+    const window = attempts.get(key);
+    attempts.delete(key);
+    if (window && now - window.startedAt < LOGIN_ACCOUNT_WINDOW_MS) {
+      attempts.set(key, window);
+      return window;
+    }
+    if (attempts.size >= LOGIN_MAX_TRACKED) {
+      dropExpired(now);
+    }
+    if (attempts.size >= LOGIN_MAX_TRACKED) {
+      attempts.delete(attempts.keys().next().value!);
+    }
+    const fresh = { count: 0, startedAt: now };
+    attempts.set(key, fresh);
+    return fresh;
+  };
+
   async function check(request: FastifyRequest, reply: FastifyReply) {
     const key = loginEmail(request);
     if (key === undefined) {
       return;
     }
     const now = Date.now();
-    let window = current(key, now);
-    if (!window) {
-      if (attempts.size >= LOGIN_MAX_TRACKED) {
-        dropExpired(now);
-      }
-      if (attempts.size >= LOGIN_MAX_TRACKED) {
-        return;
-      }
-      window = { count: 0, startedAt: now };
-      attempts.set(key, window);
-    }
+    const window = touch(key, now);
     if (window.count >= LOGIN_ACCOUNT_FAILURES_MAX) {
       logger.warn("Login failed: rate-limited-account");
       return reply
@@ -121,13 +125,18 @@ export function createLoginAccountCap() {
         });
     }
     window.count += 1;
+    counted.set(request, { key, window });
   }
 
   function release(request: FastifyRequest): void {
-    const key = loginEmail(request);
-    const window = key === undefined ? undefined : current(key, Date.now());
-    if (window && window.count > 0) {
-      window.count -= 1;
+    const slot = counted.get(request);
+    if (!slot) {
+      return;
+    }
+    counted.delete(request);
+    slot.window.count -= 1;
+    if (slot.window.count <= 0 && attempts.get(slot.key) === slot.window) {
+      attempts.delete(slot.key);
     }
   }
 

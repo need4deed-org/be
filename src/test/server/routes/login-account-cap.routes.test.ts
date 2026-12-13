@@ -82,15 +82,21 @@ describe("Login per-account cap", () => {
     expect(response.json().message).toBe("Rate limit exceeded");
   });
 
-  it("doesn't count successful logins or unknown emails", async () => {
+  it("doesn't count successful logins", async () => {
     const email = await makeUser("regular");
     for (let i = 0; i < 25; i++) {
       expect((await login(email, PASSWORD, i)).statusCode).toBe(200);
     }
-    for (let i = 0; i < 25; i++) {
-      expect(
-        (await login(`nobody-${suffix}@example.com`, "x", i)).statusCode,
-      ).toBe(401);
+  });
+
+  it("answers an unknown email exactly like an existing one, so the cap can't reveal accounts", async () => {
+    const existing = await makeUser("enumerated");
+    const unknown = `nobody-${suffix}@example.com`;
+    for (const email of [existing, unknown]) {
+      for (let i = 0; i < 20; i++) {
+        expect((await login(email, "wrong", i)).statusCode).toBe(401);
+      }
+      expect((await login(email, "wrong", 20)).statusCode).toBe(429);
     }
   });
 
