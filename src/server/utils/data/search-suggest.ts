@@ -97,10 +97,8 @@ async function volunteerQueries(
   request: FastifyRequest,
   search: string,
 ): Promise<ScopedQueries> {
-  const [visibility, need4deedAgentId] = await Promise.all([
-    resolveVolunteerVisibility(request),
-    getNeed4deedAgentId(request),
-  ]);
+  const visibility = await resolveVolunteerVisibility(request);
+  const need4deedAgentId = await getNeed4deedAgentId(request);
   const where = getVolunteerWhere(
     undefined,
     visibility,
@@ -153,10 +151,8 @@ async function volunteerQueries(
 async function opportunityQueries(
   request: FastifyRequest,
 ): Promise<ScopedQueries | null> {
-  const [where, visibility] = await Promise.all([
-    getOpportunityListWhereForCaller(request, {}),
-    resolveCallerMask(request),
-  ]);
+  const visibility = await resolveCallerMask(request);
+  const where = await getOpportunityListWhereForCaller(request, {});
   if (!where) {
     return null;
   }
