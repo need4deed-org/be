@@ -302,6 +302,25 @@ describe("GET /search/suggest", () => {
         await suggestions(maskedCookie, SearchScope.OPPORTUNITY, suffix),
       ).toEqual([]);
     });
+
+    it("hides the name of an NGO a volunteer isn't linked to, as the list masks it", async () => {
+      const data = await suggestions(
+        volunteerCookie,
+        SearchScope.OPPORTUNITY,
+        suffix,
+      );
+      expect(data).toContainEqual(
+        expect.objectContaining({
+          category: SearchSuggestionCategory.NAME,
+          id: opportunity!.id,
+        }),
+      );
+      expect(
+        data.filter(
+          ({ category }) => category === SearchSuggestionCategory.NGO,
+        ),
+      ).toEqual([]);
+    });
   });
 
   describe("agent scope", () => {

@@ -13,9 +13,7 @@ import Agent from "../../data/entity/opportunity/agent.entity";
 import { getDistrictCentroids } from "../../data/utils/get-district";
 import { addAgentTypeServiceTranslations } from "../../server/utils/data/add-agent-type-service-translations";
 import { getDistrictLocationBucket } from "../../server/utils/data/district-map";
-import { getAgentWhere } from "../../server/utils/data/get-agent-where";
-import { isStaffRole } from "../../server/utils/data/is-staff-role";
-import { resolveCallerMask } from "../../server/utils/pii/pre-serialization";
+import { getAgentListWhereForCaller } from "../../server/utils/data/get-agent-where";
 import {
   addToAggregate,
   createDistrictAggregate,
@@ -43,12 +41,10 @@ async function getCallerAgentWhere(
   request: FastifyRequest,
   query: ApiAgentDistrictAggregateQuery,
 ): Promise<FindOptionsWhere<Agent>> {
-  const filter = normalizeAgentFilter(query.filter);
-  const visibility = await resolveCallerMask(request);
-  const where = await getAgentWhere(filter, visibility);
-  if (!isStaffRole(request.authUser?.role)) {
-    where.unclaimed = false;
-  }
+  const { where } = await getAgentListWhereForCaller(
+    request,
+    normalizeAgentFilter(query.filter),
+  );
   return where;
 }
 
