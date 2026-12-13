@@ -3,6 +3,7 @@ import { LangProficiency, LangPurpose } from "need4deed-sdk";
 import {
   Column,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
@@ -11,6 +12,7 @@ import Deal from "../deal.entity";
 import Language from "../profile/language.entity";
 
 @Entity()
+@Index(["dealId", "languageId"])
 export default class DealLanguage {
   constructor(dealLanguage?: Partial<DealLanguage>) {
     if (dealLanguage) {
