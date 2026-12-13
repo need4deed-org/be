@@ -376,10 +376,13 @@ export default async function volunteerRoutes(
       }
 
       const volunteerRepository = fastify.db.volunteerRepository;
-      const volunteer = await volunteerRepository.findOneOrFail({
+      const volunteer = await volunteerRepository.findOne({
         where: { id },
         relations: { ownerAgent: true },
       });
+      if (!volunteer) {
+        throw new NotFoundError(`Volunteer (id=${id}) not found.`);
+      }
       const dealId = volunteer.dealId;
 
       const role = request.authUser?.role;
@@ -575,6 +578,15 @@ export default async function volunteerRoutes(
       }
 
       const applyProfilePatch = async (manager: EntityManager) => {
+        // a concurrent DELETE erases the person's PII; patching after it would write it back
+        const stillExists = await manager.findOne(Volunteer, {
+          select: { id: true },
+          where: { id },
+          lock: { mode: "pessimistic_write" },
+        });
+        if (!stillExists) {
+          throw new NotFoundError(`Volunteer (id=${id}) not found.`);
+        }
         if (leadFromChanges?.length) {
           await changeVolunteerLeadFrom(
             id,
@@ -739,35 +751,29 @@ export default async function volunteerRoutes(
         }
       };
 
-      try {
-        await dataSource.transaction(applyProfilePatch);
-      } catch (error) {
-        logger.error(`Error patching volunteer data (id=${dealId}): ${error}`);
-        throw error;
-      } finally {
-        if (snapshotBefore !== null) {
-          await alertOnChange(
-            async () => snapshotBefore !== (await takeSnapshot()),
-            async () => {
-              if (
-                await isNgoOwnedVolunteer(
-                  volunteerRepository.manager,
-                  volunteer.ownerAgentId,
-                )
-              ) {
-                return;
-              }
-              const editedName = Object.assign(
-                new Person(),
-                ownPerson,
-                personData,
-              ).name;
-              fastify.notify.arrival(
-                getVolunteerSelfEditNotificationText(editedName, id),
-              );
-            },
-          );
-        }
+      await dataSource.transaction(applyProfilePatch);
+      if (snapshotBefore !== null) {
+        await alertOnChange(
+          async () => snapshotBefore !== (await takeSnapshot()),
+          async () => {
+            if (
+              await isNgoOwnedVolunteer(
+                volunteerRepository.manager,
+                volunteer.ownerAgentId,
+              )
+            ) {
+              return;
+            }
+            const editedName = Object.assign(
+              new Person(),
+              ownPerson,
+              personData,
+            ).name;
+            fastify.notify.arrival(
+              getVolunteerSelfEditNotificationText(editedName, id),
+            );
+          },
+        );
       }
 
       if (
@@ -798,11 +804,11 @@ export default async function volunteerRoutes(
         isStaffRole(role),
       );
       if (!data) {
-        throw new Error(`Volunteer (id=${id}) not found after patch.`);
+        logger.warn(`Volunteer (id=${id}) re-read empty after patch`);
       }
       return reply.status(200).send({
         message: `Volunteer (id=${id}) patched.`,
-        data,
+        ...(data ? { data } : {}),
       });
     },
   );
