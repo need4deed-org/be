@@ -7,6 +7,16 @@ import { escapeLikePattern } from "./person-name-ilike";
 const PHONE_LIKE = /^[\d\s+()\-./]+$/;
 const MIN_PHONE_DIGITS = 3;
 
+export const personFullNameSql = (alias: string) =>
+  `CONCAT_WS(' ', NULLIF(${alias}.first_name, ''), NULLIF(${alias}.middle_name, ''), NULLIF(${alias}.last_name, ''))`;
+
+export function searchesPhoneDigits(search: string): boolean {
+  return (
+    PHONE_LIKE.test(search) &&
+    search.replace(/\D/g, "").length >= MIN_PHONE_DIGITS
+  );
+}
+
 type SqlIdFragment = {
   sql: string;
   params: Record<string, unknown>;
@@ -17,11 +27,10 @@ export function getVolunteerSearchFragment(
   visibility: CallerVisibility | null,
 ): SqlIdFragment {
   const digits = search.replace(/\D/g, "");
-  const matchesPhoneDigits =
-    PHONE_LIKE.test(search) && digits.length >= MIN_PHONE_DIGITS;
+  const matchesPhoneDigits = searchesPhoneDigits(search);
 
   const personMatch = [
-    "CONCAT_WS(' ', NULLIF(p.first_name, ''), NULLIF(p.middle_name, ''), NULLIF(p.last_name, '')) ILIKE :searchPattern",
+    `${personFullNameSql("p")} ILIKE :searchPattern`,
     "p.email ILIKE :searchPattern",
     "p.phone ILIKE :searchPattern",
     ...(matchesPhoneDigits
