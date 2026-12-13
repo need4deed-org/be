@@ -3,6 +3,7 @@ import {
   AgentMembershipStatus,
   AgentRoleType,
   AgentVolunteerSearchType,
+  LangPurpose,
   OpportunityLegacyType,
   UserRole,
 } from "need4deed-sdk";
@@ -150,6 +151,7 @@ describe("POST /opportunity resolves activities/skills/languages by id", () => {
   let skill: Skill;
   let language: Language;
   let createdOpportunityId: number;
+  let createdWithMainId: number | undefined;
 
   beforeAll(async () => {
     fastify = await createServer();
@@ -202,6 +204,9 @@ describe("POST /opportunity resolves activities/skills/languages by id", () => {
   });
 
   afterAll(async () => {
+    if (createdWithMainId) {
+      await fastify.db.opportunityRepository.delete({ id: createdWithMainId });
+    }
     if (createdOpportunityId) {
       await fastify.db.opportunityRepository.delete({
         id: createdOpportunityId,
@@ -265,6 +270,52 @@ describe("POST /opportunity resolves activities/skills/languages by id", () => {
     expect(saved.deal.dealLanguage.map((dl) => dl.language.id)).toEqual([
       language.id,
     ]);
+  });
+
+  it("saves mainLanguageIds as general and languageIds as recipient, once per purpose", async () => {
+    const german = await fastify.db.languageRepository.findOneByOrFail({
+      isoCode: "de",
+    });
+    const arrival = vi
+      .spyOn(fastify.notify, "arrival")
+      .mockResolvedValue(undefined);
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/opportunity/",
+      cookies: { [accessCookieName]: coordinatorCookie },
+      payload: {
+        title: `Test Opportunity main ${suffix}`,
+        opportunity_type: OpportunityLegacyType.VOLUNTEERING,
+        volunteers_number: 1,
+        category: "",
+        category_id: "",
+        language: "en",
+        agent_id: agent.id,
+        activityIds: [],
+        skillIds: [],
+        mainLanguageIds: [german.id],
+        languageIds: [german.id, language.id],
+      },
+    });
+    arrival.mockRestore();
+
+    expect(res.statusCode, res.body).toBe(201);
+    createdWithMainId = res.json().data.id;
+    const saved = await getRepository(dataSource, Opportunity).findOneOrFail({
+      where: { id: createdWithMainId },
+      relations: ["deal.dealLanguage"],
+    });
+    expect(
+      saved.deal.dealLanguage
+        .map(({ languageId, purpose }) => `${languageId}:${purpose}`)
+        .sort(),
+    ).toEqual(
+      [
+        `${german.id}:${LangPurpose.GENERAL}`,
+        `${german.id}:${LangPurpose.RECIPIENT}`,
+        `${language.id}:${LangPurpose.RECIPIENT}`,
+      ].sort(),
+    );
   });
 });
 

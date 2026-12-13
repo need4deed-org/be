@@ -63,15 +63,22 @@ export async function dealParserOpportunityCreate(
     "skill",
   );
 
-  const languageIds = toIds(formData.languageIds);
+  const recipientIds = toIds(formData.languageIds);
+  const mainIds = toIds(formData.mainLanguageIds);
   let dealLanguage: DealLanguage[] = [];
-  if (languageIds.length) {
+  if (recipientIds.length || mainIds.length) {
     const languageRepository = getRepository(dataSource, Language);
-    const languages = await languageRepository.findBy({ id: In(languageIds) });
-    dealLanguage = languages.map(
-      (language) =>
-        new DealLanguage({ language, purpose: LangPurpose.RECIPIENT }),
-    );
+    const languages = await languageRepository.findBy({
+      id: In([...new Set([...mainIds, ...recipientIds])]),
+    });
+    const withPurpose = (ids: number[], purpose: LangPurpose) =>
+      languages
+        .filter(({ id }) => ids.includes(id))
+        .map((language) => new DealLanguage({ language, purpose }));
+    dealLanguage = [
+      ...withPurpose(mainIds, LangPurpose.GENERAL),
+      ...withPurpose(recipientIds, LangPurpose.RECIPIENT),
+    ];
   }
 
   const dealDistrict = await resolveByIds(
