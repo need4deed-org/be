@@ -17,6 +17,7 @@ import Skill from "../../data/entity/profile/skill.entity";
 import { DealType } from "../../data/types";
 import { getPostcode, getRRULE, getStartEnd } from "../../data/utils";
 import { getProfileEntityByTitle, getTimeslot } from "../../server/utils";
+import { uniqueDealLanguages } from "./utils";
 
 export async function dealParser(formData: VolunteerFormData): Promise<Deal> {
   const postcode = await getPostcode(String(formData.postcode));
@@ -114,7 +115,7 @@ export async function dealParser(formData: VolunteerFormData): Promise<Deal> {
     type,
     dealActivity,
     dealSkill,
-    dealLanguage,
+    dealLanguage: uniqueDealLanguages(dealLanguage),
     dealTimeslot,
     dealDistrict,
     postcode,

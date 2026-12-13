@@ -17,6 +17,7 @@ import { DealType } from "../../data/types";
 import { getPostcode } from "../../data/utils";
 import { getLanguageTitle, getProfileEntityByTitle } from "../../server/utils";
 import { buildDealTimeslots } from "./build-deal-timeslots";
+import { uniqueDealLanguages } from "./utils";
 
 export async function dealParserOpportunity(
   formData: OpportunityLegacyFormData,
@@ -103,7 +104,7 @@ export async function dealParserOpportunity(
     type,
     dealActivity,
     dealSkill,
-    dealLanguage,
+    dealLanguage: uniqueDealLanguages(dealLanguage),
     dealTimeslot,
     dealDistrict,
     postcode,

@@ -271,6 +271,20 @@ export function formatScheduleLocalized(
   };
 }
 
+export function uniqueDealLanguages(
+  dealLanguage: DealLanguage[],
+): DealLanguage[] {
+  const seen = new Set<string>();
+  return dealLanguage.filter((item) => {
+    const key = `${item.language?.id ?? item.languageId}:${item.purpose ?? ""}`;
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+}
+
 export function getLanguages(dealLanguage: DealLanguage[]) {
   return dealLanguage?.map((pl) => ({
     id: pl.language.id,
