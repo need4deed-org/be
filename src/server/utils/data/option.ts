@@ -2,6 +2,7 @@ import {
   ApiOptionLists,
   EntityTableName,
   Lang,
+  LangPurpose,
   OptionItem,
 } from "need4deed-sdk";
 import { DataSource, FindOptionsWhere, In } from "typeorm";
@@ -198,12 +199,17 @@ export async function updateOptionList<
         await m2mRepository.delete(currentList.map(({ id }) => id));
       }
 
-      const seen = new Set<L["id"]>();
+      const itemKey = (item: L) =>
+        listName === "language"
+          ? `${item.id}:${(item as unknown as { purpose?: string }).purpose ?? LangPurpose.GENERAL}`
+          : `${item.id}`;
+      const seen = new Set<string>();
       const uniqueList = list.filter((item) => {
-        if (seen.has(item.id)) {
+        const key = itemKey(item);
+        if (seen.has(key)) {
           return false;
         }
-        seen.add(item.id);
+        seen.add(key);
         return true;
       });
 
