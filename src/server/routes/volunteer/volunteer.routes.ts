@@ -575,6 +575,15 @@ export default async function volunteerRoutes(
       }
 
       const applyProfilePatch = async (manager: EntityManager) => {
+        // a concurrent DELETE erases the person's PII; patching after it would write it back
+        const stillExists = await manager.findOne(Volunteer, {
+          select: { id: true },
+          where: { id },
+          lock: { mode: "pessimistic_write" },
+        });
+        if (!stillExists) {
+          throw new NotFoundError(`Volunteer (id=${id}) not found.`);
+        }
         if (leadFromChanges?.length) {
           await changeVolunteerLeadFrom(
             id,
@@ -797,6 +806,9 @@ export default async function volunteerRoutes(
         await resolveCommentReadScope(request),
         isStaffRole(role),
       );
+      if (!data) {
+        logger.warn(`Volunteer (id=${id}) re-read empty after patch`);
+      }
       return reply.status(200).send({
         message: `Volunteer (id=${id}) patched.`,
         ...(data ? { data } : {}),

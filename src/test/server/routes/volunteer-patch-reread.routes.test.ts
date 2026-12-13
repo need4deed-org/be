@@ -3,6 +3,7 @@ import { OpportunityType, UserRole } from "need4deed-sdk";
 import { In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accessCookieName } from "../../../config/constants";
+import { dataSource } from "../../../data/data-source";
 import Deal from "../../../data/entity/deal.entity";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
@@ -36,30 +37,47 @@ describe("PATCH /volunteer/:id when the re-read comes back empty", () => {
   let fastify: FastifyInstance;
   const suffix = randomNumericSuffix();
   const personIds: number[] = [];
-  let dealId: number;
-  let volunteer: Volunteer;
+  const dealIds: number[] = [];
+  const volunteerIds: number[] = [];
   let cookie: string;
+
+  async function makeVolunteer(firstName: string) {
+    const person = await fastify.db.personRepository.save(
+      new Person({
+        firstName,
+        lastName: `Reread${suffix}`,
+        email: `reread-${firstName.toLowerCase()}-${suffix}@test.need4deed.org`,
+      }),
+    );
+    personIds.push(person.id);
+    const postcode = await firstSeeded(fastify.db.postcodeRepository);
+    const deal = await fastify.db.dealRepository.save(
+      new Deal({ type: DealType.VOLUNTEER, postcodeId: postcode.id }),
+    );
+    dealIds.push(deal.id);
+    const volunteer = await fastify.db.volunteerRepository.save(
+      new Volunteer({ dealId: deal.id, personId: person.id }),
+    );
+    volunteerIds.push(volunteer.id);
+    return volunteer;
+  }
+
+  const patch = (volunteerId: number, payload: object) =>
+    fastify.inject({
+      method: "PATCH",
+      url: `/volunteer/${volunteerId}`,
+      cookies: { [accessCookieName]: cookie },
+      payload,
+    });
 
   beforeAll(async () => {
     fastify = await createServer();
     await fastify.ready();
 
-    const volunteerPerson = await fastify.db.personRepository.save(
-      new Person({ firstName: "Volunteer", lastName: `Reread${suffix}` }),
-    );
     const coordinatorPerson = await fastify.db.personRepository.save(
       new Person({ firstName: "Coordinator", lastName: `Reread${suffix}` }),
     );
-    personIds.push(volunteerPerson.id, coordinatorPerson.id);
-
-    const postcode = await firstSeeded(fastify.db.postcodeRepository);
-    const deal = await fastify.db.dealRepository.save(
-      new Deal({ type: DealType.VOLUNTEER, postcodeId: postcode.id }),
-    );
-    dealId = deal.id;
-    volunteer = await fastify.db.volunteerRepository.save(
-      new Volunteer({ dealId, personId: volunteerPerson.id }),
-    );
+    personIds.push(coordinatorPerson.id);
 
     const email = `volunteer-reread-${suffix}@test.need4deed.org`;
     await fastify.db.userRepository.save(
@@ -80,21 +98,19 @@ describe("PATCH /volunteer/:id when the re-read comes back empty", () => {
   });
 
   afterAll(async () => {
-    await fastify.db.volunteerRepository.delete({ id: volunteer.id });
-    await fastify.db.dealRepository.delete({ id: dealId });
+    await fastify.db.volunteerRepository.delete({ id: In(volunteerIds) });
+    await fastify.db.dealRepository.delete({ id: In(dealIds) });
     await fastify.db.userRepository.delete({ personId: In(personIds) });
     await fastify.db.personRepository.delete({ id: In(personIds) });
     await fastify.close();
   });
 
   it("answers 200 without data, since the patch is already saved", async () => {
+    const volunteer = await makeVolunteer("Saved");
     emptyReread.on = true;
     try {
-      const res = await fastify.inject({
-        method: "PATCH",
-        url: `/volunteer/${volunteer.id}`,
-        cookies: { [accessCookieName]: cookie },
-        payload: { statusTypes: [OpportunityType.EVENTS] },
+      const res = await patch(volunteer.id, {
+        statusTypes: [OpportunityType.EVENTS],
       });
 
       expect(res.statusCode, res.body).toBe(200);
@@ -112,4 +128,48 @@ describe("PATCH /volunteer/:id when the re-read comes back empty", () => {
     });
     expect(res.json().data.statusTypes).toEqual([OpportunityType.EVENTS]);
   });
+
+  it("waits for a concurrent delete and answers 404 without writing the person back", async () => {
+    const volunteer = await makeVolunteer("Erased");
+    const deletion = dataSource.createQueryRunner();
+    await deletion.connect();
+    await deletion.startTransaction();
+    try {
+      await deletion.manager.delete(Volunteer, { id: volunteer.id });
+
+      const pending = Promise.resolve(
+        patch(volunteer.id, {
+          person: {
+            id: volunteer.personId,
+            firstName: "Restored",
+            email: `reread-erased-${suffix}@test.need4deed.org`,
+          },
+        }),
+      );
+      await vi.waitFor(
+        async () => {
+          const [{ waiting }] = await dataSource.query(
+            `SELECT count(*)::int AS waiting FROM pg_stat_activity
+              WHERE wait_event_type = 'Lock' AND datname = current_database()`,
+          );
+          expect(waiting).toBeGreaterThan(0);
+        },
+        { timeout: 5000, interval: 50 },
+      );
+      await deletion.commitTransaction();
+
+      const res = await pending;
+      expect(res.statusCode, res.body).toBe(404);
+    } finally {
+      if (deletion.isTransactionActive) {
+        await deletion.rollbackTransaction();
+      }
+      await deletion.release();
+    }
+
+    const person = await fastify.db.personRepository.findOneByOrFail({
+      id: volunteer.personId,
+    });
+    expect(person.firstName).toBe("Erased");
+  }, 20000);
 });
