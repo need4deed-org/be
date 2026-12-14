@@ -119,6 +119,22 @@ describe("admin account actions", () => {
     expect(response.statusCode).toBe(403);
   });
 
+  it("answers 400 for a non-numeric user id", async () => {
+    const response = await send("GET", "/user/abc");
+
+    expect(response.statusCode).toBe(400);
+  });
+
+  it("answers 404 NotFoundError for an unknown user id", async () => {
+    const response = await send("GET", "/user/999999999");
+
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({
+      error: "NotFoundError",
+      message: "User id:999999999 not found.",
+    });
+  });
+
   it("deactivates an account and ends its sessions", async () => {
     const target = await createAccount(UserRole.COORDINATOR);
     await login(target);

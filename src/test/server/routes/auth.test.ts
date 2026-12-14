@@ -136,8 +136,8 @@ describe("POST /auth/reset-password", () => {
       payload: { token: nonResetToken, newPassword: "newpass123456" },
     });
 
-    // Since 400 can also be returned for other reasons, check message
     expect(response.json()).toEqual({
+      error: "BadRequestError",
       message: "Invalid reset token.",
     });
     expect(response.statusCode).toBe(400);
@@ -156,8 +156,8 @@ describe("POST /auth/reset-password", () => {
       payload: { token: nonResetToken, newPassword: "newpass123456" },
     });
 
-    // Since 400 can also be returned for other reasons, check message
     expect(response.json()).toEqual({
+      error: "BadRequestError",
       message: "Invalid reset token.",
     });
     expect(response.statusCode).toBe(400);
@@ -170,8 +170,8 @@ describe("POST /auth/reset-password", () => {
       payload: { token: "not-a-valid-jwt", newPassword: "newpass123456" },
     });
 
-    // Since 400 can also be returned for other reasons, check message
     expect(response.json()).toEqual({
+      error: "BadRequestError",
       message: "Invalid reset token.",
     });
     expect(response.statusCode).toBe(400);
@@ -257,8 +257,8 @@ describe("POST /auth/password-change", () => {
       payload: { password: "wrongpass", newPassword: "newpass123456" },
     });
 
-    // Since 400 can also be returned for other reasons, check message
     expect(response.json()).toEqual({
+      error: "BadRequestError",
       message: "Current password is incorrect.",
     });
     expect(response.statusCode).toBe(400);

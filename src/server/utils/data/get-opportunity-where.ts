@@ -23,6 +23,7 @@ import {
 import { commentMatch } from "./comment-search-sql";
 import { normalizeStringArrayInput } from "./common";
 import { dealIdIn } from "./get-availability-deal-ids";
+import { STAFF_ROLES } from "./is-staff-role";
 import { dealOptionMatch } from "./option-search-sql";
 import { parseDateOnly } from "./parse-date-only";
 import { escapeLikePattern } from "./person-name-ilike";
@@ -80,26 +81,36 @@ export function getSearchBranches(
 }
 
 const getProfileSearchSql =
-  (searchComments: boolean) => (alias: string) => `${alias} IN (
+  (searchComments: boolean | number[]) => (alias: string) => {
+    const commentClause =
+      searchComments === true
+        ? `
+      OR ${commentMatch(EntityTableName.OPPORTUNITY, "op.id")}`
+        : Array.isArray(searchComments) && searchComments.length > 0
+          ? `
+      OR (op.agent_id = ANY(:commentSearchAgentIds) AND ${commentMatch(EntityTableName.OPPORTUNITY, "op.id", { excludeStaffAuthors: true })})`
+          : "";
+    return `${alias} IN (
   SELECT op.id FROM opportunity op
    WHERE EXISTS (SELECT 1 FROM agent a WHERE a.id = op.agent_id AND a.title ILIKE :searchPattern)
       OR EXISTS (SELECT 1 FROM district d WHERE d.id = op.district_id AND d.title ILIKE :searchPattern)
       OR ${dealOptionMatch("op.deal_id", "deal_district", "district")}
       OR ${dealOptionMatch("op.deal_id", "deal_language", "language")}
       OR ${dealOptionMatch("op.deal_id", "deal_skill", "skill")}
-      OR ${dealOptionMatch("op.deal_id", "deal_activity", "activity")}${
-        searchComments
-          ? `
-      OR ${commentMatch(EntityTableName.OPPORTUNITY, "op.id")}`
-          : ""
-      })`;
+      OR ${dealOptionMatch("op.deal_id", "deal_activity", "activity")}${commentClause})`;
+  };
 
 function getProfileSearchBranch(
   pattern: string,
-  searchComments: boolean,
+  searchComments: boolean | number[],
 ): FindOptionsWhere<Opportunity> {
+  const params: Record<string, unknown> = { searchPattern: pattern };
+  if (Array.isArray(searchComments) && searchComments.length > 0) {
+    params.commentSearchAgentIds = searchComments;
+    params.commentSearchStaffRoles = [...STAFF_ROLES];
+  }
   return {
-    id: Raw(getProfileSearchSql(searchComments), { searchPattern: pattern }),
+    id: Raw(getProfileSearchSql(searchComments), params),
   };
 }
 
@@ -192,7 +203,7 @@ export function getOpportunityWhere(
   appointment?: OpportunityAppointmentFilter,
   searchLanguageId?: number,
   availabilityDealIds: number[] | null = null,
-  searchComments = false,
+  searchComments: boolean | number[] = false,
 ): FindOptionsWhere<Opportunity> | FindOptionsWhere<Opportunity>[] {
   const dealFilter = getDealWhere(filter);
 

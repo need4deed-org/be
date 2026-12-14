@@ -37,6 +37,10 @@ export const opportunityCreateBodySchema = {
     category: { type: "string" },
     category_id: { type: ["integer", "string"], minimum: 1 },
     languageIds: { type: "array", items: { type: "integer", minimum: 1 } },
+    mainLanguageIds: {
+      type: "array",
+      items: { type: "integer", minimum: 1 },
+    },
     activityIds: { type: "array", items: { type: "integer", minimum: 1 } },
     skillIds: { type: "array", items: { type: "integer", minimum: 1 } },
     districtIds: { type: "array", items: { type: "integer", minimum: 1 } },

@@ -4,11 +4,13 @@ import {
   FastifyPluginOptions,
 } from "fastify";
 import {
+  AgentRoleType,
   ApiAgentMembershipSummary,
   ApiCoordinatorInvitePost,
   ApiCoordinatorInviteResponse,
   ApiCoordinatorRegisterWithInvite,
   ApiGroupMembershipSummary,
+  ApiOrganizationMembershipSummary,
   ApiUserGet,
   ApiUserPost,
   ApiUserPostReply,
@@ -87,6 +89,7 @@ import { deactivateVolunteerProfile } from "../utils/data/deactivate-volunteer-p
 import { notErasedEmail } from "../utils/data/erase-person-pii";
 import { getActiveAgentMemberships } from "../utils/data/get-agent-memberships";
 import { pickRepresentativeMembership } from "../utils/data/get-agent-person-representative";
+import { getActiveOrganizationMemberships } from "../utils/data/get-organization-memberships";
 import { getVolunteerIdByPersonId } from "../utils/data/get-volunteer-id-by-person-id";
 import { getGroupMemberships } from "../utils/data/group-memberships";
 import { isAgentDomainAllowed } from "../utils/data/is-agent-domain-allowed";
@@ -101,6 +104,22 @@ import {
   excludeHiddenVolunteerUsers,
   isPersonHiddenFromStaff,
 } from "../utils/pii/volunteer-visibility";
+
+const ORGANIZATION_ROLE_PRECEDENCE: readonly AgentRoleType[] = [
+  AgentRoleType.MANAGER,
+  AgentRoleType.VOLUNTEER_COORDINATOR,
+  AgentRoleType.PROJECT_COORDINATOR,
+  AgentRoleType.SOCIAL_WORKER,
+  AgentRoleType.PSYCHOLOGIST,
+  AgentRoleType.PROJECT_STAFF,
+  AgentRoleType.CHILDCARE_WORKER,
+  AgentRoleType.OTHER,
+];
+
+function organizationRoleRank(role: AgentRoleType): number {
+  const index = ORGANIZATION_ROLE_PRECEDENCE.indexOf(role);
+  return index === -1 ? ORGANIZATION_ROLE_PRECEDENCE.length : index;
+}
 
 export default async function userRoutes(
   fastify: FastifyInstance,
@@ -198,6 +217,7 @@ export default async function userRoutes(
     "/:id",
     {
       schema: {
+        params: idParamSchema,
         response: {
           200: {
             type: "object",
@@ -213,32 +233,25 @@ export default async function userRoutes(
       onRequest: [fastify.authenticate({ allowSelf: true })],
     },
     async (request, reply) => {
-      const userId = (request.params as { id: string }).id;
-      try {
-        const userRepository = fastify.db.userRepository;
-        const user = await userRepository.findOne({
-          where: { id: parseInt(userId) },
-        });
+      const userId = (request.params as ParamsId).id;
+      const userRepository = fastify.db.userRepository;
+      const user = await userRepository.findOne({
+        where: { id: userId },
+      });
 
-        if (
-          !user ||
-          (user.id !== request.authUser?.id &&
-            user.role === UserRole.VOLUNTEER &&
-            user.personId &&
-            (await isPersonHiddenFromStaff(request, user.personId)))
-        ) {
-          return reply
-            .status(404)
-            .send({ message: `User id:${userId} not found.` });
-        }
-
-        return reply
-          .status(200)
-          .send({ message: `Details for account id:${userId}`, data: user });
-      } catch (error) {
-        logger.error(`Error fetching user: ${error}`);
-        return reply.status(500).send({ message: "Internal server error." });
+      if (
+        !user ||
+        (user.id !== request.authUser?.id &&
+          user.role === UserRole.VOLUNTEER &&
+          user.personId &&
+          (await isPersonHiddenFromStaff(request, user.personId)))
+      ) {
+        throw new NotFoundError(`User id:${userId} not found.`);
       }
+
+      return reply
+        .status(200)
+        .send({ message: `Details for account id:${userId}`, data: user });
     },
   );
 
@@ -320,60 +333,74 @@ export default async function userRoutes(
     },
     async (request, reply) => {
       const userRepository = fastify.db.userRepository;
-      if (!userRepository) {
-        logger.error("userRepository is not initialized!");
-        return reply.status(500).send({ message: "Internal Server Error." });
+
+      const user = await userRepository.findOne({
+        where: { id: request.authUser!.id },
+        relations: ["person"],
+      });
+
+      if (!user) {
+        throw new NotFoundError("User not found.");
       }
 
-      try {
-        const user = await userRepository.findOne({
-          where: { id: request.authUser!.id },
-          relations: ["person"],
-        });
+      let agentId: number | undefined;
+      let agentMemberships: ApiAgentMembershipSummary[] | undefined;
+      let organizationMemberships:
+        | ApiOrganizationMembershipSummary[]
+        | undefined;
+      let groupMemberships: ApiGroupMembershipSummary[] | undefined;
+      if (user.role === UserRole.AGENT && user.personId) {
+        const [memberships, orgMemberships, groups] = await Promise.all([
+          getActiveAgentMemberships(user.personId),
+          getActiveOrganizationMemberships(user.personId),
+          getGroupMemberships(userRepository.manager, user.personId),
+        ]);
+        groupMemberships = groups;
+        agentId = pickRepresentativeMembership(memberships)?.agentId;
 
-        if (!user) {
-          return reply.status(404).send({ message: "User not found." });
-        }
-
-        let agentId: number | undefined;
-        let agentMemberships: ApiAgentMembershipSummary[] | undefined;
-        let groupMemberships: ApiGroupMembershipSummary[] | undefined;
-        if (user.role === UserRole.AGENT && user.personId) {
-          groupMemberships = await getGroupMemberships(
-            userRepository.manager,
-            user.personId,
-          );
-          const memberships = await getActiveAgentMemberships(user.personId);
-          agentId = pickRepresentativeMembership(memberships)?.agentId;
-
-          const membershipsByAgentId = new Map(
-            memberships.map((m) => [
-              m.agentId,
-              { agentId: m.agentId, agentTitle: m.agent?.title ?? "" },
-            ]),
-          );
-          agentMemberships = Array.from(membershipsByAgentId.values());
-        }
-
-        let volunteerId: number | undefined;
-        if (user.role === UserRole.VOLUNTEER && user.personId) {
-          volunteerId = await getVolunteerIdByPersonId(user.personId);
-        }
-
-        const payload = serializeUserToMeDTO(
-          user,
-          agentId,
-          agentMemberships,
-          volunteerId,
-          groupMemberships,
+        const membershipsByAgentId = new Map(
+          memberships.map((m) => [
+            m.agentId,
+            { agentId: m.agentId, agentTitle: m.agent?.title ?? "" },
+          ]),
         );
-        return reply
-          .status(200)
-          .send({ message: "Logged in User", data: payload });
-      } catch (error) {
-        logger.error(`Error fetching user: ${error}`);
-        return reply.status(500).send({ message: "Internal server error." });
+        agentMemberships = Array.from(membershipsByAgentId.values());
+        const orgMembershipsByOrgId = new Map<
+          number,
+          ApiOrganizationMembershipSummary
+        >();
+        for (const m of orgMemberships) {
+          const existing = orgMembershipsByOrgId.get(m.organizationId);
+          if (
+            !existing ||
+            organizationRoleRank(m.role) < organizationRoleRank(existing.role)
+          ) {
+            orgMembershipsByOrgId.set(m.organizationId, {
+              organizationId: m.organizationId,
+              organizationTitle: m.organization?.title ?? "",
+              role: m.role,
+            });
+          }
+        }
+        organizationMemberships = Array.from(orgMembershipsByOrgId.values());
       }
+
+      let volunteerId: number | undefined;
+      if (user.role === UserRole.VOLUNTEER && user.personId) {
+        volunteerId = await getVolunteerIdByPersonId(user.personId);
+      }
+
+      const payload = serializeUserToMeDTO(
+        user,
+        agentId,
+        agentMemberships,
+        volunteerId,
+        organizationMemberships,
+        groupMemberships,
+      );
+      return reply
+        .status(200)
+        .send({ message: "Logged in User", data: payload });
     },
   );
 
@@ -405,15 +432,9 @@ export default async function userRoutes(
       const token = request.body.token;
 
       const userRepository = fastify.db.userRepository;
-      if (!userRepository) {
-        logger.error("userRepository is not initialized!");
-        return reply.status(500).send({ message: "Internal Server Error." });
-      }
 
       if (!token) {
-        return reply
-          .status(400)
-          .send({ message: "Token is required for email verification." });
+        throw new BadRequestError("Token is required for email verification.");
       }
 
       let decodedToken: {
@@ -426,13 +447,13 @@ export default async function userRoutes(
         decodedToken = await fastify.jwt.verify(token);
       } catch (error) {
         logger.error(`JWT verification failed: ${error}`);
-        return reply.status(400).send({ message: "Invalid or expired token." });
+        throw new BadRequestError("Invalid or expired token.");
       }
 
       const email = decodedToken?.email;
 
       if (!email || decodedToken.type !== "verify") {
-        return reply.status(400).send({ message: "Invalid token format." });
+        throw new BadRequestError("Invalid token format.");
       }
 
       // a reclaimed email's new User must not be activated by the old User's link
@@ -588,8 +609,7 @@ export default async function userRoutes(
         },
       );
       if (result.status === "error") {
-        return reply.status(400).send({
-          message: "Validation failed for newUser data",
+        throw new BadRequestError("Validation failed for newUser data", {
           errors: result.errors,
         });
       }
@@ -672,8 +692,7 @@ export default async function userRoutes(
         personData.id,
       );
       if (result.status === "error") {
-        return reply.status(400).send({
-          message: "Validation failed for newUser data",
+        throw new BadRequestError("Validation failed for newUser data", {
           errors: result.errors,
         });
       }
@@ -780,8 +799,7 @@ export default async function userRoutes(
           }),
       );
       if (result.status === "error") {
-        return reply.status(400).send({
-          message: "Validation failed for newUser data",
+        throw new BadRequestError("Validation failed for newUser data", {
           errors: result.errors,
         });
       }

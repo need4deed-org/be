@@ -150,8 +150,10 @@ async function findLinkedAgents(
     .filter(({ id }) => !maskContext || maskContext.agentIds.has(id));
 }
 
+export const mockDocumentUrl = `${CDNBaseUrl}/dev/test_pdf.pdf`;
+
 export function getDocumentUrl(_s3Key: string, volunteerId = 1): string {
-  return `${process.env.MOCK_VOLUNTEER_DOC_S3_UPLOAD_URL}/volunteer/${volunteerId}/doc/download?url=${encodeURIComponent(`${CDNBaseUrl}/dev/test_pdf.pdf`)}`;
+  return `${process.env.MOCK_VOLUNTEER_DOC_S3_UPLOAD_URL}/volunteer/${volunteerId}/doc/download?url=${encodeURIComponent(mockDocumentUrl)}`;
 }
 
 export async function getVolunteerDocuments(

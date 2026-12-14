@@ -3,6 +3,7 @@ import {
   EntityTableName,
   LangPurpose,
   OpportunityLegacyFormData,
+  OpportunityLegacyType,
 } from "need4deed-sdk";
 import Deal from "../../data/entity/deal.entity";
 import District from "../../data/entity/location/district.entity";
@@ -17,6 +18,7 @@ import { DealType } from "../../data/types";
 import { getPostcode } from "../../data/utils";
 import { getLanguageTitle, getProfileEntityByTitle } from "../../server/utils";
 import { buildDealTimeslots } from "./build-deal-timeslots";
+import { uniqueDealLanguages } from "./utils";
 
 export async function dealParserOpportunity(
   formData: OpportunityLegacyFormData,
@@ -57,7 +59,13 @@ export async function dealParserOpportunity(
 
   const opportunityLanguages: ApiLanguage[] = (await Promise.all(
     (formData.languages || [])
-      .map((l) => ({ isoCode: l, purpose: LangPurpose.RECIPIENT }))
+      .map((l) => ({
+        isoCode: l,
+        purpose:
+          formData.opportunity_type === OpportunityLegacyType.ACCOMPANYING
+            ? LangPurpose.RECIPIENT
+            : LangPurpose.GENERAL,
+      }))
       .map(async ({ isoCode, purpose }) => ({
         title: await getLanguageTitle(isoCode),
         purpose,
@@ -74,6 +82,7 @@ export async function dealParserOpportunity(
 
     if (profileEntity) {
       profileEntity.proficiency = opportunityLanguage.proficiency;
+      profileEntity.purpose = opportunityLanguage.purpose;
       dealLanguage.push(profileEntity);
     }
   }
@@ -103,7 +112,7 @@ export async function dealParserOpportunity(
     type,
     dealActivity,
     dealSkill,
-    dealLanguage,
+    dealLanguage: uniqueDealLanguages(dealLanguage),
     dealTimeslot,
     dealDistrict,
     postcode,

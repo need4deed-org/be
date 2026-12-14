@@ -1,3 +1,4 @@
+import { AgentRoleType } from "need4deed-sdk";
 import { describe, expect, it } from "vitest";
 import { serializeUserToMeDTO } from "../../../services/dto/dto-user";
 
@@ -106,6 +107,36 @@ describe("serializeUserToMeDTO", () => {
 
     const result = serializeUserToMeDTO(user as any, 1);
     expect(result.agentMemberships).toBeUndefined();
+    expect(result.organizationMemberships).toBeUndefined();
+  });
+
+  it("includes organizationMemberships in the result when provided", () => {
+    const user = {
+      id: 8,
+      personId: 14,
+      email: "traeger@example.com",
+      isActive: true,
+      role: "agent",
+      language: "en",
+      timezone: "CET",
+      person: { firstName: "Tr", name: "Tr Manager", avatarUrl: "" },
+    };
+
+    const organizationMemberships = [
+      {
+        organizationId: 5,
+        organizationTitle: "Club Dialog",
+        role: AgentRoleType.MANAGER,
+      },
+    ];
+    const result = serializeUserToMeDTO(
+      user as any,
+      undefined,
+      [],
+      undefined,
+      organizationMemberships,
+    );
+    expect(result.organizationMemberships).toEqual(organizationMemberships);
   });
 
   it("omits agentId when not provided", () => {

@@ -1,4 +1,3 @@
-import { Readable } from "stream";
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import {
   ApiVolunteerApplicationEmailPost,
@@ -10,7 +9,8 @@ import {
 import { Raw } from "typeorm";
 import {
   BadRequestError,
-  CDNBaseUrl,
+  cdnFetchTimeoutMs,
+  CdnUnavailableError,
   cgcApplicationResendGuardMs,
   ConflictError,
   EmailNotSentError,
@@ -19,13 +19,14 @@ import {
 } from "../../../config";
 import Communication from "../../../data/entity/communication.entity";
 import Document from "../../../data/entity/document.entity";
+import { fetchFileFromUrl } from "../../../data/utils";
 import logger from "../../../logger";
 import {
   AttachmentUnavailableError,
   EmailSendError,
   SuspendedEmailError,
 } from "../../../services/notify";
-import { errorSummary, tryCatch } from "../../../services/utils";
+import { errorSummary } from "../../../services/utils";
 import {
   idParamSchema,
   idTypeParamSchema,
@@ -37,8 +38,8 @@ import {
   volunteerDocSchemaUploadMeta,
 } from "../../schema";
 import {
-  getDocumentUrl,
   getVolunteerDocuments,
+  mockDocumentUrl,
   runWithAdvisoryLock,
 } from "../../utils";
 import {
@@ -185,68 +186,27 @@ export default async function volunteerDocRoutes(
     },
   );
 
-  fastify.get<{ Params: { id: number }; Querystring: { url: string } }>(
+  fastify.get<{ Params: { id: number } }>(
     "/download",
     {
       schema: {
         params: idParamSchema,
-        querystring: {
-          type: "object",
-          properties: { url: { type: "string" } },
-          required: ["url"],
-        },
       },
     },
     async (request, reply) => {
-      const { id } = request.params;
-      await assertCanReadVolunteerSection(request, id);
-      const { url } = request.query;
-      let parsedUrl: URL;
-      try {
-        parsedUrl = new URL(url);
-      } catch {
-        throw new BadRequestError("Invalid document URL.");
-      }
-      if (parsedUrl.origin !== new URL(CDNBaseUrl).origin) {
-        throw new BadRequestError("Invalid document URL.");
-      }
-      const docs = await fastify.db.documentRepository.find({
-        select: { id: true, s3Key: true },
-        where: { volunteerId: id },
+      await assertCanReadVolunteerSection(request, request.params.id);
+      const pdf = await fetchFileFromUrl(
+        mockDocumentUrl,
+        cdnFetchTimeoutMs,
+      ).catch((error) => {
+        logger.error(`Mock document fetch failed: ${errorSummary(error)}`);
+        throw new CdnUnavailableError();
       });
-      const ownsUrl = docs.some(
-        (doc) =>
-          new URL(
-            getDocumentUrl(doc.s3Key, id),
-            "http://localhost",
-          ).searchParams.get("url") === url,
-      );
-      if (!ownsUrl) {
-        throw new NotFoundError(`Document for volunteer ${id} not found.`);
-      }
-      const fileName = "test_pdf.pdf";
 
-      const [urlObj, error] = await tryCatch(
-        fetch(parsedUrl.toString(), { redirect: "error" }),
-      );
-
-      if (error || !urlObj.ok || !urlObj.body) {
-        logger.error(
-          `Error fetching document for volunteer ${id}: ${errorSummary(error ?? new Error(`HTTP ${urlObj?.status}`))}`,
-        );
-        return reply.status(502).send({
-          message: "Error fetching document.",
-        });
-      }
-
-      const contentLength = urlObj.headers.get("Content-Length");
-      reply
-        .header("Content-Disposition", `attachment; filename="${fileName}"`)
-        .header("Content-Type", "application/pdf");
-      if (contentLength) {
-        reply.header("Content-Length", contentLength);
-      }
-      return reply.status(200).send(Readable.fromWeb(urlObj.body));
+      return reply
+        .header("Content-Disposition", 'attachment; filename="test_pdf.pdf"')
+        .type("application/pdf")
+        .send(pdf);
     },
   );
 
@@ -336,18 +296,7 @@ export default async function volunteerDocRoutes(
           s3Key,
           type,
         });
-        const [, error] = await tryCatch(
-          fastify.db.documentRepository.save(document),
-        );
-
-        if (error) {
-          logger.error(
-            `Error saving document for volunteer ${volunteerId}: ${error}`,
-          );
-          return reply.status(400).send({
-            message: `Error saving document: ${error}`,
-          });
-        }
+        await fastify.db.documentRepository.save(document);
 
         return reply
           .code(201)
@@ -385,23 +334,10 @@ export default async function volunteerDocRoutes(
       await assertCanManageOwnedVolunteer(request, id);
       const documentRepository = fastify.db.documentRepository;
 
-      const [{ affected }, error] = await tryCatch(
-        documentRepository.delete({ volunteerId: id }),
-      );
-
-      if (error) {
-        logger.error(
-          `Error deleting documents for volunteer_id${id}: ${error}`,
-        );
-        return reply.status(400).send({
-          message: `Error deleting documents: ${error}`,
-        });
-      }
+      const { affected } = await documentRepository.delete({ volunteerId: id });
 
       if (affected === 0) {
-        return reply.status(404).send({
-          message: `Documents for volunteer_id:${id} not found.`,
-        });
+        throw new NotFoundError(`Documents for volunteer_id:${id} not found.`);
       }
 
       return reply.send({
@@ -430,21 +366,15 @@ export default async function volunteerDocRoutes(
       await assertCanManageOwnedVolunteer(request, id);
       const documentRepository = fastify.db.documentRepository;
 
-      const [{ affected }, error] = await tryCatch(
-        documentRepository.delete({ volunteerId: id, type }),
-      );
-
-      if (error) {
-        logger.error(`Error deleting document for volunteer ${id}: ${error}`);
-        return reply.status(400).send({
-          message: `Error deleting document: ${error}`,
-        });
-      }
+      const { affected } = await documentRepository.delete({
+        volunteerId: id,
+        type,
+      });
 
       if (affected === 0) {
-        return reply.status(404).send({
-          message: `Document of type:${type} for volunteer_id:${id} not found.`,
-        });
+        throw new NotFoundError(
+          `Document of type:${type} for volunteer_id:${id} not found.`,
+        );
       }
 
       return reply.send({

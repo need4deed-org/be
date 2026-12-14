@@ -18,7 +18,7 @@ import {
 } from "need4deed-sdk";
 import { In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { accessCookieName, CDNBaseUrl } from "../../../config/constants";
+import { accessCookieName } from "../../../config/constants";
 import { dataSource } from "../../../data/data-source";
 import Communication from "../../../data/entity/communication.entity";
 import Deal from "../../../data/entity/deal.entity";
@@ -29,8 +29,10 @@ import DealActivity from "../../../data/entity/m2m/deal-activity";
 import DealDistrict from "../../../data/entity/m2m/deal-district";
 import DealLanguage from "../../../data/entity/m2m/deal-language";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
+import OrganizationPerson from "../../../data/entity/m2m/organization-person";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
+import Organization from "../../../data/entity/organization.entity";
 import Person from "../../../data/entity/person.entity";
 import Activity from "../../../data/entity/profile/activity.entity";
 import User from "../../../data/entity/user.entity";
@@ -39,6 +41,7 @@ import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
 import { getRepository, hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
+import { mockDocumentUrl } from "../../../server/utils";
 import { randomNumericSuffix } from "../../random";
 import { firstSeeded } from "../../seeded";
 
@@ -587,8 +590,8 @@ describe("NGO volunteer profile sections (be#1501)", () => {
       ).toBe(401);
     });
 
-    it("allows GET /volunteer/:id/doc/download for own and matched NGOs and rejects non-CDN URLs and unauthorized callers", async () => {
-      const validUrl = encodeURIComponent(`${CDNBaseUrl}/dev/test_pdf.pdf`);
+    it("allows GET /volunteer/:id/doc/download for own and matched NGOs, serves only the mock document, and rejects unauthorized callers", async () => {
+      const validUrl = encodeURIComponent(mockDocumentUrl);
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
         .mockImplementation(
@@ -603,28 +606,16 @@ describe("NGO volunteer profile sections (be#1501)", () => {
           );
           expect(res.statusCode).toBe(200);
         }
+        fetchSpy.mockClear();
         const badUrl = encodeURIComponent("https://evil.example.com/secret");
-        expect(
-          (
-            await inject(
-              "GET",
-              `/volunteer/${volunteers.owned.id}/doc/download?url=${badUrl}`,
-              "home",
-            )
-          ).statusCode,
-        ).toBe(400);
-        const otherCdnUrl = encodeURIComponent(
-          `${CDNBaseUrl}/other/secret.pdf`,
+        const badUrlRes = await inject(
+          "GET",
+          `/volunteer/${volunteers.owned.id}/doc/download?url=${badUrl}`,
+          "home",
         );
-        expect(
-          (
-            await inject(
-              "GET",
-              `/volunteer/${volunteers.owned.id}/doc/download?url=${otherCdnUrl}`,
-              "home",
-            )
-          ).statusCode,
-        ).toBe(404);
+        expect(badUrlRes.statusCode).toBe(200);
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(fetchSpy.mock.calls[0][0]).toBe(mockDocumentUrl);
         expect(
           (
             await inject(
@@ -1517,6 +1508,284 @@ describe("NGO volunteer profile sections (be#1501)", () => {
       );
       expect(ids).toContain(opportunities.homeSearching.id);
       expect(ids).toContain(opportunities.otherSearching.id);
+    });
+  });
+
+  describe("Träger and mixed NGO + Träger callers", () => {
+    let org: Organization | undefined;
+    let pureTraegerCookie: string;
+    let mixedTraegerCookie: string;
+    let matchLog: ActivityLog | undefined;
+    const extraPersonIds: number[] = [];
+
+    const injectCookie = (
+      method: "GET" | "POST" | "PATCH" | "DELETE",
+      url: string,
+      cookie: string,
+      payload?: object,
+    ) =>
+      fastify.inject({
+        method,
+        url,
+        cookies: { [accessCookieName]: cookie },
+        ...(payload ? { payload } : {}),
+      });
+
+    beforeAll(async () => {
+      org = await fastify.db.organizationRepository.save(
+        new Organization({ title: `Profile Sections Org ${suffix}` }),
+      );
+      await fastify.db.agentRepository.update(
+        { id: In([agents.home.id, agents.other.id]) },
+        { organizationId: org.id },
+      );
+
+      const passwordHash = await hashPassword(PASSWORD);
+      const createTraegerLogin = async (label: string, directHome: boolean) => {
+        const person = await fastify.db.personRepository.save(
+          new Person({
+            firstName: label,
+            lastName: `Sec${suffix}`,
+            email: `${label}-${suffix}@test.need4deed.org`,
+          }),
+        );
+        extraPersonIds.push(person.id);
+        await fastify.db.organizationPersonRepository.save(
+          new OrganizationPerson({
+            organizationId: org.id,
+            personId: person.id,
+            role: AgentRoleType.MANAGER,
+            status: AgentMembershipStatus.ACTIVE,
+          }),
+        );
+        if (directHome) {
+          await fastify.db.agentPersonRepository.save(
+            new AgentPerson({
+              agentId: agents.home.id,
+              personId: person.id,
+              role: AgentRoleType.MANAGER,
+              status: AgentMembershipStatus.ACTIVE,
+            }),
+          );
+        }
+        const email = `${label}-${suffix}@test.need4deed.org`;
+        await fastify.db.userRepository.save(
+          new User({
+            email,
+            password: passwordHash,
+            role: UserRole.AGENT,
+            isActive: true,
+            personId: person.id,
+          }),
+        );
+        const loginRes = await fastify.inject({
+          method: "POST",
+          url: "/auth/login",
+          payload: { email, password: PASSWORD },
+        });
+        expect(loginRes.statusCode, loginRes.body).toBe(200);
+        return loginRes.cookies.find((c) => c.name === accessCookieName)!.value;
+      };
+
+      pureTraegerCookie = await createTraegerLogin("puretraeger", false);
+      mixedTraegerCookie = await createTraegerLogin("mixedtraeger", true);
+      matchLog = await fastify.db.activityLogRepository.save(
+        new ActivityLog({
+          opportunityVolunteerId: matches.matched!.id,
+          date: new Date("2026-08-01"),
+          hours: 1.5,
+        }),
+      );
+    });
+
+    afterAll(async () => {
+      if (matchLog) {
+        await fastify.db.activityLogRepository.delete({ id: matchLog.id });
+      }
+      if (org) {
+        await fastify.db.agentRepository.update(
+          { id: In([agents.home.id, agents.other.id]) },
+          { organizationId: null },
+        );
+        await fastify.db.organizationPersonRepository.delete({
+          organizationId: org.id,
+        });
+      }
+      if (extraPersonIds.length) {
+        await fastify.db.agentPersonRepository.delete({
+          personId: In(extraPersonIds),
+        });
+        await fastify.db.userRepository.delete({
+          personId: In(extraPersonIds),
+        });
+        await fastify.db.personRepository.delete({ id: In(extraPersonIds) });
+      }
+      if (org) {
+        await fastify.db.organizationRepository.delete({ id: org.id });
+      }
+    });
+
+    it("denies pure Träger access to volunteer sections, edits, and match hour writes", async () => {
+      const validUrl = encodeURIComponent(mockDocumentUrl);
+      expect(
+        (
+          await injectCookie(
+            "GET",
+            `/volunteer/${volunteers.owned.id}/doc`,
+            pureTraegerCookie,
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await injectCookie(
+            "GET",
+            `/volunteer/${volunteers.owned.id}/doc/download?url=${validUrl}`,
+            pureTraegerCookie,
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await injectCookie(
+            "GET",
+            `/volunteer/${volunteers.owned.id}/communication`,
+            pureTraegerCookie,
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await injectCookie(
+            "POST",
+            `/volunteer/${volunteers.owned.id}/communication`,
+            pureTraegerCookie,
+            {
+              contactType: ContactType.CALL,
+              contactMethod: ContactMethodType.PHONE,
+              communicationType: CommunicationType.STATUS_UPDATE,
+              date: new Date().toISOString(),
+            },
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await injectCookie(
+            "PATCH",
+            `/communication/${ownedCoordComm.id}`,
+            pureTraegerCookie,
+            { contactType: ContactType.TRIED_CALL },
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await injectCookie(
+            "GET",
+            `/volunteer/${volunteers.owned.id}/activity-log`,
+            pureTraegerCookie,
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await injectCookie(
+            "GET",
+            `/volunteer/${volunteers.owned.id}/recommended-opportunities`,
+            pureTraegerCookie,
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await injectCookie(
+            "PATCH",
+            `/volunteer/${volunteers.owned.id}`,
+            pureTraegerCookie,
+            { infoAbout: "Träger cannot edit" },
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await injectCookie(
+            "PATCH",
+            `/activity-log/${matchLog!.id}`,
+            pureTraegerCookie,
+            { hours: 2 },
+          )
+        ).statusCode,
+      ).toBe(404);
+    });
+
+    it("scopes mixed NGO + Träger callers to their direct NGO and denies Träger-only NGOs", async () => {
+      expect(
+        (
+          await injectCookie(
+            "GET",
+            `/volunteer/${volunteers.owned.id}/doc`,
+            mixedTraegerCookie,
+          )
+        ).statusCode,
+      ).toBe(200);
+      const recRes = await injectCookie(
+        "GET",
+        `/volunteer/${volunteers.owned.id}/recommended-opportunities?limit=10`,
+        mixedTraegerCookie,
+      );
+      expect(recRes.statusCode, recRes.body).toBe(200);
+      const recIds = (recRes.json().data as { id: number | string }[]).map(
+        (o) => Number(o.id),
+      );
+      expect(recIds).toContain(opportunities.homeSearching.id);
+      expect(recIds).not.toContain(opportunities.otherSearching.id);
+      expect(
+        (
+          await injectCookie(
+            "GET",
+            `/volunteer/${volunteers.otherOwned.id}/doc`,
+            mixedTraegerCookie,
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await injectCookie(
+            "GET",
+            `/volunteer/${volunteers.otherOwned.id}/communication`,
+            mixedTraegerCookie,
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await injectCookie(
+            "GET",
+            `/volunteer/${volunteers.otherOwned.id}/activity-log`,
+            mixedTraegerCookie,
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await injectCookie(
+            "GET",
+            `/volunteer/${volunteers.otherOwned.id}/recommended-opportunities`,
+            mixedTraegerCookie,
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await injectCookie(
+            "PATCH",
+            `/volunteer/${volunteers.otherOwned.id}`,
+            mixedTraegerCookie,
+            { infoAbout: "Cannot edit Träger-only NGO volunteer" },
+          )
+        ).statusCode,
+      ).toBe(403);
     });
   });
 });

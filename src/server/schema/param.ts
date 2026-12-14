@@ -38,3 +38,13 @@ export const idAgentIdParamSchema = {
   required: ["id", "agentId"],
 };
 export type IdAgentIdParam = { id: number; agentId: number };
+
+export const idPersonIdParamSchema = {
+  type: "object",
+  properties: {
+    id: { type: "integer", minimum: 1 },
+    personId: { type: "integer", minimum: 1 },
+  },
+  required: ["id", "personId"],
+};
+export type IdPersonIdParam = { id: number; personId: number };

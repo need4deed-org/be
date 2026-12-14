@@ -26,7 +26,7 @@ export class EntityNotFoundError extends DatabaseError {
 }
 
 export class ConflictError extends DatabaseError {
-  constructor(detail: string) {
-    super("Conflict: Resource already exists", 409, detail);
+  constructor(detail: string, message = "Conflict: Resource already exists") {
+    super(message, 409, detail);
   }
 }

@@ -1,11 +1,17 @@
 import { OpportunityType } from "need4deed-sdk";
 import { EntityManager } from "typeorm";
+import { BadRequestError } from "../../config";
 import Address from "../../data/entity/location/address.entity";
 import Accompanying from "../../data/entity/opportunity/accompanying.entity";
 import Onetimer from "../../data/entity/opportunity/onetimer.entity";
 import Opportunity from "../../data/entity/opportunity/opportunity.entity";
 import { getDistrictFromPostcode } from "../../data/utils/get-district";
-import { createAddress, patchAddress } from "../../server/utils/data/address";
+import {
+  createAddress,
+  deleteAddressIfUnshared,
+  lockOwnerAddressId,
+  patchOrReplaceAddress,
+} from "../../server/utils/data/address";
 
 export async function clearStaleAccompanying(
   manager: EntityManager,
@@ -36,15 +42,20 @@ export async function upsertOwnAddress(
   address: Pick<Address, "street" | "city" | "postcodeId">,
 ): Promise<void> {
   const { postcodeId, ...fields } = address;
-  let addressId = opportunity.addressId;
-  if (addressId) {
-    await patchAddress(
-      { id: addressId, ...fields },
-      { id: postcodeId },
-      manager,
-    );
-  } else {
-    addressId = (await createAddress(fields, { id: postcodeId }, manager))?.id;
+  const currentAddressId = await lockOwnerAddressId(
+    { entity: Opportunity, id: opportunity.id },
+    manager,
+  );
+  const addressId = currentAddressId
+    ? await patchOrReplaceAddress(
+        { entity: Opportunity, id: opportunity.id },
+        { id: currentAddressId, ...fields },
+        { id: postcodeId },
+        manager,
+      )
+    : (await createAddress(fields, { id: postcodeId }, manager))?.id;
+  if (!addressId) {
+    throw new BadRequestError("Opportunity address not saved.");
   }
   await storeDistrictOfPostcode(manager, opportunity.id, postcodeId, {
     addressId,
@@ -68,14 +79,18 @@ export async function removeOwnAddress(
   manager: EntityManager,
   opportunity: Opportunity,
 ): Promise<void> {
-  if (!opportunity.addressId) {
+  const addressId = await lockOwnerAddressId(
+    { entity: Opportunity, id: opportunity.id },
+    manager,
+  );
+  if (!addressId) {
     return;
   }
   await manager.update(Opportunity, opportunity.id, {
     addressId: null,
     districtId: null,
   });
-  await manager.delete(Address, opportunity.addressId);
+  await deleteAddressIfUnshared(addressId, manager);
 }
 
 // A postcode without a district link leaves the district to the backfill.

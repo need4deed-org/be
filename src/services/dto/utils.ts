@@ -2,6 +2,7 @@ import {
   ApiAvailability,
   ByDay,
   Lang,
+  LangPurpose,
   Occasionally,
   OccasionalType,
   OptionItem,
@@ -269,6 +270,28 @@ export function formatScheduleLocalized(
       dayRange: "bis",
     }),
   };
+}
+
+export const dealLanguageKey = (
+  languageId: number | string | undefined,
+  purpose: LangPurpose | null | undefined,
+) => `${languageId}:${purpose ?? LangPurpose.GENERAL}`;
+
+export function uniqueDealLanguages(
+  dealLanguage: DealLanguage[],
+): DealLanguage[] {
+  const byKey = new Map<string, DealLanguage>();
+  for (const item of dealLanguage) {
+    const key = dealLanguageKey(
+      item.language?.id ?? item.languageId,
+      item.purpose,
+    );
+    const kept = byKey.get(key);
+    if (!kept || (!kept.proficiency && item.proficiency)) {
+      byKey.set(key, item);
+    }
+  }
+  return [...byKey.values()];
 }
 
 export function getLanguages(dealLanguage: DealLanguage[]) {

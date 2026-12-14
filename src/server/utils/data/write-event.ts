@@ -28,22 +28,41 @@ async function resolveLanguageIds(
   return languageIds;
 }
 
+const emptyOptionalTranslationFields: Partial<EventTranslation> = {
+  subtitle: null,
+  timeStr: null,
+  locationComment: null,
+  additionalTitle: null,
+  additionalInfo: null,
+  outro: null,
+  followupText: null,
+};
+
 function translationFields(
   t: ApiEventN4DTranslationInput,
 ): Partial<EventTranslation> {
-  return {
+  const fields: Partial<EventTranslation> = {
     title: t.title,
-    subtitle: t.subTitle ?? null,
+    subtitle: t.subTitle,
     menuTitle: t.menuTitle,
-    timeStr: t.time ?? null,
-    locationComment: t.locationComment ?? null,
+    timeStr: t.time,
+    locationComment: t.locationComment,
     description: t.description,
     shortDescription: t.shortDescription,
-    additionalTitle: t.additionalTitle ?? null,
-    additionalInfo: t.additionalInfo ?? null,
-    outro: t.outro ?? null,
-    followupText: t.followUpText ?? null,
+    additionalTitle: t.additionalTitle,
+    additionalInfo: t.additionalInfo,
+    outro: t.outro,
+    followupText: t.followUpText,
   };
+  return Object.fromEntries(
+    Object.entries(fields).filter(([, value]) => value !== undefined),
+  );
+}
+
+function newTranslationFields(
+  t: ApiEventN4DTranslationInput,
+): Partial<EventTranslation> {
+  return { ...emptyOptionalTranslationFields, ...translationFields(t) };
 }
 
 export async function createEvent(input: ApiEventN4DCreate): Promise<EventN4D> {
@@ -83,7 +102,7 @@ export async function createEvent(input: ApiEventN4DCreate): Promise<EventN4D> {
           new EventTranslation({
             eventn4dId: event.id,
             languageId: languageIds.get(t.language),
-            ...translationFields(t),
+            ...newTranslationFields(t),
           }),
       ),
     );
@@ -153,7 +172,7 @@ export async function updateEvent(
           : new EventTranslation({
               eventn4dId: id,
               languageId,
-              ...translationFields(t),
+              ...newTranslationFields(t),
             }),
       );
     }

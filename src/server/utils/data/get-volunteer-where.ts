@@ -94,12 +94,19 @@ export function getVolunteerWhere(
       ),
     );
   } else if (visibility) {
+    const clauses = [
+      ...(visibility.excludePlatformPool
+        ? []
+        : [platformPoolSql("owner_agent_id", need4deedAgentId)]),
+      "owner_agent_id = ANY(:visibleOwners)",
+      "person_id = ANY(:visiblePersons)",
+    ];
     andIntoWhere(
       where,
       "id",
       Raw(
         (column) =>
-          `${column} IN (SELECT id FROM volunteer WHERE ${platformPoolSql("owner_agent_id", need4deedAgentId)} OR owner_agent_id = ANY(:visibleOwners) OR person_id = ANY(:visiblePersons))`,
+          `${column} IN (SELECT id FROM volunteer WHERE ${clauses.join(" OR ")})`,
         {
           visibleOwners: [...visibility.ownerAgentIds],
           visiblePersons: [...visibility.personIds],

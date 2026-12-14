@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 import Opportunity from "../../../../data/entity/opportunity/opportunity.entity";
 import { QuerystringOpportunityFiltering } from "../../../../server/types";
 import { getOpportunityWhere } from "../../../../server/utils/data/get-opportunity-where";
+import { STAFF_ROLES } from "../../../../server/utils/data/is-staff-role";
 import { berlinDayBoundaries } from "../../../../services/jobs/berlin-dates";
 
 // getOpportunityWhere only ever returns an array when filter.district is
@@ -408,5 +409,56 @@ describe("getOpportunityWhere", () => {
       dealActivity: { activity: { id: "3" } },
       dealLanguage: { language: { id: "9" } },
     });
+  });
+
+  it("scopes opportunity comment search to the given agent IDs and excludes staff authors when searchComments is an array", () => {
+    const where = getOpportunityWhere(
+      { search: "secret" },
+      undefined,
+      undefined,
+      null,
+      [10, 20],
+    );
+    const branches = Array.isArray(where) ? where : [where];
+    const profileBranch = branches.find(
+      (b) => b.id && typeof b.id === "object" && "getSql" in b.id,
+    );
+    expect(profileBranch).toBeDefined();
+    const rawOp = profileBranch!.id as {
+      getSql: (alias: string) => string;
+      objectLiteralParameters: Record<string, unknown>;
+    };
+    const sql = rawOp.getSql("op.id");
+    expect(sql).toContain("op.agent_id = ANY(:commentSearchAgentIds)");
+    expect(sql).toContain(
+      'NOT EXISTS (SELECT 1 FROM "public"."user" u WHERE u.id = c.user_id AND u.role::text = ANY(:commentSearchStaffRoles))',
+    );
+    expect(rawOp.objectLiteralParameters).toMatchObject({
+      searchPattern: "%secret%",
+      commentSearchAgentIds: [10, 20],
+      commentSearchStaffRoles: [...STAFF_ROLES],
+    });
+  });
+
+  it("includes staff-authored comments when searchComments is true", () => {
+    const where = getOpportunityWhere(
+      { search: "secret" },
+      undefined,
+      undefined,
+      null,
+      true,
+    );
+    const branches = Array.isArray(where) ? where : [where];
+    const profileBranch = branches.find(
+      (b) => b.id && typeof b.id === "object" && "getSql" in b.id,
+    );
+    expect(profileBranch).toBeDefined();
+    const rawOp = profileBranch!.id as {
+      getSql: (alias: string) => string;
+      objectLiteralParameters: Record<string, unknown>;
+    };
+    const sql = rawOp.getSql("op.id");
+    expect(sql).toContain("FROM comment c");
+    expect(sql).not.toContain("commentSearchStaffRoles");
   });
 });

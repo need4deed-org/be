@@ -12,6 +12,7 @@ import {
 import { EntityManager, FindOptionsOrder, In } from "typeorm";
 import {
   BadRequestError,
+  ConflictError,
   NotFoundError,
   UnauthorizedError,
 } from "../../../config";
@@ -226,8 +227,7 @@ export default async function volunteerRoutes(
     async (request, reply) => {
       const id = Number(request.params.id);
       if (isNaN(id)) {
-        logger.error(`${id} is not a valid id.`);
-        return reply.status(400).send({ message: `${id} is not a valid id.` });
+        throw new BadRequestError(`${request.params.id} is not a valid id.`);
       }
 
       const isoCode = getLanguageCode(request.query.language) || Lang.DE;
@@ -236,7 +236,7 @@ export default async function volunteerRoutes(
         id,
         isoCode,
         relations,
-        await resolveCallerMask(request),
+        await resolveVolunteerVisibility(request),
         await resolveCommentReadScope(request),
         isStaffRole(request.authUser?.role),
       );
@@ -375,16 +375,17 @@ export default async function volunteerRoutes(
     async (request, reply) => {
       const id = Number(request.params.id);
       if (isNaN(id)) {
-        return reply
-          .status(400)
-          .send({ message: `${request.params.id}: is not a valid id.` });
+        throw new BadRequestError(`${request.params.id}: is not a valid id.`);
       }
 
       const volunteerRepository = fastify.db.volunteerRepository;
-      const volunteer = await volunteerRepository.findOneOrFail({
+      const volunteer = await volunteerRepository.findOne({
         where: { id },
         relations: { ownerAgent: true },
       });
+      if (!volunteer) {
+        throw new NotFoundError(`Volunteer (id=${id}) not found.`);
+      }
       const dealId = volunteer.dealId;
 
       const role = request.authUser?.role;
@@ -596,6 +597,31 @@ export default async function volunteerRoutes(
       }
 
       const applyProfilePatch = async (manager: EntityManager) => {
+        // a concurrent DELETE erases the person's PII; patching after it would write it back
+        const locked = await manager.findOne(Volunteer, {
+          select: {
+            id: true,
+            ownerAgentId: true,
+            statusEngagement: true,
+            personId: true,
+          },
+          where: { id },
+          lock: { mode: "pessimistic_write" },
+        });
+        if (!locked) {
+          throw new NotFoundError(`Volunteer (id=${id}) not found.`);
+        }
+        if (
+          locked.ownerAgentId !== volunteer.ownerAgentId ||
+          (volunteerData?.statusEngagement !== undefined &&
+            locked.statusEngagement !== volunteer.statusEngagement) ||
+          locked.personId !== volunteer.personId
+        ) {
+          throw new ConflictError(
+            `volunteer ${id}`,
+            `Volunteer (id=${id}) changed while saving; reload and retry.`,
+          );
+        }
         if (leadFromChanges?.length) {
           await changeVolunteerLeadFrom(
             id,
@@ -632,7 +658,7 @@ export default async function volunteerRoutes(
 
         if (addressData?.id) {
           const success = await patchOrReplaceAddress(
-            volunteer.personId,
+            { entity: Person, id: volunteer.personId },
             addressData as Partial<Address> & { id: number },
             resolvedPostcode ?? {},
             manager,
@@ -760,35 +786,29 @@ export default async function volunteerRoutes(
         }
       };
 
-      try {
-        await dataSource.transaction(applyProfilePatch);
-      } catch (error) {
-        logger.error(`Error patching volunteer data (id=${dealId}): ${error}`);
-        throw error;
-      } finally {
-        if (snapshotBefore !== null) {
-          await alertOnChange(
-            async () => snapshotBefore !== (await takeSnapshot()),
-            async () => {
-              if (
-                await isNgoOwnedVolunteer(
-                  volunteerRepository.manager,
-                  volunteer.ownerAgentId,
-                )
-              ) {
-                return;
-              }
-              const editedName = Object.assign(
-                new Person(),
-                ownPerson,
-                personData,
-              ).name;
-              fastify.notify.arrival(
-                getVolunteerSelfEditNotificationText(editedName, id),
-              );
-            },
-          );
-        }
+      await dataSource.transaction(applyProfilePatch);
+      if (snapshotBefore !== null) {
+        await alertOnChange(
+          async () => snapshotBefore !== (await takeSnapshot()),
+          async () => {
+            if (
+              await isNgoOwnedVolunteer(
+                volunteerRepository.manager,
+                volunteer.ownerAgentId,
+              )
+            ) {
+              return;
+            }
+            const editedName = Object.assign(
+              new Person(),
+              ownPerson,
+              personData,
+            ).name;
+            fastify.notify.arrival(
+              getVolunteerSelfEditNotificationText(editedName, id),
+            );
+          },
+        );
       }
 
       if (
@@ -810,27 +830,21 @@ export default async function volunteerRoutes(
       const isoCode = getLanguageCode(request.query.language) || Lang.DE;
       resetCallerMask(request);
 
-      try {
-        const data = await fetchVolunteerById(
-          id,
-          isoCode,
-          relations,
-          await resolveCallerMask(request),
-          await resolveCommentReadScope(request),
-          isStaffRole(role),
-        );
-        if (!data) {
-          logger.error(`Failed fetching volunteer (id=${id}) after patch.`);
-          throw new Error(`Volunteer (id=${id}) not found after patch.`);
-        }
-        return reply.status(200).send({
-          message: `Volunteer (id=${id}) patched.`,
-          data,
-        });
-      } catch (error) {
-        logger.error(`Error fetching volunteer (id=${id}): ${error}`);
-        return reply.status(500).send({ message: "Internal server error." });
+      const data = await fetchVolunteerById(
+        id,
+        isoCode,
+        relations,
+        await resolveCallerMask(request),
+        await resolveCommentReadScope(request),
+        isStaffRole(role),
+      );
+      if (!data) {
+        logger.warn(`Volunteer (id=${id}) re-read empty after patch`);
       }
+      return reply.status(200).send({
+        message: `Volunteer (id=${id}) patched.`,
+        ...(data ? { data } : {}),
+      });
     },
   );
 

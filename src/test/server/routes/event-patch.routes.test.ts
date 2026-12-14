@@ -219,10 +219,8 @@ describe("PATCH /event/:id", () => {
     expect(translation.locationComment).toBeNull();
   });
 
-  it("clears an omitted optional translation field instead of leaving it stale", async () => {
-    const id = await createTestEvent();
-
-    await fastify.inject({
+  const patchGermanTranslation = (id: number, extra: Record<string, unknown>) =>
+    fastify.inject({
       method: "PATCH",
       url: `/event/${id}`,
       cookies: { [accessCookieName]: coordinatorCookie },
@@ -234,29 +232,37 @@ describe("PATCH /event/:id", () => {
             menuTitle: "Sommerfest",
             description: "Wir feiern zusammen.",
             shortDescription: "Wir feiern.",
-            outro: "Bis bald!",
+            ...extra,
           },
         ],
       },
     });
 
-    // Same language, same required fields, but outro omitted this time —
-    // the entry replaces the row entirely, so outro must clear, not survive.
-    const res = await fastify.inject({
-      method: "PATCH",
-      url: `/event/${id}`,
-      cookies: { [accessCookieName]: coordinatorCookie },
-      payload: {
-        translations: [
-          {
-            language: "de",
-            title: "Sommerfest",
-            menuTitle: "Sommerfest",
-            description: "Wir feiern zusammen.",
-            shortDescription: "Wir feiern.",
-          },
-        ],
-      },
+  const optionalTranslationInput = {
+    subTitle: "Im Hof",
+    time: "18:00",
+    locationComment: "Eingang links",
+    additionalTitle: "Mitbringen",
+    additionalInfo: ["Becher"],
+    outro: "Bis bald!",
+    followUpText: "Danke fürs Kommen!",
+  };
+  const optionalTranslationStored = {
+    subtitle: "Im Hof",
+    timeStr: "18:00",
+    locationComment: "Eingang links",
+    additionalTitle: "Mitbringen",
+    additionalInfo: ["Becher"],
+    outro: "Bis bald!",
+    followupText: "Danke fürs Kommen!",
+  };
+
+  it("keeps optional translation fields the request omits", async () => {
+    const id = await createTestEvent();
+    await patchGermanTranslation(id, optionalTranslationInput);
+
+    const res = await patchGermanTranslation(id, {
+      description: "Wir feiern zusammen im Hof.",
     });
 
     expect(res.statusCode).toBe(204);
@@ -264,7 +270,33 @@ describe("PATCH /event/:id", () => {
       { where: { eventn4dId: id } },
     );
     expect(translations).toHaveLength(1);
-    expect(translations[0].outro).toBeNull();
+    expect(translations[0]).toMatchObject({
+      description: "Wir feiern zusammen im Hof.",
+      ...optionalTranslationStored,
+    });
+  });
+
+  it("clears optional translation fields sent as null", async () => {
+    const id = await createTestEvent();
+    await patchGermanTranslation(id, optionalTranslationInput);
+
+    const res = await patchGermanTranslation(
+      id,
+      Object.fromEntries(
+        Object.keys(optionalTranslationInput).map((key) => [key, null]),
+      ),
+    );
+
+    expect(res.statusCode).toBe(204);
+    const [translation] = await getRepository(
+      dataSource,
+      EventTranslation,
+    ).find({ where: { eventn4dId: id } });
+    expect(translation).toMatchObject(
+      Object.fromEntries(
+        Object.keys(optionalTranslationStored).map((key) => [key, null]),
+      ),
+    );
   });
 
   it("adds a new language's translation without touching the existing one", async () => {
