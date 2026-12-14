@@ -124,4 +124,26 @@ describe("assertAppointmentNotTooSoon", () => {
       ).not.toThrow();
     },
   );
+
+  it("reports the day first when both rules are broken", () => {
+    expect(() =>
+      assertAppointmentNotTooSoon(
+        new Date("2026-04-02T05:00:00Z"),
+        UserRole.AGENT,
+        null,
+        TODAY,
+      ),
+    ).toThrow("at least 7 working days");
+  });
+
+  it("treats a current time with seconds as unchanged", () => {
+    expect(() =>
+      assertAppointmentNotTooSoon(
+        new Date("2026-04-02T05:00:00Z"),
+        UserRole.AGENT,
+        new Date("2026-04-02T05:00:15.250Z"),
+        TODAY,
+      ),
+    ).not.toThrow();
+  });
 });

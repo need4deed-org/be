@@ -266,6 +266,19 @@ describe("accompanying appointments are at least 7 working days out", () => {
       expect(res.json().message).toContain("before 9:00");
     });
 
+    it("rejects a new date without a time", async () => {
+      const res = await patch(insideWindowId, {
+        accompanyingDetails: {
+          appointmentDate: berlinDay(earliest()),
+          appointmentAddress: "Teststraße 2",
+          refugeeName: "John Doe",
+        },
+      });
+
+      expect(res.statusCode).toBe(400);
+      expect(res.json().message).toBe("The appointment time is required.");
+    });
+
     it("accepts moving the appointment to the 7th working day", async () => {
       const res = await patch(
         insideWindowId,
@@ -276,8 +289,8 @@ describe("accompanying appointments are at least 7 working days out", () => {
     });
   });
 
-  it("rejects a too-soon appointment on the public legacy form", async () => {
-    const res = await fastify.inject({
+  const createLegacy = (appointment: Date) =>
+    fastify.inject({
       method: "POST",
       url: "/opportunity/legacy",
       payload: {
@@ -294,13 +307,23 @@ describe("accompanying appointments are at least 7 working days out", () => {
         rac_plz: postcodeValue,
         accomp_address: "Teststraße 1",
         accomp_postcode: postcodeValue,
-        accomp_datetime: tooSoon().toISOString(),
+        accomp_datetime: appointment.toISOString(),
         accomp_name: "John Doe",
         accomp_phone: "420-024",
         accomp_translation: "deutsche",
       },
     });
 
+  it("rejects a too-soon appointment on the public legacy form", async () => {
+    const res = await createLegacy(tooSoon());
+
     expect(res.statusCode).toBe(400);
+  });
+
+  it("rejects an appointment before 9:00 on the public legacy form", async () => {
+    const res = await createLegacy(tooEarly());
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().message).toBe("The appointment can't start before 9:00.");
   });
 });
