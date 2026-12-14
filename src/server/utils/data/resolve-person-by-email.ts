@@ -10,7 +10,7 @@ export async function lockPersonEmail(
   email: string,
 ): Promise<void> {
   await manager.query(
-    "SELECT pg_advisory_xact_lock(hashtext('person-email:' || lower(trim($1))))",
+    "SELECT pg_advisory_xact_lock(hashtext('person-email'), hashtext(lower(trim($1))))",
     [email],
   );
 }
