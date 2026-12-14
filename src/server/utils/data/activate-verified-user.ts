@@ -16,6 +16,7 @@ import { deletePersonIfCreatedWith } from "./assert-email-available";
 import {
   findPersonsByEmail,
   isUnclaimedPerson,
+  lockPersonEmail,
 } from "./resolve-person-by-email";
 import { resolveJoinStatus } from "./write-agent-registration";
 
@@ -103,11 +104,19 @@ export async function activateVerifiedUser(
   userId: number,
 ): Promise<ActivateVerifiedUserResult> {
   return manager.transaction(async (tx) => {
+    // the email lock goes before the User row lock, in the order createUserReclaimingEmail takes them
+    const unlocked = await tx.findOne(User, {
+      select: { id: true, email: true },
+      where: { id: userId },
+    });
+    if (unlocked) {
+      await lockPersonEmail(tx, unlocked.email);
+    }
     const user = await tx.findOne(User, {
       where: { id: userId },
       lock: { mode: "pessimistic_write" },
     });
-    if (!user) {
+    if (!user || user.email !== unlocked?.email) {
       throw new BadRequestError("Invalid token.");
     }
     if (user.isActive) {

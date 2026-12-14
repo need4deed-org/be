@@ -3,6 +3,7 @@ import { ConflictError } from "../../../config";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
 import { isPersonReferenced } from "./is-person-referenced";
+import { lockPersonEmail } from "./resolve-person-by-email";
 import {
   validateAndSaveUser,
   ValidateAndSaveUserResult,
@@ -89,6 +90,7 @@ export async function createUserReclaimingEmail(
 ): Promise<ValidateAndSaveUserResult> {
   try {
     return await manager.transaction(async (tx) => {
+      await lockPersonEmail(tx, email);
       await reclaimPendingUser(tx, email, keepPersonId);
       const newUser = await buildUser(tx);
       const userRepository = tx.getRepository(User);

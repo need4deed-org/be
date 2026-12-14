@@ -24,6 +24,11 @@ import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
 import { getRepository, hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
+import { createUserReclaimingEmail } from "../../../server/utils/data/assert-email-available";
+import {
+  lockPersonEmail,
+  resolvePersonByEmail,
+} from "../../../server/utils/data/resolve-person-by-email";
 import { randomNumericSuffix, uniqueRemoteAddress } from "../../random";
 import { firstSeeded } from "../../seeded";
 
@@ -590,24 +595,20 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
     expect(created.phone).toBe("+49 30 form");
   });
 
-  it("two quick submits for a new email create one Person", async () => {
-    spyArrival();
-    const email = mail("race-new");
+  async function whileEmailLocked<T>(
+    email: string,
+    waiters: number,
+    start: () => Promise<T>,
+  ): Promise<T> {
     const runner = dataSource.createQueryRunner();
     await runner.connect();
-    let pending: Promise<Awaited<ReturnType<typeof submit>>[]>;
+    let pending: Promise<T>;
     try {
       await runner.startTransaction();
-      await runner.query(
-        "SELECT pg_advisory_xact_lock(hashtext('submitter-person:' || lower($1)))",
-        [email],
-      );
+      await lockPersonEmail(runner.manager, email);
       const [{ pid }] = await runner.query("SELECT pg_backend_pid() AS pid");
-      pending = Promise.all([
-        submit("own", { email, name: "Dora Double" }),
-        submit("own", { email: email.toUpperCase(), name: "Dora Double" }),
-      ]);
-      await waitForBlockedBy(pid, 2);
+      pending = start();
+      await waitForBlockedBy(pid, waiters);
       await runner.commitTransaction();
     } finally {
       if (runner.isTransactionActive) {
@@ -615,13 +616,94 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
       }
       await runner.release();
     }
+    return pending;
+  }
 
-    expect((await pending).map((res) => res.statusCode)).toEqual([200, 200]);
-    const persons = await fastify.db.personRepository
-      .createQueryBuilder("p")
-      .where("lower(p.email) = :email", { email: email.toLowerCase() })
-      .getMany();
-    expect(persons).toHaveLength(1);
+  it("two quick submits for a new email create one Person", async () => {
+    spyArrival();
+    const email = mail("race-new");
+
+    const responses = await whileEmailLocked(email, 2, () =>
+      Promise.all([
+        submit("own", { email, name: "Dora Double" }),
+        submit("own", { email: email.toUpperCase(), name: "Dora Double" }),
+      ]),
+    );
+
+    expect(responses.map((res) => res.statusCode)).toEqual([200, 200]);
+    expect(await personsWithEmail(email)).toHaveLength(1);
+  });
+
+  it("a sign-up verified while the form is submitted ends with one Person", async () => {
+    spyArrival();
+    const email = mail("race-verify");
+    const registered = await fastify.inject({
+      method: "POST",
+      url: "/user",
+      remoteAddress: uniqueRemoteAddress(),
+      payload: {
+        email,
+        password: PASSWORD,
+        role: UserRole.AGENT,
+        person: { firstName: "Vic", lastName: "Verify" },
+      },
+    });
+    expect(registered.statusCode).toBe(201);
+    const token = fastify.jwt.sign({
+      id: registered.json().id,
+      email,
+      type: "verify",
+    });
+
+    const [verified, submitted] = await whileEmailLocked(email, 2, () =>
+      Promise.all([
+        fastify.inject({
+          method: "POST",
+          url: "/user/verify-email",
+          payload: { token },
+        }),
+        submit("own", { email, name: "Vic Verify" }),
+      ]),
+    );
+
+    expect(verified.statusCode).toBe(200);
+    expect(submitted.statusCode).toBe(200);
+    expect(await personsWithEmail(email)).toHaveLength(1);
+  });
+
+  it("a user created for an email while the form is submitted shares one Person", async () => {
+    spyArrival();
+    const email = mail("race-admin");
+    const password = await hashPassword(PASSWORD);
+
+    const [created, submitted] = await whileEmailLocked(email, 2, () =>
+      Promise.all([
+        createUserReclaimingEmail(
+          dataSource.manager,
+          email,
+          async (manager) =>
+            new User({
+              email,
+              password,
+              role: UserRole.AGENT,
+              isActive: true,
+              language: "en",
+              timezone: "CET",
+              person: await resolvePersonByEmail(
+                manager.getRepository(Person),
+                email,
+                { firstName: "Ada" },
+                "create",
+              ),
+            }),
+        ),
+        submit("own", { email, name: "Ada Admin" }),
+      ]),
+    );
+
+    expect(created.status).toBe("ok");
+    expect(submitted.statusCode).toBe(200);
+    expect(await personsWithEmail(email)).toHaveLength(1);
   });
 
   it("gives a new contact the submitted address", async () => {

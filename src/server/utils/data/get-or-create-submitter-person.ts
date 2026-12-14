@@ -16,7 +16,7 @@ import { getRepository, normalizePostcode } from "../../../data/utils";
 import { getNameFields } from "../../../services/dto/utils";
 import { createAddress, isAddressShared } from "./address";
 import { escapeLikePattern } from "./person-name-ilike";
-import { findPersonsByEmail } from "./resolve-person-by-email";
+import { findPersonsByEmail, lockPersonEmail } from "./resolve-person-by-email";
 
 type SubmitterFields = Pick<
   OpportunityLegacyFormData,
@@ -197,11 +197,7 @@ export async function getOrCreateSubmitterPerson(
   }
 
   return inTransaction(manager, async (em) => {
-    // two quick submits for a new email must find, not duplicate, the Person
-    await em.query(
-      "SELECT pg_advisory_xact_lock(hashtext('submitter-person:' || lower($1)))",
-      [email],
-    );
+    await lockPersonEmail(em, email);
     const personRepository = getRepository(em, Person);
     const accountOutcome = async (
       account: Person,
