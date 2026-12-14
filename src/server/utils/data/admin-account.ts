@@ -187,7 +187,6 @@ export async function eraseOwnAccount(
   manager: EntityManager,
   id: number,
 ): Promise<void> {
-  const activeAdminIds = await lockActiveAdminIds(manager);
   const caller = await manager.findOne(User, {
     select: { id: true, personId: true },
     where: { id },
@@ -196,14 +195,24 @@ export async function eraseOwnAccount(
     throw new NotFoundError(`User id:${id} not found.`);
   }
   const { personId } = caller;
+  const loginScope = personId ? { personId } : { id };
+  const unlockedLogins = await manager.find(User, {
+    select: { id: true, role: true, isActive: true },
+    where: loginScope,
+  });
+  const activeAdminIds = leavingAdminIds(unlockedLogins).length
+    ? await lockActiveAdminIds(manager)
+    : null;
   const logins = (
     await manager.find(User, {
-      where: personId ? { personId } : { id },
+      where: loginScope,
       order: { id: "ASC" },
       lock: { mode: "for_no_key_update" },
     })
   ).filter((login) => login.id === id || !isErased(login));
-  assertActiveAdminRemains(activeAdminIds, leavingAdminIds(logins));
+  if (activeAdminIds) {
+    assertActiveAdminRemains(activeAdminIds, leavingAdminIds(logins));
+  }
 
   if (personId) {
     await lockPerson(manager, personId);

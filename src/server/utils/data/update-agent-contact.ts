@@ -21,7 +21,7 @@ import {
   AgentContactResult,
   findExistingAgentUserPerson,
   linkExistingAgentUser,
-  lockPerson,
+  lockActiveAgentUserPerson,
 } from "./create-agent-contact";
 import { isStaffRole } from "./is-staff-role";
 
@@ -117,7 +117,7 @@ async function linkToExistingUser(
   existingPerson: Person,
   role: AgentRoleType,
 ): Promise<AgentContactResult> {
-  await lockPerson(manager, existingPerson.id);
+  await lockActiveAgentUserPerson(manager, existingPerson.id);
   const agentPersonRepository = getRepository(manager, AgentPerson);
   const alreadyMember = await agentPersonRepository.exists({
     where: { agentId: membership.agentId, personId: existingPerson.id, role },

@@ -11,7 +11,7 @@ import Organization from "../../../data/entity/organization.entity";
 import { getRepository } from "../../../data/utils";
 import {
   findExistingAgentUserPerson,
-  lockPerson,
+  lockActiveAgentUserPerson,
 } from "./create-agent-contact";
 
 export async function listOrganizationMembers(
@@ -61,7 +61,7 @@ export async function addOrganizationMember(
       throw new NotFoundError("Active NGO user not found for this email.");
     }
 
-    await lockPerson(tx, person.id);
+    await lockActiveAgentUserPerson(tx, person.id);
     const repo = getRepository(tx, OrganizationPerson);
     const existing = await repo.findOne({
       where: { organizationId, personId: person.id, role: input.role },
