@@ -20,6 +20,10 @@ import {
   getVolunteerNotificationText,
   writeVolunteerLegacy,
 } from "../../utils";
+import {
+  emailErrorSummary,
+  isPlainPersonName,
+} from "../../utils/email-error-summary";
 import { publicFormRateLimit } from "../../utils/login-rate-limit";
 
 export default async function volunteerLegacyRoutes(
@@ -87,14 +91,23 @@ export default async function volunteerLegacyRoutes(
           ),
         );
 
-        if (volunteer.person.email) {
+        // The form is public and the address unverified: a repeat submission
+        // (a clone exists) or a name carrying links gets no email, so the
+        // form can't be used to mail arbitrary content to arbitrary people.
+        if (
+          volunteer.person.email &&
+          volunteerCloneIds.length === 0 &&
+          isPlainPersonName(volunteer.person.name)
+        ) {
           fastify.notify
             .emailRegistration({
               email: volunteer.person.email,
               name: volunteer.person.name,
             })
             .catch((error) => {
-              logger.warn(`Registration confirmation email failed: ${error}`);
+              logger.warn(
+                `Registration confirmation email failed for volunteer ${id}: ${emailErrorSummary(error)}`,
+              );
             });
         }
       }

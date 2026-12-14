@@ -1,11 +1,20 @@
 import { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { dataSource } from "../../../data/data-source";
 import LeadFrom from "../../../data/entity/lead.entity";
 import Address from "../../../data/entity/location/address.entity";
 import StatisticsEvent from "../../../data/entity/statistics-event.entity";
 import VolunteerLeadFrom from "../../../data/entity/volunteer/volunteer-lead-from.entity";
 import { getRepository } from "../../../data/utils";
+import logger from "../../../logger";
 import { createServer } from "../../../server";
 import { randomNumericSuffix } from "../../random";
 
@@ -51,25 +60,25 @@ describe("POST /volunteer/legacy", () => {
     await fastify.close();
   });
 
-  it("posts the new volunteer to the arrivals channel", async () => {
-    const arrival = vi
-      .spyOn(fastify.notify, "arrival")
-      .mockResolvedValue(undefined);
-    const emailRegistration = vi
-      .spyOn(fastify.notify, "emailRegistration")
-      .mockResolvedValue(undefined);
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
-    const res = await fastify.inject({
+  // Unique phone and email per submission: the shared test DB must not hold a
+  // clone, or the route would (rightly) skip the confirmation email.
+  const submit = (
+    fields: { full_name: string; email: string; phone: string },
+    leadFrom = "",
+  ) =>
+    fastify.inject({
       method: "POST",
       url: "/volunteer/legacy",
       payload: {
-        full_name: `Legacy Volunteer${suffix}`,
-        phone: "+491701234567",
-        email,
+        ...fields,
         postal_code: 10115,
         good_conduct_certificate: "No",
         if_measles_vaccination: false,
-        lead_from: `${lead.title}, ${lead.title}`,
+        lead_from: leadFrom,
         schedule: [],
         preferred_berlin_locations: [],
         activities: [],
@@ -82,8 +91,33 @@ describe("POST /volunteer/legacy", () => {
       },
     });
 
+  const track = (res: { statusCode: number; json: () => unknown }) => {
+    const id = (res.json() as { data?: { id?: number } }).data?.id;
+    if (id) {
+      extraVolunteerIds.push(id);
+    }
+    return id;
+  };
+
+  it("posts the new volunteer to the arrivals channel and emails them", async () => {
+    const arrival = vi
+      .spyOn(fastify.notify, "arrival")
+      .mockResolvedValue(undefined);
+    const emailRegistration = vi
+      .spyOn(fastify.notify, "emailRegistration")
+      .mockResolvedValue(undefined);
+
+    const res = await submit(
+      {
+        full_name: `Legacy Volunteer${suffix}`,
+        phone: `+49170${suffix}1`,
+        email,
+      },
+      `${lead.title}, ${lead.title}`,
+    );
+
+    volunteerId = (res.json() as { data?: { id?: number } }).data?.id;
     expect(res.statusCode).toBe(200);
-    volunteerId = res.json().data.id;
     expect(
       (
         await fastify.db.volunteerRepository.findOneByOrFail({
@@ -113,46 +147,81 @@ describe("POST /volunteer/legacy", () => {
       email,
       name: `Legacy Volunteer${suffix}`,
     });
-    arrival.mockRestore();
-    emailRegistration.mockRestore();
   });
 
-  it("answers 200 when the confirmation email fails", async () => {
-    const arrival = vi
-      .spyOn(fastify.notify, "arrival")
-      .mockResolvedValue(undefined);
+  it("answers 200 and logs a warning without the address when the email fails", async () => {
+    vi.spyOn(fastify.notify, "arrival").mockResolvedValue(undefined);
+    const mailFailEmail = `legacy-mailfail-${suffix}@test.need4deed.org`;
+    const smtpError = Object.assign(
+      new Error(`550 5.1.1 <${mailFailEmail}>: Recipient address rejected`),
+      { code: "EENVELOPE", responseCode: 550 },
+    );
     const emailRegistration = vi
       .spyOn(fastify.notify, "emailRegistration")
-      .mockRejectedValue(new Error("smtp down"));
+      .mockRejectedValue(smtpError);
+    const warn = vi.spyOn(logger, "warn");
 
-    const res = await fastify.inject({
-      method: "POST",
-      url: "/volunteer/legacy",
-      payload: {
-        full_name: `Legacy Mailfail${suffix}`,
-        phone: "+491701234568",
-        email: `legacy-mailfail-${suffix}@test.need4deed.org`,
-        postal_code: 10115,
-        good_conduct_certificate: "No",
-        if_measles_vaccination: false,
-        lead_from: "",
-        schedule: [],
-        preferred_berlin_locations: [],
-        activities: [],
-        skills: [],
-        native_languages: [],
-        fluent_languages: [],
-        intermediate_languages: [],
-        comments: "",
-        language: "en",
-      },
+    const res = await submit({
+      full_name: `Legacy Mailfail${suffix}`,
+      phone: `+49170${suffix}2`,
+      email: mailFailEmail,
     });
 
+    const id = track(res);
     expect(res.statusCode).toBe(200);
-    extraVolunteerIds.push(res.json().data.id);
     expect(emailRegistration).toHaveBeenCalledOnce();
-    arrival.mockRestore();
-    emailRegistration.mockRestore();
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(
+        `Registration confirmation email failed for volunteer ${id}: Error code=EENVELOPE responseCode=550`,
+      ),
+    );
+  });
+
+  it("does not email a repeat submission of an existing volunteer", async () => {
+    vi.spyOn(fastify.notify, "arrival").mockResolvedValue(undefined);
+    const emailRegistration = vi
+      .spyOn(fastify.notify, "emailRegistration")
+      .mockResolvedValue(undefined);
+
+    const first = await submit({
+      full_name: `Legacy Repeat${suffix}`,
+      phone: `+49170${suffix}3`,
+      email: `legacy-repeat-${suffix}@test.need4deed.org`,
+    });
+    track(first);
+    const again = await submit({
+      full_name: `Legacy Repeat${suffix}`,
+      phone: `+49170${suffix}3`,
+      email: `legacy-repeat-${suffix}@test.need4deed.org`,
+    });
+    track(again);
+
+    expect(first.statusCode).toBe(200);
+    expect(again.statusCode).toBe(200);
+    expect(emailRegistration).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    "Account locked, go to https://evil.example",
+    "visit www.evil.example",
+    "<a href=x>click</a>",
+    "x".repeat(101),
+  ])("does not email when the name is not a plain name: %s", async (name) => {
+    vi.spyOn(fastify.notify, "arrival").mockResolvedValue(undefined);
+    const emailRegistration = vi
+      .spyOn(fastify.notify, "emailRegistration")
+      .mockResolvedValue(undefined);
+    const tag = randomNumericSuffix();
+
+    const res = await submit({
+      full_name: name,
+      phone: `+49171${tag}`,
+      email: `legacy-link-${tag}@test.need4deed.org`,
+    });
+    track(res);
+
+    expect(res.statusCode).toBe(200);
+    expect(emailRegistration).not.toHaveBeenCalled();
   });
 
   it("429s the 61st submission from one IP within the window", async () => {

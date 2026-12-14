@@ -29,6 +29,7 @@ import {
 import { getNgoLinkVolunteerNotificationText } from "../../utils/common";
 import { isIssuedBeforeCutoff } from "../../utils/credentials-cutoff";
 import { findLinkableAgent } from "../../utils/data/ngo-registration-token";
+import { emailErrorSummary } from "../../utils/email-error-summary";
 import { isNgoOwnedVolunteer } from "../../utils/pii/volunteer-visibility";
 
 function isDuplicateVolunteerProfile(err: unknown): boolean {
@@ -189,7 +190,9 @@ export default async function volunteerRegisterRoutes(
             isNgoOwned,
           })
           .catch((error) => {
-            logger.warn(`Registration confirmation email failed: ${error}`);
+            logger.warn(
+              `Registration confirmation email failed for volunteer ${id}: ${emailErrorSummary(error)}`,
+            );
           });
       }
 
