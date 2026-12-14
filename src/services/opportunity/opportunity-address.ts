@@ -74,14 +74,19 @@ export async function removeOwnAddress(
   manager: EntityManager,
   opportunity: Opportunity,
 ): Promise<void> {
-  if (!opportunity.addressId) {
+  const locked = await manager.findOne(Opportunity, {
+    select: { id: true, addressId: true },
+    where: { id: opportunity.id },
+    lock: { mode: "pessimistic_write" },
+  });
+  if (!locked?.addressId) {
     return;
   }
   await manager.update(Opportunity, opportunity.id, {
     addressId: null,
     districtId: null,
   });
-  await deleteAddressIfUnshared(opportunity.addressId, manager);
+  await deleteAddressIfUnshared(locked.addressId, manager);
 }
 
 // A postcode without a district link leaves the district to the backfill.

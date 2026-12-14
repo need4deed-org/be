@@ -92,6 +92,14 @@ const OWNER_TABLES = new Map<AddressOwnerEntity, string>([
   [Person, "person"],
 ]);
 
+function ownerTable(entity: AddressOwnerEntity): string {
+  const table = OWNER_TABLES.get(entity);
+  if (!table) {
+    throw new Error(`No address owner table for ${entity.name}.`);
+  }
+  return table;
+}
+
 export async function isAddressShared(
   addressId: number,
   manager: DataSource | EntityManager = dataSource,
@@ -103,7 +111,7 @@ export async function isAddressShared(
          OR EXISTS (SELECT 1 FROM "opportunity" WHERE "address_id" = $1 AND ($2 <> 'opportunity' OR "id" <> $3))
          OR EXISTS (SELECT 1 FROM "organization" WHERE "address_id" = $1 AND ($2 <> 'organization' OR "id" <> $3))
        AS "shared"`,
-    [addressId, except ? OWNER_TABLES.get(except.entity) : "", except?.id ?? 0],
+    [addressId, except ? ownerTable(except.entity) : "", except?.id ?? 0],
   );
   return shared;
 }
@@ -128,30 +136,36 @@ export async function patchOrReplaceAddress(
   postcodeData: Partial<Postcode>,
   manager: DataSource | EntityManager = dataSource,
 ): Promise<number | false> {
+  let addressId = addressData.id;
   if (
     manager instanceof EntityManager &&
     manager.queryRunner?.isTransactionActive
   ) {
-    await manager.getRepository(owner.entity).findOne({
-      select: { id: true },
+    const locked = await manager.getRepository(owner.entity).findOne({
+      select: { id: true, addressId: true },
       where: { id: owner.id },
       lock: { mode: "pessimistic_write" },
     });
+    addressId = locked?.addressId ?? addressId;
     await manager.getRepository(Address).findOne({
-      where: { id: addressData.id },
+      where: { id: addressId },
       lock: { mode: "pessimistic_write" },
     });
   }
 
-  const shared = await isAddressShared(addressData.id, manager, owner);
+  const shared = await isAddressShared(addressId, manager, owner);
   if (!shared) {
-    return (await patchAddress(addressData, postcodeData, manager))
-      ? addressData.id
+    return (await patchAddress(
+      { ...addressData, id: addressId },
+      postcodeData,
+      manager,
+    ))
+      ? addressId
       : false;
   }
 
   const current = await getRepository(manager, Address).findOneBy({
-    id: addressData.id,
+    id: addressId,
   });
   if (!current) {
     return false;
