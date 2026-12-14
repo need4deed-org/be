@@ -45,7 +45,7 @@ async function upsertContactAddress(
 
   if (person.addressId) {
     const patched = await patchOrReplaceAddress(
-      person.id,
+      { entity: Person, id: person.id },
       { id: person.addressId, ...addressData },
       postcodeData,
       manager,

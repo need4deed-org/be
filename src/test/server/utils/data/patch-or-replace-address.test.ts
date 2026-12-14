@@ -41,7 +41,7 @@ describe("patchOrReplaceAddress lock order", () => {
     const queries = await dataSource.transaction((manager) =>
       captureSql(() =>
         patchOrReplaceAddress(
-          person.id,
+          { entity: Person, id: person.id },
           { id: address.id },
           { id: postcode.id },
           manager,

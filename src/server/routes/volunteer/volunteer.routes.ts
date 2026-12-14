@@ -640,7 +640,7 @@ export default async function volunteerRoutes(
 
         if (addressData?.id) {
           const success = await patchOrReplaceAddress(
-            volunteer.personId,
+            { entity: Person, id: volunteer.personId },
             addressData as Partial<Address> & { id: number },
             resolvedPostcode ?? {},
             manager,

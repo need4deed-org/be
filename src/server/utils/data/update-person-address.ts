@@ -53,7 +53,7 @@ export async function updatePersonAddress(
       return person.addressId;
     }
     const addressId = await patchOrReplaceAddress(
-      person.id,
+      { entity: Person, id: person.id },
       { id: person.addressId, ...fields },
       postcodeData,
       manager,
