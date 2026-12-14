@@ -2,10 +2,13 @@ import { isAdminManageableRole, UserRole } from "need4deed-sdk";
 import { EntityManager, In, IsNull, Not } from "typeorm";
 import { AdminActionError, NotFoundError } from "../../../config";
 import ApiKey from "../../../data/entity/api-key.entity";
+import AgentPerson from "../../../data/entity/m2m/agent-person";
+import OrganizationPerson from "../../../data/entity/m2m/organization-person";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import logger from "../../../logger";
+import { deactivateVolunteerProfile } from "./deactivate-volunteer-profile";
 import {
   buildEraseSummaryMessage,
   erasedEmailFor,
@@ -89,6 +92,31 @@ export async function findManageableUser(
   return user;
 }
 
+async function eraseLogins(
+  manager: EntityManager,
+  loginIds: number[],
+  alsoRevokeIds: number[] = [],
+): Promise<void> {
+  const now = new Date();
+  for (const loginId of loginIds) {
+    await manager.update(
+      User,
+      { id: loginId },
+      {
+        isActive: false,
+        deactivatedAt: now,
+        credentialsValidAfter: now,
+        email: erasedEmailFor(loginId),
+      },
+    );
+  }
+  const revokeIds = [...loginIds, ...alsoRevokeIds];
+  for (const loginId of revokeIds) {
+    await revokeUserRefreshSessions(manager, loginId);
+  }
+  await revokeApiKeys(manager, revokeIds, now);
+}
+
 export async function eraseUserByAdmin(
   manager: EntityManager,
   id: number,
@@ -130,23 +158,7 @@ export async function eraseUserByAdmin(
         })
       ).map(({ id }) => id)
     : [];
-  const now = new Date();
-  for (const loginId of loginIds) {
-    await manager.update(
-      User,
-      { id: loginId },
-      {
-        isActive: false,
-        deactivatedAt: now,
-        credentialsValidAfter: now,
-        email: erasedEmailFor(loginId),
-      },
-    );
-  }
-  for (const loginId of [...loginIds, ...volunteerLoginIds]) {
-    await revokeUserRefreshSessions(manager, loginId);
-  }
-  await revokeApiKeys(manager, [...loginIds, ...volunteerLoginIds], now);
+  await eraseLogins(manager, loginIds, volunteerLoginIds);
   const eraseSummary = personId
     ? await erasePersonPii(manager, personId)
     : undefined;
@@ -156,4 +168,50 @@ export async function eraseUserByAdmin(
     `Account id:${loginIds.join(", id:")}`,
     eraseSummary,
   );
+}
+
+export async function eraseOwnAccount(
+  manager: EntityManager,
+  id: number,
+): Promise<void> {
+  const activeAdminIds = await lockActiveAdminIds(manager);
+  const user = await manager.findOne(User, {
+    where: { id },
+    lock: { mode: "for_no_key_update" },
+  });
+  if (!user) {
+    throw new NotFoundError(`User id:${id} not found.`);
+  }
+  const { personId } = user;
+
+  const logins = [user];
+  if (personId) {
+    const otherLogins = await manager.find(User, {
+      where: { personId, id: Not(id) },
+      order: { id: "ASC" },
+      lock: { mode: "for_no_key_update" },
+    });
+    logins.push(...otherLogins.filter((login) => !isErased(login)));
+  }
+  assertActiveAdminRemains(activeAdminIds, leavingAdminIds(logins));
+
+  if (personId) {
+    await deactivateVolunteerProfile(manager, personId, id);
+    await manager.update(
+      Volunteer,
+      { personId },
+      { infoAbout: () => "NULL", infoExperience: () => "NULL" },
+    );
+    await manager.delete(AgentPerson, { personId });
+    await manager.delete(OrganizationPerson, { personId });
+  }
+  await eraseLogins(
+    manager,
+    logins.map((login) => login.id),
+  );
+  if (personId) {
+    await erasePersonPii(manager, personId);
+  }
+
+  logger.info(`User ${id} erased their own account`);
 }
