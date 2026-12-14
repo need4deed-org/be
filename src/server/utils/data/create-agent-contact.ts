@@ -14,6 +14,7 @@ import { getRepository } from "../../../data/utils";
 import { createAddress, resolveAddressPostcode } from "./address";
 import { claimAgent } from "./claim-agent";
 import { isStaffRole } from "./is-staff-role";
+import { lockPersonEmail } from "./resolve-person-by-email";
 
 export type AgentContactResult = {
   agentPerson: AgentPerson;
@@ -125,6 +126,9 @@ export async function createAgentContact(
   const canLinkExisting = isStaffRole(callerRole);
 
   await dataSource.manager.transaction(async (manager) => {
+    if (input.email) {
+      await lockPersonEmail(manager, input.email);
+    }
     const personRepository = getRepository(manager, Person);
     const agentPersonRepository = getRepository(manager, AgentPerson);
 

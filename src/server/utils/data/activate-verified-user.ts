@@ -102,21 +102,16 @@ async function reviewMemberships(
 export async function activateVerifiedUser(
   manager: EntityManager,
   userId: number,
+  email: string,
 ): Promise<ActivateVerifiedUserResult> {
   return manager.transaction(async (tx) => {
     // the email lock goes before the User row lock, in the order createUserReclaimingEmail takes them
-    const unlocked = await tx.findOne(User, {
-      select: { id: true, email: true },
-      where: { id: userId },
-    });
-    if (unlocked) {
-      await lockPersonEmail(tx, unlocked.email);
-    }
+    await lockPersonEmail(tx, email);
     const user = await tx.findOne(User, {
       where: { id: userId },
       lock: { mode: "pessimistic_write" },
     });
-    if (!user || user.email !== unlocked?.email) {
+    if (!user || user.email !== email) {
       throw new BadRequestError("Invalid token.");
     }
     if (user.isActive) {

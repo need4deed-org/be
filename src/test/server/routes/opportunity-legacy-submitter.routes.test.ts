@@ -24,11 +24,7 @@ import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
 import { getRepository, hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
-import { createUserReclaimingEmail } from "../../../server/utils/data/assert-email-available";
-import {
-  lockPersonEmail,
-  resolvePersonByEmail,
-} from "../../../server/utils/data/resolve-person-by-email";
+import { lockPersonEmail } from "../../../server/utils/data/resolve-person-by-email";
 import { randomNumericSuffix, uniqueRemoteAddress } from "../../random";
 import { firstSeeded } from "../../seeded";
 
@@ -138,6 +134,17 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
       makeAgent("other"),
       makeAgent("hidden", true),
     ]);
+    const domainContact = await savePerson({
+      firstName: "Domain",
+      email: mail("domain-contact"),
+    });
+    await fastify.db.agentPersonRepository.save(
+      new AgentPerson({
+        agentId: agents.own.id,
+        personId: domainContact.id,
+        role: AgentRoleType.VOLUNTEER_COORDINATOR,
+      }),
+    );
   });
 
   afterEach(() => {
@@ -608,6 +615,7 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
       await lockPersonEmail(runner.manager, email);
       const [{ pid }] = await runner.query("SELECT pg_backend_pid() AS pid");
       pending = start();
+      pending.catch(() => undefined);
       await waitForBlockedBy(pid, waiters);
       await runner.commitTransaction();
     } catch (err) {
@@ -640,6 +648,34 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
   it("a sign-up verified while the form is submitted ends with one Person", async () => {
     spyArrival();
     const email = mail("race-verify");
+    const verify = await registerForVerify(email, "Vic");
+
+    const [verified, submitted] = await whileEmailLocked(email, 2, () =>
+      Promise.all([verify(), submit("own", { email, name: "Vic Verify" })]),
+    );
+
+    expect(verified.statusCode).toBe(200);
+    expect(submitted.statusCode).toBe(200);
+    expect(await personsWithEmail(email)).toHaveLength(1);
+  });
+
+  async function adminCookie(tag: string) {
+    const admin = await savePerson({
+      firstName: "Admin",
+      email: mail(`admin-${tag}`),
+    });
+    const user = await saveAccount(admin, UserRole.ADMIN);
+    return {
+      access: fastify.jwt.sign({
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        type: "access",
+      }),
+    };
+  }
+
+  async function registerForVerify(email: string, firstName: string) {
     const registered = await fastify.inject({
       method: "POST",
       url: "/user",
@@ -648,7 +684,7 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
         email,
         password: PASSWORD,
         role: UserRole.AGENT,
-        person: { firstName: "Vic", lastName: "Verify" },
+        person: { firstName, lastName: "Racer" },
       },
     });
     expect(registered.statusCode).toBe(201);
@@ -657,55 +693,66 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
       email,
       type: "verify",
     });
+    return () =>
+      fastify.inject({
+        method: "POST",
+        url: "/user/verify-email",
+        payload: { token },
+      });
+  }
 
-    const [verified, submitted] = await whileEmailLocked(email, 2, () =>
-      Promise.all([
-        fastify.inject({
-          method: "POST",
-          url: "/user/verify-email",
-          payload: { token },
-        }),
-        submit("own", { email, name: "Vic Verify" }),
-      ]),
-    );
-
-    expect(verified.statusCode).toBe(200);
-    expect(submitted.statusCode).toBe(200);
-    expect(await personsWithEmail(email)).toHaveLength(1);
-  });
-
-  it("a user created for an email while the form is submitted shares one Person", async () => {
+  it("a user an admin creates while the form is submitted shares one Person", async () => {
     spyArrival();
     const email = mail("race-admin");
-    const password = await hashPassword(PASSWORD);
+    const cookies = await adminCookie("create");
 
     const [created, submitted] = await whileEmailLocked(email, 2, () =>
       Promise.all([
-        createUserReclaimingEmail(
-          dataSource.manager,
-          email,
-          async (manager) =>
-            new User({
-              email,
-              password,
-              role: UserRole.AGENT,
-              isActive: true,
-              language: "en",
-              timezone: "CET",
-              person: await resolvePersonByEmail(
-                manager.getRepository(Person),
-                email,
-                { firstName: "Ada" },
-                "create",
-              ),
-            }),
-        ),
+        fastify.inject({
+          method: "POST",
+          url: "/user/admin",
+          cookies,
+          payload: {
+            email,
+            password: PASSWORD,
+            role: UserRole.AGENT,
+            person: { firstName: "Ada", lastName: "Admin" },
+          },
+        }),
         submit("own", { email, name: "Ada Admin" }),
       ]),
     );
 
-    expect(created.status).toBe("ok");
+    expect(created.statusCode).toBe(201);
     expect(submitted.statusCode).toBe(200);
+    expect(await personsWithEmail(email)).toHaveLength(1);
+  });
+
+  it("a contact staff add while the sign-up is verified shares one Person", async () => {
+    vi.spyOn(fastify.notify, "emailAgentAccess").mockResolvedValue(undefined);
+    const email = mail("race-contact");
+    const cookies = await adminCookie("contact");
+    const verify = await registerForVerify(email, "Cora");
+
+    const [verified, added] = await whileEmailLocked(email, 2, () =>
+      Promise.all([
+        verify(),
+        fastify.inject({
+          method: "POST",
+          url: `/agent/${agents.other.id}/contact`,
+          cookies,
+          payload: {
+            firstName: "Cora",
+            lastName: "Contact",
+            role: AgentRoleType.VOLUNTEER_COORDINATOR,
+            email,
+          },
+        }),
+      ]),
+    );
+
+    expect(verified.statusCode).toBe(200);
+    expect(added.statusCode).toBe(201);
     expect(await personsWithEmail(email)).toHaveLength(1);
   });
 
