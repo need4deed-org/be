@@ -602,7 +602,7 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
   ): Promise<T> {
     const runner = dataSource.createQueryRunner();
     await runner.connect();
-    let pending: Promise<T>;
+    let pending: Promise<T> | undefined;
     try {
       await runner.startTransaction();
       await lockPersonEmail(runner.manager, email);
@@ -610,10 +610,13 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
       pending = start();
       await waitForBlockedBy(pid, waiters);
       await runner.commitTransaction();
-    } finally {
+    } catch (err) {
       if (runner.isTransactionActive) {
         await runner.rollbackTransaction();
       }
+      await Promise.allSettled([pending]);
+      throw err;
+    } finally {
       await runner.release();
     }
     return pending;

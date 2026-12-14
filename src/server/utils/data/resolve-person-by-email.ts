@@ -5,7 +5,6 @@ import Person from "../../../data/entity/person.entity";
 import logger from "../../../logger";
 import { escapeLikePattern } from "./person-name-ilike";
 
-// every path that finds or attaches a Person by email takes this first, so they can't create two
 export async function lockPersonEmail(
   manager: EntityManager,
   email: string,
