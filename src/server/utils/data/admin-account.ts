@@ -1,16 +1,25 @@
-import { isAdminManageableRole, UserRole } from "need4deed-sdk";
+import {
+  EntityTableName,
+  isAdminManageableRole,
+  UserRole,
+} from "need4deed-sdk";
 import { EntityManager, In, IsNull, Not } from "typeorm";
 import { AdminActionError, NotFoundError } from "../../../config";
 import ApiKey from "../../../data/entity/api-key.entity";
+import Comment from "../../../data/entity/comment.entity";
+import Deal from "../../../data/entity/deal.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import OrganizationPerson from "../../../data/entity/m2m/organization-person";
 import Person from "../../../data/entity/person.entity";
+import Timeline from "../../../data/entity/timeline.entity";
 import User from "../../../data/entity/user.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import logger from "../../../logger";
+import { lockPerson } from "./create-agent-contact";
 import { deactivateVolunteerProfile } from "./deactivate-volunteer-profile";
 import {
   buildEraseSummaryMessage,
+  describeOtherRoles,
   erasedEmailFor,
   erasePersonPii,
 } from "./erase-person-pii";
@@ -92,7 +101,7 @@ export async function findManageableUser(
   return user;
 }
 
-async function eraseLogins(
+export async function eraseLogins(
   manager: EntityManager,
   loginIds: number[],
   alsoRevokeIds: number[] = [],
@@ -106,11 +115,15 @@ async function eraseLogins(
         isActive: false,
         deactivatedAt: now,
         credentialsValidAfter: now,
+        sessionsValidAfter: now,
         email: erasedEmailFor(loginId),
       },
     );
   }
-  const revokeIds = [...loginIds, ...alsoRevokeIds];
+  const revokeIds = [...new Set([...loginIds, ...alsoRevokeIds])];
+  if (!revokeIds.length) {
+    return;
+  }
   for (const loginId of revokeIds) {
     await revokeUserRefreshSessions(manager, loginId);
   }
@@ -175,33 +188,26 @@ export async function eraseOwnAccount(
   id: number,
 ): Promise<void> {
   const activeAdminIds = await lockActiveAdminIds(manager);
-  const user = await manager.findOne(User, {
+  const caller = await manager.findOne(User, {
+    select: { id: true, personId: true },
     where: { id },
-    lock: { mode: "for_no_key_update" },
   });
-  if (!user) {
+  if (!caller) {
     throw new NotFoundError(`User id:${id} not found.`);
   }
-  const { personId } = user;
-
-  const logins = [user];
-  if (personId) {
-    const otherLogins = await manager.find(User, {
-      where: { personId, id: Not(id) },
+  const { personId } = caller;
+  const logins = (
+    await manager.find(User, {
+      where: personId ? { personId } : { id },
       order: { id: "ASC" },
       lock: { mode: "for_no_key_update" },
-    });
-    logins.push(...otherLogins.filter((login) => !isErased(login)));
-  }
+    })
+  ).filter((login) => login.id === id || !isErased(login));
   assertActiveAdminRemains(activeAdminIds, leavingAdminIds(logins));
 
   if (personId) {
-    await deactivateVolunteerProfile(manager, personId, id);
-    await manager.update(
-      Volunteer,
-      { personId },
-      { infoAbout: () => "NULL", infoExperience: () => "NULL" },
-    );
+    await lockPerson(manager, personId);
+    await eraseVolunteerProfile(manager, personId, id);
     await manager.delete(AgentPerson, { personId });
     await manager.delete(OrganizationPerson, { personId });
   }
@@ -210,8 +216,46 @@ export async function eraseOwnAccount(
     logins.map((login) => login.id),
   );
   if (personId) {
-    await erasePersonPii(manager, personId);
+    const summary = await erasePersonPii(manager, personId);
+    const leftBehind = describeOtherRoles(summary);
+    if (leftBehind.length) {
+      logger.info(
+        `User ${id} erased their own account; anonymized identity remains on ${leftBehind.join(", ")}`,
+      );
+      return;
+    }
   }
-
   logger.info(`User ${id} erased their own account`);
+}
+
+async function eraseVolunteerProfile(
+  manager: EntityManager,
+  personId: number,
+  actorUserId: number,
+): Promise<void> {
+  await deactivateVolunteerProfile(manager, personId, actorUserId);
+  const volunteer = await manager.findOne(Volunteer, {
+    select: { id: true, dealId: true },
+    where: { personId },
+  });
+  if (!volunteer) {
+    return;
+  }
+  await manager.update(
+    Volunteer,
+    { id: volunteer.id },
+    { infoAbout: null, infoExperience: null },
+  );
+  if (volunteer.dealId) {
+    await manager.update(Deal, { id: volunteer.dealId }, { info: null });
+  }
+  await manager.delete(Comment, {
+    entityType: EntityTableName.VOLUNTEER,
+    entityId: volunteer.id,
+  });
+  await manager.delete(Timeline, {
+    targetEntityType: EntityTableName.VOLUNTEER,
+    targetEntityId: volunteer.id,
+    contentEntityType: EntityTableName.LEAD,
+  });
 }

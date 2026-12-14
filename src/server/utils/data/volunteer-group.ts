@@ -20,12 +20,11 @@ import User from "../../../data/entity/user.entity";
 import VolunteerGroup from "../../../data/entity/volunteer-group.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { dtoGroupGet } from "../../../services/dto/dto-group";
-import { lockActiveAdminIds, revokeApiKeys } from "./admin-account";
+import { eraseLogins, lockActiveAdminIds } from "./admin-account";
 import { erasedEmailFor, erasePersonPii } from "./erase-person-pii";
 import { isStaffRole } from "./is-staff-role";
 import { VOLUNTEER_GROUP_LOCK_KEY } from "./link-agent-organization";
 import { findNeed4deedAgentId, isNeed4deedWebsite } from "./need4deed-agent";
-import { revokeUserRefreshSessions } from "./refresh-session";
 
 const isErasedUser = (user: Pick<User, "id" | "email">) =>
   user.email === erasedEmailFor(user.id);
@@ -414,28 +413,11 @@ export async function deleteVolunteerGroup(
         (user) => user.role !== UserRole.VOLUNTEER && !isErasedUser(user),
       );
 
-      const now = new Date();
-      for (const login of nonVolunteerLogins) {
-        await manager.update(
-          User,
-          { id: login.id },
-          {
-            isActive: false,
-            deactivatedAt: now,
-            credentialsValidAfter: now,
-            sessionsValidAfter: now,
-            email: erasedEmailFor(login.id),
-          },
-        );
-      }
-
-      const revokeIds = usersToRevoke.map((user) => user.id);
-      if (revokeIds.length > 0) {
-        for (const userId of revokeIds) {
-          await revokeUserRefreshSessions(manager, userId);
-        }
-        await revokeApiKeys(manager, revokeIds, now);
-      }
+      await eraseLogins(
+        manager,
+        nonVolunteerLogins.map((login) => login.id),
+        usersToRevoke.map((user) => user.id),
+      );
 
       for (const personId of personIdsToErase) {
         await erasePersonPii(manager, personId);

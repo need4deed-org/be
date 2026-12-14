@@ -2,12 +2,14 @@ import { FastifyInstance } from "fastify";
 import {
   AgentMembershipStatus,
   AgentRoleType,
+  EntityTableName,
   OpportunityVolunteerStatusType,
   UserRole,
   VolunteerStateEngagementType,
 } from "need4deed-sdk";
 import { EntityManager, In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import Comment from "../../../data/entity/comment.entity";
 import Deal from "../../../data/entity/deal.entity";
 import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
@@ -2227,6 +2229,23 @@ describe("DELETE /user/:id deactivates the caller's volunteer profile (be#1044)"
       { infoAbout: "About me", infoExperience: "My experience" },
     );
     await manager.update(
+      Deal,
+      { id: volunteer.dealId },
+      { info: "Lives near the shelter" },
+    );
+    const de = await fastify.db.languageRepository.findOneByOrFail({
+      isoCode: "de",
+    });
+    const comment = await fastify.db.commentRepository.save(
+      new Comment({
+        text: "Coordinator note",
+        entityType: EntityTableName.VOLUNTEER,
+        entityId: volunteer.id,
+        userId: user.id,
+        languageId: de.id,
+      }),
+    );
+    await manager.update(
       Person,
       { id: volunteer.personId },
       { email: `vol-pii-${randomNumericSuffix()}@example.com` },
@@ -2248,6 +2267,13 @@ describe("DELETE /user/:id deactivates the caller's volunteer profile (be#1044)"
     });
     expect(refreshed.infoAbout).toBeNull();
     expect(refreshed.infoExperience).toBeNull();
+    const deal = await fastify.db.dealRepository.findOneByOrFail({
+      id: volunteer.dealId,
+    });
+    expect(deal.info).toBeNull();
+    expect(
+      await fastify.db.commentRepository.existsBy({ id: comment.id }),
+    ).toBe(false);
     const account = await fastify.db.userRepository.findOneByOrFail({
       id: user.id,
     });
