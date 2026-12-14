@@ -43,6 +43,7 @@ describe("accompanying appointments are at least 7 working days out", () => {
 
   const earliest = () => new Date(minAppointmentDate().getTime() + 10 * HOUR);
   const tooSoon = () => new Date(minAppointmentDate().getTime() - 12 * HOUR);
+  const tooEarly = () => new Date(minAppointmentDate().getTime() + 8 * HOUR);
 
   const create = (as: Caller, appointment: Date | string) =>
     fastify.inject({
@@ -193,6 +194,22 @@ describe("accompanying appointments are at least 7 working days out", () => {
       createdId(res);
     });
 
+    it("rejects an agent's appointment before 9:00", async () => {
+      const res = await create("agent", tooEarly());
+
+      expect(res.statusCode).toBe(400);
+      expect(res.json().message).toBe(
+        "The appointment can't start before 9:00.",
+      );
+    });
+
+    it("lets a coordinator set an appointment before 9:00", async () => {
+      const res = await create("coordinator", tooEarly());
+
+      expect(res.statusCode).toBe(201);
+      createdId(res);
+    });
+
     it("rejects an unparseable appointment date", async () => {
       const res = await create("agent", "not-a-date");
 
@@ -239,6 +256,29 @@ describe("accompanying appointments are at least 7 working days out", () => {
       expect(res.statusCode).toBe(400);
     });
 
+    it("rejects moving the time before 9:00", async () => {
+      const res = await patch(
+        insideWindowId,
+        appointment(berlinDay(tooSoon()), "05:00"),
+      );
+
+      expect(res.statusCode).toBe(400);
+      expect(res.json().message).toContain("before 9:00");
+    });
+
+    it("rejects a new date without a time", async () => {
+      const res = await patch(insideWindowId, {
+        accompanyingDetails: {
+          appointmentDate: berlinDay(earliest()),
+          appointmentAddress: "Teststraße 2",
+          refugeeName: "John Doe",
+        },
+      });
+
+      expect(res.statusCode).toBe(400);
+      expect(res.json().message).toBe("The appointment time is required.");
+    });
+
     it("accepts moving the appointment to the 7th working day", async () => {
       const res = await patch(
         insideWindowId,
@@ -249,8 +289,8 @@ describe("accompanying appointments are at least 7 working days out", () => {
     });
   });
 
-  it("rejects a too-soon appointment on the public legacy form", async () => {
-    const res = await fastify.inject({
+  const createLegacy = (appointment: Date) =>
+    fastify.inject({
       method: "POST",
       url: "/opportunity/legacy",
       payload: {
@@ -267,13 +307,23 @@ describe("accompanying appointments are at least 7 working days out", () => {
         rac_plz: postcodeValue,
         accomp_address: "Teststraße 1",
         accomp_postcode: postcodeValue,
-        accomp_datetime: tooSoon().toISOString(),
+        accomp_datetime: appointment.toISOString(),
         accomp_name: "John Doe",
         accomp_phone: "420-024",
         accomp_translation: "deutsche",
       },
     });
 
+  it("rejects a too-soon appointment on the public legacy form", async () => {
+    const res = await createLegacy(tooSoon());
+
     expect(res.statusCode).toBe(400);
+  });
+
+  it("rejects an appointment before 9:00 on the public legacy form", async () => {
+    const res = await createLegacy(tooEarly());
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().message).toBe("The appointment can't start before 9:00.");
   });
 });
