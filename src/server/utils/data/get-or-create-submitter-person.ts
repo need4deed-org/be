@@ -13,7 +13,7 @@ import Person from "../../../data/entity/person.entity";
 import { AgentPersonSource } from "../../../data/types";
 import { getRepository, normalizePostcode } from "../../../data/utils";
 import { getNameFields } from "../../../services/dto/utils";
-import { createAddress, isAddressShared, lockOwnerAddressId } from "./address";
+import { createAddress, isAddressShared } from "./address";
 import { findPersonsByEmail } from "./resolve-person-by-email";
 
 type SubmitterFields = Pick<
@@ -64,10 +64,15 @@ async function addSubmitterAddressIfMissing(
 
   // a concurrent PATCH /person may give the Person its own address: decide on the locked row
   const run = async (em: EntityManager) => {
-    const addressId = await lockOwnerAddressId(
-      { entity: Person, id: person.id },
-      em,
-    );
+    const locked = await getRepository(em, Person).findOne({
+      select: { id: true, addressId: true },
+      where: { id: person.id },
+      lock: { mode: "pessimistic_write" },
+    });
+    if (!locked) {
+      return;
+    }
+    const { addressId } = locked;
     if (addressId && (await hasOwnAddress(person.id, addressId, em))) {
       person.addressId = addressId;
       return;
