@@ -1,22 +1,17 @@
-import {
-  EntityTableName,
-  isAdminManageableRole,
-  UserRole,
-} from "need4deed-sdk";
+import { isAdminManageableRole, UserRole } from "need4deed-sdk";
 import { EntityManager, In, IsNull, Not } from "typeorm";
 import { AdminActionError, NotFoundError } from "../../../config";
 import ApiKey from "../../../data/entity/api-key.entity";
-import Comment from "../../../data/entity/comment.entity";
 import Deal from "../../../data/entity/deal.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import OrganizationPerson from "../../../data/entity/m2m/organization-person";
 import Person from "../../../data/entity/person.entity";
-import Timeline from "../../../data/entity/timeline.entity";
 import User from "../../../data/entity/user.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import logger from "../../../logger";
 import { lockPerson } from "./create-agent-contact";
 import { deactivateVolunteerProfile } from "./deactivate-volunteer-profile";
+import { deleteVolunteerNotes } from "./delete-volunteer-notes";
 import {
   buildEraseSummaryMessage,
   describeOtherRoles,
@@ -258,13 +253,5 @@ async function eraseVolunteerProfile(
   if (volunteer.dealId) {
     await manager.update(Deal, { id: volunteer.dealId }, { info: null });
   }
-  await manager.delete(Comment, {
-    entityType: EntityTableName.VOLUNTEER,
-    entityId: volunteer.id,
-  });
-  await manager.delete(Timeline, {
-    targetEntityType: EntityTableName.VOLUNTEER,
-    targetEntityId: volunteer.id,
-    contentEntityType: EntityTableName.LEAD,
-  });
+  await deleteVolunteerNotes(manager, volunteer.id);
 }

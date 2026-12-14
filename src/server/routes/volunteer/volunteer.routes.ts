@@ -2,7 +2,6 @@ import { FastifyInstance, FastifyPluginOptions, FastifyRequest } from "fastify";
 import {
   ApiVolunteerGet,
   ApiVolunteerGetList,
-  EntityTableName,
   Lang,
   QueryParamsKeys,
   SortOrder,
@@ -13,11 +12,11 @@ import { EntityManager, FindOptionsOrder, In } from "typeorm";
 import {
   BadRequestError,
   ConflictError,
+  DeactivatedVolunteerError,
   NotFoundError,
   UnauthorizedError,
 } from "../../../config";
 import { dataSource } from "../../../data/data-source";
-import Comment from "../../../data/entity/comment.entity";
 import Deal from "../../../data/entity/deal.entity";
 import Address from "../../../data/entity/location/address.entity";
 import Postcode from "../../../data/entity/location/postcode.entity";
@@ -27,7 +26,6 @@ import DealLanguage from "../../../data/entity/m2m/deal-language";
 import DealSkill from "../../../data/entity/m2m/deal-skill";
 import DealTimeslot from "../../../data/entity/m2m/deal-timeslot";
 import Person from "../../../data/entity/person.entity";
-import Timeline from "../../../data/entity/timeline.entity";
 import VolunteerAuditLog from "../../../data/entity/volunteer/volunteer-audit-log.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { updateOpportunityMatching } from "../../../data/utils";
@@ -78,7 +76,9 @@ import {
   volunteerCommuteIdWhere,
 } from "../../utils";
 import { resolveCommentReadScope } from "../../utils/data/comment-read-scope";
+import { deleteVolunteerNotes } from "../../utils/data/delete-volunteer-notes";
 import { engagementChangeDetail } from "../../utils/data/engagement-change-detail";
+import { isVolunteerErased } from "../../utils/data/is-volunteer-deactivated";
 import { getNeed4deedAgentId } from "../../utils/data/need4deed-agent";
 import { findVolunteerIdsActiveFromOnetimer } from "../../utils/data/onetimer-active-period";
 import { changeVolunteerLeadFrom } from "../../utils/data/volunteer-lead-from";
@@ -383,6 +383,11 @@ export default async function volunteerRoutes(
       });
       if (!volunteer) {
         throw new NotFoundError(`Volunteer (id=${id}) not found.`);
+      }
+      if (await isVolunteerErased(volunteerRepository.manager, id)) {
+        throw new DeactivatedVolunteerError(
+          "This volunteer deleted their account.",
+        );
       }
       const dealId = volunteer.dealId;
 
@@ -878,15 +883,7 @@ export default async function volunteerRoutes(
 
       await dataSource.manager.transaction(async (manager) => {
         await manager.delete(Volunteer, { id });
-        await manager.delete(Timeline, {
-          targetEntityType: EntityTableName.VOLUNTEER,
-          targetEntityId: id,
-          contentEntityType: EntityTableName.LEAD,
-        });
-        await manager.delete(Comment, {
-          entityType: EntityTableName.VOLUNTEER,
-          entityId: id,
-        });
+        await deleteVolunteerNotes(manager, id);
         if (dealId) {
           await manager.delete(Deal, { id: dealId });
         }

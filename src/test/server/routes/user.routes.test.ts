@@ -2280,6 +2280,41 @@ describe("DELETE /user/:id deactivates the caller's volunteer profile (be#1044)"
     expect(account.email).toBe(erasedEmailFor(user.id));
   });
 
+  it("refuses staff edits of a volunteer who deleted their account", async () => {
+    const { volunteer, user, accessToken } = await volunteerAccount();
+    const coordinator = await fastify.db.userRepository.save(
+      new User({
+        email: `self-delete-coord-${randomNumericSuffix()}@example.com`,
+        password: await hashPassword("test_password"),
+        role: UserRole.COORDINATOR,
+        isActive: true,
+      }),
+    );
+    userIds.push(coordinator.id);
+    const coordinatorToken = fastify.jwt.sign({
+      id: coordinator.id,
+      email: coordinator.email,
+      role: coordinator.role,
+      type: "access",
+    });
+
+    expect((await selfDelete(user.id, accessToken)).statusCode).toBe(200);
+
+    const res = await fastify.inject({
+      method: "PATCH",
+      url: `/volunteer/${volunteer.id}`,
+      cookies: { access: coordinatorToken },
+      payload: { statusEngagement: VolunteerStateEngagementType.ACTIVE },
+    });
+    expect(res.statusCode, res.body).toBe(409);
+    const refreshed = await fastify.db.volunteerRepository.findOneByOrFail({
+      id: volunteer.id,
+    });
+    expect(refreshed.statusEngagement).toBe(
+      VolunteerStateEngagementType.INACTIVE,
+    );
+  });
+
   it("also ends the volunteer profile when a staff login of the same person is deleted", async () => {
     const { volunteer, user, accessToken } = await volunteerAccount(
       UserRole.COORDINATOR,
