@@ -17,10 +17,9 @@ import {
   describeOtherRoles,
   erasedEmailFor,
   erasePersonPii,
+  isErasedLogin,
 } from "./erase-person-pii";
 import { revokeUserRefreshSessions } from "./refresh-session";
-
-const isErased = (user: User) => user.email === erasedEmailFor(user.id);
 
 // Lock before any other user row, so concurrent admin actions can't deadlock.
 export async function lockActiveAdminIds(
@@ -87,7 +86,7 @@ export async function findManageableUser(
       "You can't do this to your own account.",
     );
   }
-  if (isErased(user)) {
+  if (isErasedLogin(user)) {
     throw new AdminActionError("erased", "This account was deleted.");
   }
   if (user.personId) {
@@ -153,7 +152,7 @@ export async function eraseUserByAdmin(
         "This account belongs to the same person as your own account.",
       );
     }
-    logins.push(...otherLogins.filter((login) => !isErased(login)));
+    logins.push(...otherLogins.filter((login) => !isErasedLogin(login)));
   }
   assertActiveAdminRemains(activeAdminIds, leavingAdminIds(logins));
 
@@ -190,28 +189,19 @@ export async function eraseOwnAccount(
     throw new NotFoundError(`User id:${id} not found.`);
   }
   const { personId } = caller;
-  const loginScope = personId ? { personId } : { id };
-  const unlockedLogins = await manager.find(User, {
-    select: { id: true, role: true, isActive: true },
-    where: loginScope,
-  });
-  const activeAdminIds = leavingAdminIds(unlockedLogins).length
-    ? await lockActiveAdminIds(manager)
-    : null;
+  const activeAdminIds = await lockActiveAdminIds(manager);
   const logins = (
     await manager.find(User, {
-      where: loginScope,
+      where: personId ? { personId } : { id },
       order: { id: "ASC" },
       lock: { mode: "for_no_key_update" },
     })
-  ).filter((login) => login.id === id || !isErased(login));
-  if (activeAdminIds) {
-    assertActiveAdminRemains(activeAdminIds, leavingAdminIds(logins));
-  }
+  ).filter((login) => login.id === id || !isErasedLogin(login));
+  assertActiveAdminRemains(activeAdminIds, leavingAdminIds(logins));
 
   if (personId) {
-    await lockPerson(manager, personId);
     await eraseVolunteerProfile(manager, personId, id);
+    await lockPerson(manager, personId);
     await manager.delete(AgentPerson, { personId });
     await manager.delete(OrganizationPerson, { personId });
   }

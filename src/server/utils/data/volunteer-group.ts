@@ -21,13 +21,10 @@ import VolunteerGroup from "../../../data/entity/volunteer-group.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { dtoGroupGet } from "../../../services/dto/dto-group";
 import { eraseLogins, lockActiveAdminIds } from "./admin-account";
-import { erasedEmailFor, erasePersonPii } from "./erase-person-pii";
+import { erasePersonPii, isErasedLogin } from "./erase-person-pii";
 import { isStaffRole } from "./is-staff-role";
 import { VOLUNTEER_GROUP_LOCK_KEY } from "./link-agent-organization";
 import { findNeed4deedAgentId, isNeed4deedWebsite } from "./need4deed-agent";
-
-const isErasedUser = (user: Pick<User, "id" | "email">) =>
-  user.email === erasedEmailFor(user.id);
 
 function normalizeGroupTitle(rawTitle: string): string {
   const title = rawTitle.trim();
@@ -82,7 +79,7 @@ async function countNonErasedGroupAccounts(
       role: Not(UserRole.VOLUNTEER),
     },
   });
-  return users.filter((user) => !isErasedUser(user)).length;
+  return users.filter((user) => !isErasedLogin(user)).length;
 }
 
 export async function computeGroupCounts(
@@ -323,7 +320,7 @@ export async function deleteVolunteerGroup(
               role: Not(UserRole.VOLUNTEER),
             },
           })
-        ).filter((user) => !isErasedUser(user))
+        ).filter((user) => !isErasedLogin(user))
       : [];
 
   const counts: ApiGroupCounts = {
@@ -410,7 +407,7 @@ export async function deleteVolunteerGroup(
         (user) => user.personId !== null && eraseSet.has(user.personId),
       );
       const nonVolunteerLogins = usersToRevoke.filter(
-        (user) => user.role !== UserRole.VOLUNTEER && !isErasedUser(user),
+        (user) => user.role !== UserRole.VOLUNTEER && !isErasedLogin(user),
       );
 
       await eraseLogins(

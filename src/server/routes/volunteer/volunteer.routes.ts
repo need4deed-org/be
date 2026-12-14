@@ -12,7 +12,6 @@ import { EntityManager, FindOptionsOrder, In } from "typeorm";
 import {
   BadRequestError,
   ConflictError,
-  DeactivatedVolunteerError,
   NotFoundError,
   UnauthorizedError,
 } from "../../../config";
@@ -78,7 +77,7 @@ import {
 import { resolveCommentReadScope } from "../../utils/data/comment-read-scope";
 import { deleteVolunteerNotes } from "../../utils/data/delete-volunteer-notes";
 import { engagementChangeDetail } from "../../utils/data/engagement-change-detail";
-import { isVolunteerErased } from "../../utils/data/is-volunteer-deactivated";
+import { assertVolunteerNotErased } from "../../utils/data/is-volunteer-deactivated";
 import { getNeed4deedAgentId } from "../../utils/data/need4deed-agent";
 import { findVolunteerIdsActiveFromOnetimer } from "../../utils/data/onetimer-active-period";
 import { changeVolunteerLeadFrom } from "../../utils/data/volunteer-lead-from";
@@ -384,11 +383,6 @@ export default async function volunteerRoutes(
       if (!volunteer) {
         throw new NotFoundError(`Volunteer (id=${id}) not found.`);
       }
-      if (await isVolunteerErased(volunteerRepository.manager, id)) {
-        throw new DeactivatedVolunteerError(
-          "This volunteer deleted their account.",
-        );
-      }
       const dealId = volunteer.dealId;
 
       const role = request.authUser?.role;
@@ -407,6 +401,7 @@ export default async function volunteerRoutes(
       if (canEditAsGroup && isInactive(volunteer.ownerAgent)) {
         throw new UnauthorizedError("This NGO is inactive.");
       }
+      await assertVolunteerNotErased(volunteerRepository.manager, id);
       const { leadFromChanges } = request.body;
       if (leadFromChanges?.length && !isStaffRole(role)) {
         throw new UnauthorizedError();
@@ -598,6 +593,7 @@ export default async function volunteerRoutes(
         if (!locked) {
           throw new NotFoundError(`Volunteer (id=${id}) not found.`);
         }
+        await assertVolunteerNotErased(manager, id);
         if (
           locked.ownerAgentId !== volunteer.ownerAgentId ||
           (volunteerData?.statusEngagement !== undefined &&

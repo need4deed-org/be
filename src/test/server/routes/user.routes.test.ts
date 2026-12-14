@@ -2,6 +2,8 @@ import { FastifyInstance } from "fastify";
 import {
   AgentMembershipStatus,
   AgentRoleType,
+  ContactMethodType,
+  ContactType,
   EntityTableName,
   OpportunityVolunteerStatusType,
   UserRole,
@@ -2280,7 +2282,7 @@ describe("DELETE /user/:id deactivates the caller's volunteer profile (be#1044)"
     expect(account.email).toBe(erasedEmailFor(user.id));
   });
 
-  it("refuses staff edits of a volunteer who deleted their account", async () => {
+  it("refuses staff edits, comments and contact logs on a volunteer who deleted their account", async () => {
     const { volunteer, user, accessToken } = await volunteerAccount();
     const coordinator = await fastify.db.userRepository.save(
       new User({
@@ -2313,6 +2315,29 @@ describe("DELETE /user/:id deactivates the caller's volunteer profile (be#1044)"
     expect(refreshed.statusEngagement).toBe(
       VolunteerStateEngagementType.INACTIVE,
     );
+
+    const comment = await fastify.inject({
+      method: "POST",
+      url: "/comment",
+      cookies: { access: coordinatorToken },
+      payload: {
+        text: "Called them today",
+        entityType: EntityTableName.VOLUNTEER,
+        entityId: volunteer.id,
+      },
+    });
+    expect(comment.statusCode, comment.body).toBe(409);
+    const communication = await fastify.inject({
+      method: "POST",
+      url: `/volunteer/${volunteer.id}/communication`,
+      cookies: { access: coordinatorToken },
+      payload: {
+        contactType: ContactType.CALL,
+        contactMethod: ContactMethodType.PHONE,
+        date: new Date().toISOString(),
+      },
+    });
+    expect(communication.statusCode, communication.body).toBe(409);
   });
 
   it("also ends the volunteer profile when a staff login of the same person is deleted", async () => {

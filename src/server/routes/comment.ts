@@ -30,6 +30,7 @@ import {
   resolveCommentReadScope,
   staffCommentWhere,
 } from "../utils/data/comment-read-scope";
+import { assertVolunteerNotErased } from "../utils/data/is-volunteer-deactivated";
 
 const COMMENT_READER_ROLES = STAFF_ROLES;
 
@@ -248,6 +249,9 @@ export default async function commentRoutes(
         }))
       ) {
         throw new NotFoundError(`Volunteer (id:${entityId}) not found.`);
+      }
+      if (entityType === EntityTableName.VOLUNTEER) {
+        await assertVolunteerNotErased(commentRepository.manager, entityId);
       }
 
       const errors = await validate(newComment);

@@ -4,6 +4,7 @@ import { UnauthorizedError } from "../../../config";
 import { dtoCommunication } from "../../../services/dto/dto-communication";
 import { idParamSchema } from "../../schema";
 import { isStaffRole } from "../../utils";
+import { assertVolunteerNotErased } from "../../utils/data/is-volunteer-deactivated";
 import { markVolunteerBriefed } from "../../utils/data/mark-volunteer-briefed";
 
 export default function volunteerCommunicationRoutes(
@@ -77,6 +78,10 @@ export default function volunteerCommunicationRoutes(
     },
     async (request, reply) => {
       const volunteerId = Number(request.params.id);
+      await assertVolunteerNotErased(
+        fastify.db.communicationRepository.manager,
+        volunteerId,
+      );
 
       const communication = await fastify.db.communicationRepository.save({
         ...request.body,

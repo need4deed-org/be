@@ -22,6 +22,7 @@ import {
   resolveAgentAppreciationAccess,
 } from "../../utils/data/agent-appreciation-access";
 import { isStaffRole } from "../../utils/data/is-staff-role";
+import { assertVolunteerNotErased } from "../../utils/data/is-volunteer-deactivated";
 import { maskForCaller } from "../../utils/pii/pre-serialization";
 
 export default function volunteerAppreciationRoutes(
@@ -130,6 +131,10 @@ export default function volunteerAppreciationRoutes(
       const userId = request.authUser!.id;
       const { title, status, dateDue, dateDelivery, opportunityId } =
         request.body;
+      await assertVolunteerNotErased(
+        fastify.db.appreciationRepository.manager,
+        volunteerId,
+      );
       const groupScope = await resolveGroupCoordinatorScope(request);
       let canAppreciateAsGroup = false;
       if (groupScope !== null) {

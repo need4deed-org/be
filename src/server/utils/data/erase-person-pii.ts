@@ -108,9 +108,11 @@ const ERASED_EMAIL_DOMAIN = "@erased.need4deed.org";
 export const erasedEmailFor = (userId: number) =>
   `deleted-user-${userId}${ERASED_EMAIL_DOMAIN}`;
 
-export const erasedEmail = () => Like(`deleted-user-%${ERASED_EMAIL_DOMAIN}`);
+export const isErasedLogin = (user: Pick<User, "id" | "email">) =>
+  user.email === erasedEmailFor(user.id);
 
-export const notErasedEmail = () => Not(erasedEmail());
+export const notErasedEmail = () =>
+  Not(Like(`deleted-user-%${ERASED_EMAIL_DOMAIN}`));
 
 export async function erasePersonPii(
   manager: EntityManager,

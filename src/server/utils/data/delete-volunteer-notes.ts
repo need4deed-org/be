@@ -10,7 +10,6 @@ export async function deleteVolunteerNotes(
   await manager.delete(Timeline, {
     targetEntityType: EntityTableName.VOLUNTEER,
     targetEntityId: volunteerId,
-    contentEntityType: EntityTableName.LEAD,
   });
   await manager.delete(Comment, {
     entityType: EntityTableName.VOLUNTEER,
