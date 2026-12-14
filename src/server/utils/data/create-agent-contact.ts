@@ -126,7 +126,7 @@ export async function createAgentContact(
   const canLinkExisting = isStaffRole(callerRole);
 
   await dataSource.manager.transaction(async (manager) => {
-    if (canLinkExisting && input.email) {
+    if (input.email) {
       await lockPersonEmail(manager, input.email);
     }
     const personRepository = getRepository(manager, Person);

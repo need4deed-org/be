@@ -414,7 +414,7 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
       }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    throw new Error("the form never waited on the held lock");
+    throw new Error(`waiter ${waiters} never blocked on the held lock`);
   }
 
   it("keeps an address a concurrent change gives the no-login Person", async () => {
@@ -794,6 +794,52 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
       expect(await personsWithEmail(email)).toHaveLength(1);
     },
   );
+
+  it("a contact an NGO member adds before the sign-up is verified shares one Person", async () => {
+    vi.spyOn(fastify.notify, "emailAgentAccess").mockResolvedValue(undefined);
+    const email = mail("race-member-contact");
+    const member = await savePerson({
+      firstName: "Mia",
+      email: mail("member"),
+    });
+    await fastify.db.agentPersonRepository.save(
+      new AgentPerson({
+        agentId: agents.other.id,
+        personId: member.id,
+        role: AgentRoleType.VOLUNTEER_COORDINATOR,
+      }),
+    );
+    const memberUser = await saveAccount(member);
+    const cookies = {
+      access: fastify.jwt.sign({
+        id: memberUser.id,
+        email: memberUser.email,
+        role: memberUser.role,
+        type: "access",
+      }),
+    };
+    const verify = await registerForVerify(email, "Mona");
+
+    const [added, verified] = await whileEmailLocked(email, [
+      () =>
+        fastify.inject({
+          method: "POST",
+          url: `/agent/${agents.other.id}/contact`,
+          cookies,
+          payload: {
+            firstName: "Mona",
+            lastName: "Member",
+            role: AgentRoleType.VOLUNTEER_COORDINATOR,
+            email,
+          },
+        }),
+      verify,
+    ]);
+
+    expect(added.statusCode).toBe(201);
+    expect(verified.statusCode).toBe(200);
+    expect(await personsWithEmail(email)).toHaveLength(1);
+  });
 
   it.each([
     { order: "edit first", reversed: false },

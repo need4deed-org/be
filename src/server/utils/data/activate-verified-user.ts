@@ -1,6 +1,6 @@
 import { randomBytes } from "crypto";
 import { AgentMembershipStatus, UserRole } from "need4deed-sdk";
-import { EntityManager, IsNull } from "typeorm";
+import { EntityManager, ILike, IsNull } from "typeorm";
 import {
   AccountDeactivatedError,
   AlreadyUsedTokenError,
@@ -13,6 +13,7 @@ import { AgentPersonSource } from "../../../data/types";
 import { hashPassword } from "../../../data/utils";
 import logger from "../../../logger";
 import { deletePersonIfCreatedWith } from "./assert-email-available";
+import { escapeLikePattern } from "./person-name-ilike";
 import {
   findPersonsByEmail,
   isUnclaimedPerson,
@@ -33,7 +34,7 @@ async function claimUnclaimedPerson(
   const candidates = await findPersonsByEmail(tx.getRepository(Person), email);
   for (const candidate of candidates.filter(isUnclaimedPerson)) {
     const locked = await tx.findOne(Person, {
-      where: { id: candidate.id },
+      where: { id: candidate.id, email: ILike(escapeLikePattern(email)) },
       lock: { mode: "pessimistic_write" },
     });
     if (locked && !(await tx.countBy(User, { personId: locked.id }))) {

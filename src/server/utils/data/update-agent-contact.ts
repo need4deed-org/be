@@ -155,7 +155,7 @@ export async function updateAgentContact(
   let linked: AgentContactResult | undefined;
 
   await dataSource.manager.transaction(async (manager) => {
-    if (isStaffRole(callerRole) && input.email) {
+    if (input.email) {
       await lockPersonEmail(manager, input.email);
     }
     const personRepository = getRepository(manager, Person);
