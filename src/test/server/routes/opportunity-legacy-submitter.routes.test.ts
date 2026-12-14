@@ -455,38 +455,19 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
       firstName: "Pia",
       email: mail("race-phone"),
     });
-    const runner = dataSource.createQueryRunner();
-    await runner.connect();
-    let pending: Promise<Awaited<ReturnType<typeof submit>>>;
-    try {
-      await runner.startTransaction();
-      await runner.manager.findOne(Person, {
-        where: { id: person.id },
-        lock: { mode: "pessimistic_write" },
-      });
-      await runner.manager.update(
-        Person,
-        { id: person.id },
-        { phone: "+49 30 coordinator", lastName: "Coordinator" },
-      );
-      const [{ pid }] = await runner.query("SELECT pg_backend_pid() AS pid");
-      pending = Promise.resolve(
-        submit("own", {
-          email: mail("race-phone"),
-          name: "Pia Form",
-          phone: "+49 30 form",
-        }),
-      );
-      await waitForBlockedBy(pid);
-      await runner.commitTransaction();
-    } finally {
-      if (runner.isTransactionActive) {
-        await runner.rollbackTransaction();
-      }
-      await runner.release();
-    }
 
-    expect((await pending).statusCode).toBe(200);
+    const res = await submitWhileLocked(
+      person.id,
+      (manager) =>
+        manager.update(
+          Person,
+          { id: person.id },
+          { phone: "+49 30 coordinator", lastName: "Coordinator" },
+        ),
+      { email: mail("race-phone"), name: "Pia Form", phone: "+49 30 form" },
+    );
+
+    expect(res.statusCode).toBe(200);
     const reloaded = await fastify.db.personRepository.findOneByOrFail({
       id: person.id,
     });
@@ -500,45 +481,27 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
       firstName: "Vera",
       email: mail("race-login"),
     });
-    const runner = dataSource.createQueryRunner();
-    await runner.connect();
-    let pending: Promise<Awaited<ReturnType<typeof submit>>>;
-    try {
-      await runner.startTransaction();
-      await runner.manager.findOne(Person, {
-        where: { id: person.id },
-        lock: { mode: "pessimistic_write" },
-      });
-      const user = await runner.manager.save(
-        new User({
-          email: person.email!,
-          password: await hashPassword(PASSWORD),
-          role: UserRole.AGENT,
-          isActive: true,
-          language: "en",
-          timezone: "CET",
-          personId: person.id,
-        }),
-      );
-      userIds.push(user.id);
-      const [{ pid }] = await runner.query("SELECT pg_backend_pid() AS pid");
-      pending = Promise.resolve(
-        submit("own", {
-          email: mail("race-login"),
-          name: "Vera Form",
-          phone: "+49 30 form",
-        }),
-      );
-      await waitForBlockedBy(pid);
-      await runner.commitTransaction();
-    } finally {
-      if (runner.isTransactionActive) {
-        await runner.rollbackTransaction();
-      }
-      await runner.release();
-    }
 
-    expect((await pending).statusCode).toBe(200);
+    const res = await submitWhileLocked(
+      person.id,
+      async (manager) => {
+        const user = await manager.save(
+          new User({
+            email: person.email!,
+            password: await hashPassword(PASSWORD),
+            role: UserRole.AGENT,
+            isActive: true,
+            language: "en",
+            timezone: "CET",
+            personId: person.id,
+          }),
+        );
+        userIds.push(user.id);
+      },
+      { email: mail("race-login"), name: "Vera Form", phone: "+49 30 form" },
+    );
+
+    expect(res.statusCode).toBe(200);
     const reloaded = await fastify.db.personRepository.findOneByOrFail({
       id: person.id,
     });

@@ -114,7 +114,6 @@ export type SubmitterOutcome =
   | { outcome: "contact"; person: Person }
   | { outcome: "account"; personId: number };
 
-// person is the locked row, so a concurrent PATCH /person's name or phone is kept
 async function fillEmptyFields(
   person: Person,
   body: SubmitterFields,
