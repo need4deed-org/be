@@ -494,6 +494,60 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
     expect(reloaded.lastName).toBe("Coordinator");
   });
 
+  it("leaves a Person alone that gets a login while the form waits", async () => {
+    spyArrival();
+    const person = await savePerson({
+      firstName: "Vera",
+      email: mail("race-login"),
+    });
+    const runner = dataSource.createQueryRunner();
+    await runner.connect();
+    let pending: Promise<Awaited<ReturnType<typeof submit>>>;
+    try {
+      await runner.startTransaction();
+      await runner.manager.findOne(Person, {
+        where: { id: person.id },
+        lock: { mode: "pessimistic_write" },
+      });
+      const user = await runner.manager.save(
+        new User({
+          email: person.email!,
+          password: await hashPassword(PASSWORD),
+          role: UserRole.AGENT,
+          isActive: true,
+          language: "en",
+          timezone: "CET",
+          personId: person.id,
+        }),
+      );
+      userIds.push(user.id);
+      const [{ pid }] = await runner.query("SELECT pg_backend_pid() AS pid");
+      pending = Promise.resolve(
+        submit("own", {
+          email: mail("race-login"),
+          name: "Vera Form",
+          phone: "+49 30 form",
+        }),
+      );
+      await waitForBlockedBy(pid);
+      await runner.commitTransaction();
+    } finally {
+      if (runner.isTransactionActive) {
+        await runner.rollbackTransaction();
+      }
+      await runner.release();
+    }
+
+    expect((await pending).statusCode).toBe(200);
+    const reloaded = await fastify.db.personRepository.findOneByOrFail({
+      id: person.id,
+    });
+    expect(reloaded.phone).toBeNull();
+    expect(reloaded.lastName).toBeNull();
+    expect(reloaded.addressId).toBeNull();
+    expect(await membership(agents.own.id, person.id)).toBeNull();
+  });
+
   it("two quick submits for a new email create one Person", async () => {
     spyArrival();
     const email = mail("race-new");
@@ -502,9 +556,10 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
     let pending: Promise<Awaited<ReturnType<typeof submit>>[]>;
     try {
       await runner.startTransaction();
-      await runner.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
-        `submitter-person:${email.toLowerCase()}`,
-      ]);
+      await runner.query(
+        "SELECT pg_advisory_xact_lock(hashtext('submitter-person:' || lower($1)))",
+        [email],
+      );
       const [{ pid }] = await runner.query("SELECT pg_backend_pid() AS pid");
       pending = Promise.all([
         submit("own", { email, name: "Dora Double" }),

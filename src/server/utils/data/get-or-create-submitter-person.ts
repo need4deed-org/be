@@ -10,6 +10,7 @@ import Postcode from "../../../data/entity/location/postcode.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Person from "../../../data/entity/person.entity";
+import User from "../../../data/entity/user.entity";
 import { AgentPersonSource } from "../../../data/types";
 import { getRepository, normalizePostcode } from "../../../data/utils";
 import { getNameFields } from "../../../services/dto/utils";
@@ -112,34 +113,13 @@ export type SubmitterOutcome =
   | { outcome: "contact"; person: Person }
   | { outcome: "account"; personId: number };
 
-// a concurrent PATCH /person may fill the name or phone: decide on the locked row
+// person is the locked row, so a concurrent PATCH /person's name or phone is kept
 async function fillEmptyFields(
   person: Person,
   body: SubmitterFields,
   email: string,
   em: EntityManager,
 ): Promise<void> {
-  const locked = await getRepository(em, Person).findOne({
-    select: {
-      id: true,
-      firstName: true,
-      middleName: true,
-      lastName: true,
-      phone: true,
-    },
-    where: { id: person.id },
-    lock: { mode: "pessimistic_write" },
-  });
-  if (!locked) {
-    return;
-  }
-  Object.assign(person, {
-    firstName: locked.firstName,
-    middleName: locked.middleName,
-    lastName: locked.lastName,
-    phone: locked.phone,
-  });
-
   const fullName = (body.rac_full_name ?? "").trim();
   const { firstName, middleName, lastName } = fullName
     ? resolveName(fullName, email)
@@ -218,13 +198,14 @@ export async function getOrCreateSubmitterPerson(
 
   return inTransaction(manager, async (em) => {
     // two quick submits for a new email must find, not duplicate, the Person
-    await em.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
-      `submitter-person:${email.toLowerCase()}`,
-    ]);
+    await em.query(
+      "SELECT pg_advisory_xact_lock(hashtext('submitter-person:' || lower($1)))",
+      [email],
+    );
     const personRepository = getRepository(em, Person);
-    const persons = await findPersonsByEmail(personRepository, email);
-    const account = persons.find((person) => person.users?.length);
-    if (account) {
+    const accountOutcome = async (
+      account: Person,
+    ): Promise<SubmitterOutcome> => {
       const member = await getRepository(em, AgentPerson).existsBy({
         agentId,
         personId: account.id,
@@ -234,9 +215,32 @@ export async function getOrCreateSubmitterPerson(
       return member
         ? { outcome: "contact", person: account }
         : { outcome: "account", personId: account.id };
+    };
+
+    const persons = await findPersonsByEmail(personRepository, email);
+    const account = persons.find((person) => person.users?.length);
+    if (account) {
+      return accountOutcome(account);
     }
 
-    let person = persons[0];
+    // decide on the locked row: the Person may have been deleted or verified a login meanwhile
+    let person = persons[0]
+      ? await personRepository.findOne({
+          where: { id: persons[0].id },
+          lock: { mode: "pessimistic_write" },
+        })
+      : null;
+    if (
+      person &&
+      (await getRepository(em, User).existsBy({ personId: person.id }))
+    ) {
+      return accountOutcome(
+        await personRepository.findOneOrFail({
+          where: { id: person.id },
+          relations: ["users"],
+        }),
+      );
+    }
     if (person) {
       await fillEmptyFields(person, body, email, em);
     } else {
