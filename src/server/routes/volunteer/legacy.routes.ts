@@ -20,11 +20,11 @@ import {
   getVolunteerNotificationText,
   writeVolunteerLegacy,
 } from "../../utils";
+import { findVolunteerIdByEmail } from "../../utils/data/find-volunteer-id-by-email";
 import { publicFormRateLimit } from "../../utils/login-rate-limit";
 import {
   emailErrorSummary,
   greetingName,
-  isKnownVolunteerEmail,
   normalizedSingleEmail,
 } from "../../utils/registration-email";
 
@@ -54,24 +54,22 @@ export default async function volunteerLegacyRoutes(
       );
 
       // Public form, unverified address: email only a single valid address
-      // that isn't a known volunteer yet. Looked up before the insert, so
-      // concurrent double-submits can't each see the other as a repeat; a
-      // failed lookup skips the email, never the registration.
+      // that isn't a known volunteer yet. Looked up before the insert: two
+      // concurrent submits may both get the email, but never neither (after
+      // the insert each would see the other). A failed lookup skips the
+      // email, never the registration.
       const confirmationEmail = normalizedSingleEmail(volunteer.person.email);
-      if (confirmationEmail) {
-        volunteer.person.email = confirmationEmail;
-      }
       const sendConfirmation =
         !!confirmationEmail &&
-        !(await isKnownVolunteerEmail(
-          fastify.db.volunteerRepository.manager,
+        (await findVolunteerIdByEmail(
+          fastify.db.volunteerRepository,
           confirmationEmail,
         ).catch((error) => {
           logger.warn(
             `Known-volunteer lookup failed, skipping the confirmation email: ${emailErrorSummary(error)}`,
           );
-          return true;
-        }));
+          return -1;
+        })) === null;
 
       volunteer.isLeadFromStatisticsEligible = true;
       const id = await writeVolunteerLegacy(

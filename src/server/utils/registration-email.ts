@@ -1,6 +1,4 @@
 import { isEmail } from "class-validator";
-import type { EntityManager } from "typeorm";
-import Volunteer from "../../data/entity/volunteer/volunteer.entity";
 
 const EMAIL_ADDRESS = /[^\s<>@"']+@[^\s<>@"']+/g;
 
@@ -10,7 +8,7 @@ const EMAIL_ADDRESS = /[^\s<>@"']+@[^\s<>@"']+/g;
  */
 export function emailErrorSummary(error: unknown): string {
   if (!(error instanceof Error)) {
-    return "unknown error";
+    return String(error).replace(EMAIL_ADDRESS, "<address>");
   }
   const { code, responseCode } = error as Error & {
     code?: unknown;
@@ -53,20 +51,4 @@ export function normalizedSingleEmail(
 ): string | undefined {
   const normalized = email?.trim().toLowerCase();
   return normalized && isEmail(normalized) ? normalized : undefined;
-}
-
-/**
- * Whether a volunteer with this email already exists, ignoring case and
- * surrounding spaces, NGO-owned volunteers included.
- */
-export async function isKnownVolunteerEmail(
-  manager: EntityManager,
-  email: string,
-): Promise<boolean> {
-  return manager
-    .getRepository(Volunteer)
-    .createQueryBuilder("volunteer")
-    .innerJoin("volunteer.person", "person")
-    .where("LOWER(TRIM(person.email)) = LOWER(TRIM(:email))", { email })
-    .getExists();
 }
