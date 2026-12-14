@@ -19,6 +19,7 @@ import {
   isInactive,
 } from "../../server/utils";
 import { syncEngagementForMatchChange } from "../../server/utils/data/sync-volunteer-engagement";
+import { lockedAddressId } from "./opportunity-address";
 
 export async function assertCanDeleteOpportunity(
   fastify: FastifyInstance,
@@ -71,7 +72,7 @@ export async function deleteOpportunity(
   opportunity: Opportunity,
   actorUserId: number | undefined,
 ): Promise<void> {
-  const { id, dealId, accompanyingId, onetimerId, addressId } = opportunity;
+  const { id, dealId, accompanyingId, onetimerId } = opportunity;
 
   const links = await fastify.db.opportunityVolunteerRepository.find({
     where: { opportunityId: id },
@@ -79,6 +80,7 @@ export async function deleteOpportunity(
   const linkedVolunteerIds = links.map((ov) => ov.volunteerId);
 
   await dataSource.manager.transaction(async (manager) => {
+    const addressId = await lockedAddressId(manager, id);
     await manager.delete(Comment, {
       entityType: EntityTableName.OPPORTUNITY,
       entityId: id,

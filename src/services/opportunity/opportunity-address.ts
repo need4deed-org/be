@@ -35,16 +35,29 @@ export async function clearStaleAccompanying(
   }
 }
 
+export async function lockedAddressId(
+  manager: EntityManager,
+  opportunityId: number,
+): Promise<number | null> {
+  const locked = await manager.findOne(Opportunity, {
+    select: { id: true, addressId: true },
+    where: { id: opportunityId },
+    lock: { mode: "pessimistic_write" },
+  });
+  return locked?.addressId ?? null;
+}
+
 export async function upsertOwnAddress(
   manager: EntityManager,
   opportunity: Opportunity,
   address: Pick<Address, "street" | "city" | "postcodeId">,
 ): Promise<void> {
   const { postcodeId, ...fields } = address;
-  const addressId = opportunity.addressId
+  const currentAddressId = await lockedAddressId(manager, opportunity.id);
+  const addressId = currentAddressId
     ? await patchOrReplaceAddress(
         { entity: Opportunity, id: opportunity.id },
-        { id: opportunity.addressId, ...fields },
+        { id: currentAddressId, ...fields },
         { id: postcodeId },
         manager,
       )
@@ -74,19 +87,15 @@ export async function removeOwnAddress(
   manager: EntityManager,
   opportunity: Opportunity,
 ): Promise<void> {
-  const locked = await manager.findOne(Opportunity, {
-    select: { id: true, addressId: true },
-    where: { id: opportunity.id },
-    lock: { mode: "pessimistic_write" },
-  });
-  if (!locked?.addressId) {
+  const addressId = await lockedAddressId(manager, opportunity.id);
+  if (!addressId) {
     return;
   }
   await manager.update(Opportunity, opportunity.id, {
     addressId: null,
     districtId: null,
   });
-  await deleteAddressIfUnshared(locked.addressId, manager);
+  await deleteAddressIfUnshared(addressId, manager);
 }
 
 // A postcode without a district link leaves the district to the backfill.
