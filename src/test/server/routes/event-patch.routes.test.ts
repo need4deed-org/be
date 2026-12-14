@@ -238,13 +238,28 @@ describe("PATCH /event/:id", () => {
       },
     });
 
+  const optionalTranslationInput = {
+    subTitle: "Im Hof",
+    time: "18:00",
+    locationComment: "Eingang links",
+    additionalTitle: "Mitbringen",
+    additionalInfo: ["Becher"],
+    outro: "Bis bald!",
+    followUpText: "Danke fürs Kommen!",
+  };
+  const optionalTranslationStored = {
+    subtitle: "Im Hof",
+    timeStr: "18:00",
+    locationComment: "Eingang links",
+    additionalTitle: "Mitbringen",
+    additionalInfo: ["Becher"],
+    outro: "Bis bald!",
+    followupText: "Danke fürs Kommen!",
+  };
+
   it("keeps optional translation fields the request omits", async () => {
     const id = await createTestEvent();
-    await patchGermanTranslation(id, {
-      time: "18:00",
-      outro: "Bis bald!",
-      followUpText: "Danke fürs Kommen!",
-    });
+    await patchGermanTranslation(id, optionalTranslationInput);
 
     const res = await patchGermanTranslation(id, {
       description: "Wir feiern zusammen im Hof.",
@@ -257,25 +272,31 @@ describe("PATCH /event/:id", () => {
     expect(translations).toHaveLength(1);
     expect(translations[0]).toMatchObject({
       description: "Wir feiern zusammen im Hof.",
-      timeStr: "18:00",
-      outro: "Bis bald!",
-      followupText: "Danke fürs Kommen!",
+      ...optionalTranslationStored,
     });
   });
 
-  it("clears an optional translation field sent as null", async () => {
+  it("clears optional translation fields sent as null", async () => {
     const id = await createTestEvent();
-    await patchGermanTranslation(id, { time: "18:00", outro: "Bis bald!" });
+    await patchGermanTranslation(id, optionalTranslationInput);
 
-    const res = await patchGermanTranslation(id, { outro: null });
+    const res = await patchGermanTranslation(
+      id,
+      Object.fromEntries(
+        Object.keys(optionalTranslationInput).map((key) => [key, null]),
+      ),
+    );
 
     expect(res.statusCode).toBe(204);
     const [translation] = await getRepository(
       dataSource,
       EventTranslation,
     ).find({ where: { eventn4dId: id } });
-    expect(translation.outro).toBeNull();
-    expect(translation.timeStr).toBe("18:00");
+    expect(translation).toMatchObject(
+      Object.fromEntries(
+        Object.keys(optionalTranslationStored).map((key) => [key, null]),
+      ),
+    );
   });
 
   it("adds a new language's translation without touching the existing one", async () => {
