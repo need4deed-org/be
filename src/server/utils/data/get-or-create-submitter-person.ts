@@ -13,7 +13,7 @@ import Person from "../../../data/entity/person.entity";
 import { AgentPersonSource } from "../../../data/types";
 import { getRepository, normalizePostcode } from "../../../data/utils";
 import { getNameFields } from "../../../services/dto/utils";
-import { createAddress, isAddressShared } from "./address";
+import { createAddress, isAddressShared, lockOwnerAddressId } from "./address";
 import { findPersonsByEmail } from "./resolve-person-by-email";
 
 type SubmitterFields = Pick<
@@ -35,17 +35,18 @@ export function streetFromAddress(raw: string | undefined): string {
 }
 
 async function hasOwnAddress(
-  person: Person,
-  manager: DataSource | EntityManager,
+  personId: number,
+  addressId: number,
+  manager: EntityManager,
 ): Promise<boolean> {
   const exists = await getRepository(manager, Address).existsBy({
-    id: person.addressId!,
+    id: addressId,
   });
   return (
     exists &&
-    !(await isAddressShared(person.addressId!, manager, {
+    !(await isAddressShared(addressId, manager, {
       entity: Person,
-      id: person.id,
+      id: personId,
     }))
   );
 }
@@ -55,28 +56,47 @@ async function addSubmitterAddressIfMissing(
   body: SubmitterFields,
   manager: DataSource | EntityManager,
 ): Promise<void> {
-  if (person.addressId && (await hasOwnAddress(person, manager))) {
-    return;
-  }
   const street = streetFromAddress(body.rac_address);
   const plz = normalizePostcode(body.rac_plz ?? "");
   if (!street && !plz) {
     return;
   }
-  const resolved = plz
-    ? await getRepository(manager, Postcode).findOneBy({ value: plz })
-    : null;
-  const address = await createAddress(
-    { street: street || undefined },
-    resolved ? { id: resolved.id } : { value: FALLBACK_PLZ },
-    manager,
-  );
-  if (address) {
-    person.addressId = address.id;
-    await getRepository(manager, Person).update(
-      { id: person.id },
-      { addressId: address.id },
+
+  // a concurrent PATCH /person may give the Person its own address: decide on the locked row
+  const run = async (em: EntityManager) => {
+    const addressId = await lockOwnerAddressId(
+      { entity: Person, id: person.id },
+      em,
     );
+    if (addressId && (await hasOwnAddress(person.id, addressId, em))) {
+      person.addressId = addressId;
+      return;
+    }
+    const resolved = plz
+      ? await getRepository(em, Postcode).findOneBy({ value: plz })
+      : null;
+    const address = await createAddress(
+      { street: street || undefined },
+      resolved ? { id: resolved.id } : { value: FALLBACK_PLZ },
+      em,
+    );
+    if (address) {
+      person.addressId = address.id;
+      await getRepository(em, Person).update(
+        { id: person.id },
+        { addressId: address.id },
+      );
+    }
+  };
+
+  if (
+    manager instanceof EntityManager &&
+    manager.queryRunner?.isTransactionActive
+  ) {
+    await run(manager);
+  } else {
+    const source = manager instanceof DataSource ? manager : manager.connection;
+    await source.transaction(run);
   }
 }
 

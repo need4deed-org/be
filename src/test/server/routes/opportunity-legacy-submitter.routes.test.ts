@@ -390,6 +390,65 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
     ).toBe(shared.id);
   });
 
+  async function waitForBlockedBy(pid: number) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const [{ blocked }] = await dataSource.query(
+        `SELECT count(*)::int AS blocked FROM pg_stat_activity
+         WHERE $1 = ANY(pg_blocking_pids(pid))`,
+        [pid],
+      );
+      if (blocked > 0) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error("the form never waited on the Person's row lock");
+  }
+
+  it("keeps an address a concurrent change gives the no-login Person", async () => {
+    spyArrival();
+    const postcode = await firstSeeded(fastify.db.postcodeRepository);
+    const person = await savePerson({
+      firstName: "Rita",
+      email: mail("race-address"),
+    });
+    const runner = dataSource.createQueryRunner();
+    await runner.connect();
+    let own: Address;
+    let pending: Promise<Awaited<ReturnType<typeof submit>>>;
+    try {
+      await runner.startTransaction();
+      await runner.manager.findOne(Person, {
+        where: { id: person.id },
+        lock: { mode: "pessimistic_write" },
+      });
+      own = await runner.manager.save(
+        new Address({ street: `Eigen-${suffix} 3`, postcodeId: postcode.id }),
+      );
+      addressIds.push(own.id);
+      await runner.manager.update(
+        Person,
+        { id: person.id },
+        { addressId: own.id },
+      );
+      const [{ pid }] = await runner.query("SELECT pg_backend_pid() AS pid");
+      pending = Promise.resolve(submit("own", { email: mail("race-address") }));
+      await waitForBlockedBy(pid);
+      await runner.commitTransaction();
+    } finally {
+      if (runner.isTransactionActive) {
+        await runner.rollbackTransaction();
+      }
+      await runner.release();
+    }
+
+    expect((await pending).statusCode).toBe(200);
+    const reloaded = await fastify.db.personRepository.findOneByOrFail({
+      id: person.id,
+    });
+    expect(reloaded.addressId).toBe(own.id);
+  });
+
   it("gives a new contact the submitted address", async () => {
     spyArrival();
     await submit("own", { email: mail("new-address"), name: "Ada Address" });
