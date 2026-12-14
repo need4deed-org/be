@@ -8,6 +8,7 @@ import {
   VolunteerLegacyFormData,
 } from "need4deed-sdk";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
+import logger from "../../../logger";
 import {
   leadFromParser,
   parseFormData,
@@ -19,7 +20,13 @@ import {
   getVolunteerNotificationText,
   writeVolunteerLegacy,
 } from "../../utils";
+import { findVolunteerIdByEmail } from "../../utils/data/find-volunteer-id-by-email";
 import { publicFormRateLimit } from "../../utils/login-rate-limit";
+import {
+  emailErrorSummary,
+  greetingName,
+  singleValidEmail,
+} from "../../utils/registration-email";
 
 export default async function volunteerLegacyRoutes(
   fastify: FastifyInstance,
@@ -45,6 +52,24 @@ export default async function volunteerLegacyRoutes(
         volunteerFormData.leadFrom as string[],
         leadFromParser,
       );
+
+      // Public form, unverified address: email only a single valid address
+      // that isn't a known volunteer yet. Looked up before the insert: two
+      // concurrent submits may both get the email, but never neither (after
+      // the insert each would see the other). A failed lookup skips the
+      // email, never the registration.
+      const confirmationEmail = singleValidEmail(volunteer.person.email);
+      const sendConfirmation =
+        !!confirmationEmail &&
+        (await findVolunteerIdByEmail(
+          fastify.db.volunteerRepository,
+          confirmationEmail,
+        ).catch((error) => {
+          logger.warn(
+            `Known-volunteer lookup failed, skipping the confirmation email: ${emailErrorSummary(error)}`,
+          );
+          return -1;
+        })) === null;
 
       volunteer.isLeadFromStatisticsEligible = true;
       const id = await writeVolunteerLegacy(
@@ -85,6 +110,19 @@ export default async function volunteerLegacyRoutes(
             volunteerCloneIds,
           ),
         );
+
+        if (sendConfirmation && confirmationEmail) {
+          fastify.notify
+            .emailRegistration({
+              email: confirmationEmail,
+              name: greetingName(volunteer.person.name),
+            })
+            .catch((error) => {
+              logger.warn(
+                `Registration confirmation email failed for volunteer ${id}: ${emailErrorSummary(error)}`,
+              );
+            });
+        }
       }
 
       return reply.status(200).send({
