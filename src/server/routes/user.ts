@@ -79,13 +79,7 @@ import {
   STAFF_ROLES,
   verifyTokenOfType,
 } from "../utils";
-import {
-  assertActiveAdminRemains,
-  eraseUserByAdmin,
-  lockActiveAdminIds,
-  revokeApiKeys,
-} from "../utils/data/admin-account";
-import { deactivateVolunteerProfile } from "../utils/data/deactivate-volunteer-profile";
+import { eraseOwnAccount, eraseUserByAdmin } from "../utils/data/admin-account";
 import { notErasedEmail } from "../utils/data/erase-person-pii";
 import { getActiveAgentMemberships } from "../utils/data/get-agent-memberships";
 import { pickRepresentativeMembership } from "../utils/data/get-agent-person-representative";
@@ -97,7 +91,6 @@ import { resolveNgoRegistrationOwner } from "../utils/data/ngo-registration-toke
 import { notifyMembershipRequests } from "../utils/data/notify-membership-requests";
 import { notifyRegistrationLinkForExistingVolunteer } from "../utils/data/notify-registration-link-for-existing-volunteer";
 import { escapeLikePattern } from "../utils/data/person-name-ilike";
-import { revokeUserRefreshSessions } from "../utils/data/refresh-session";
 import { signLink } from "../utils/data/sign-link";
 import { REGISTER_IP_RATE_LIMIT } from "../utils/login-rate-limit";
 import {
@@ -278,30 +271,13 @@ export default async function userRoutes(
         return reply.status(200).send({ message });
       }
 
-      await fastify.db.userRepository.manager.transaction(async (manager) => {
-        const { role, personId } = request.authUser!;
-        if (role === UserRole.ADMIN) {
-          assertActiveAdminRemains(await lockActiveAdminIds(manager), [id]);
-        }
-        if (role === UserRole.VOLUNTEER && personId) {
-          await deactivateVolunteerProfile(manager, personId, id);
-        }
-        const now = new Date();
-        const result = await manager.update(
-          User,
-          { id },
-          { isActive: false, deactivatedAt: now, credentialsValidAfter: now },
-        );
-        if (!result.affected) {
-          throw new NotFoundError(`User id:${id} not found.`);
-        }
-        await revokeUserRefreshSessions(manager, id);
-        await revokeApiKeys(manager, [id], now);
-      });
+      const erasedIds = await fastify.db.userRepository.manager.transaction(
+        (manager) => eraseOwnAccount(manager, id),
+      );
 
       return reply
         .status(200)
-        .send({ message: `Account id:${id} deactivated.` });
+        .send({ message: `Account id:${erasedIds.join(", id:")} deleted.` });
     },
   );
 

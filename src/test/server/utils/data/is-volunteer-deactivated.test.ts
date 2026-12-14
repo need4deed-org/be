@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { dataSource } from "../../../../data/data-source";
 import User from "../../../../data/entity/user.entity";
 import Volunteer from "../../../../data/entity/volunteer/volunteer.entity";
+import { erasedEmailFor } from "../../../../server/utils/data/erase-person-pii";
 import { isVolunteerDeactivated } from "../../../../server/utils/data/is-volunteer-deactivated";
 import { createVolunteer } from "../../../data/match-fixtures";
 import { randomNumericSuffix } from "../../../random";
@@ -84,6 +85,22 @@ describe("isVolunteerDeactivated", () => {
     await addUser(volunteer.personId, UserRole.COORDINATOR, new Date());
 
     expect(await check()).toBe(false);
+  });
+
+  it("is true once a login of any role on the same person was erased", async () => {
+    const login = await addUser(
+      volunteer.personId,
+      UserRole.COORDINATOR,
+      new Date(),
+    );
+    await queryRunner.manager.update(
+      User,
+      { id: login.id },
+      { email: erasedEmailFor(login.id) },
+    );
+    await addUser(volunteer.personId, UserRole.VOLUNTEER, null);
+
+    expect(await check()).toBe(true);
   });
 
   it("ignores another volunteer's deactivated login", async () => {

@@ -6,7 +6,10 @@ import Agent from "../../../../data/entity/opportunity/agent.entity";
 import Person from "../../../../data/entity/person.entity";
 import User from "../../../../data/entity/user.entity";
 import { hashPassword } from "../../../../data/utils";
-import { createAgentContact } from "../../../../server/utils/data/create-agent-contact";
+import {
+  createAgentContact,
+  lockActiveAgentUserPerson,
+} from "../../../../server/utils/data/create-agent-contact";
 
 // be#1048: adding a contact by an email that already belongs to a
 // registered AGENT user used to always mint a brand-new, disconnected
@@ -56,6 +59,19 @@ describe("createAgentContact links an existing AGENT user (be#1048)", () => {
     createdUserIds.push(user.id);
     return person;
   }
+
+  it("refuses to link a person whose NGO login was erased meanwhile", async () => {
+    const person = await makeAgentUser(`erased-link-${suffix}@example.com`);
+    await dataSource
+      .getRepository(User)
+      .update({ personId: person.id }, { isActive: false });
+
+    await expect(
+      dataSource.transaction((manager) =>
+        lockActiveAgentUserPerson(manager, person.id),
+      ),
+    ).rejects.toThrow("Active NGO user not found for this email.");
+  });
 
   it("links the existing Person (with an AGENT user) instead of creating a duplicate", async () => {
     const email = `liam-${suffix}@example.com`;

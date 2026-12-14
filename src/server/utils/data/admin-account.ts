@@ -2,18 +2,24 @@ import { isAdminManageableRole, UserRole } from "need4deed-sdk";
 import { EntityManager, In, IsNull, Not } from "typeorm";
 import { AdminActionError, NotFoundError } from "../../../config";
 import ApiKey from "../../../data/entity/api-key.entity";
+import Deal from "../../../data/entity/deal.entity";
+import AgentPerson from "../../../data/entity/m2m/agent-person";
+import OrganizationPerson from "../../../data/entity/m2m/organization-person";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import logger from "../../../logger";
+import { lockPerson } from "./create-agent-contact";
+import { deactivateVolunteerProfile } from "./deactivate-volunteer-profile";
+import { deleteVolunteerNotes } from "./delete-volunteer-notes";
 import {
   buildEraseSummaryMessage,
+  describeOtherRoles,
   erasedEmailFor,
   erasePersonPii,
+  isErasedLogin,
 } from "./erase-person-pii";
 import { revokeUserRefreshSessions } from "./refresh-session";
-
-const isErased = (user: User) => user.email === erasedEmailFor(user.id);
 
 // Lock before any other user row, so concurrent admin actions can't deadlock.
 export async function lockActiveAdminIds(
@@ -80,13 +86,42 @@ export async function findManageableUser(
       "You can't do this to your own account.",
     );
   }
-  if (isErased(user)) {
+  if (isErasedLogin(user)) {
     throw new AdminActionError("erased", "This account was deleted.");
   }
   if (user.personId) {
     user.person = await manager.findOneByOrFail(Person, { id: user.personId });
   }
   return user;
+}
+
+export async function eraseLogins(
+  manager: EntityManager,
+  loginIds: number[],
+  alsoRevokeIds: number[] = [],
+): Promise<void> {
+  const now = new Date();
+  for (const loginId of loginIds) {
+    await manager.update(
+      User,
+      { id: loginId },
+      {
+        isActive: false,
+        deactivatedAt: now,
+        credentialsValidAfter: now,
+        sessionsValidAfter: now,
+        email: erasedEmailFor(loginId),
+      },
+    );
+  }
+  const revokeIds = [...new Set([...loginIds, ...alsoRevokeIds])];
+  if (!revokeIds.length) {
+    return;
+  }
+  for (const loginId of revokeIds) {
+    await revokeUserRefreshSessions(manager, loginId);
+  }
+  await revokeApiKeys(manager, revokeIds, now);
 }
 
 export async function eraseUserByAdmin(
@@ -117,7 +152,7 @@ export async function eraseUserByAdmin(
         "This account belongs to the same person as your own account.",
       );
     }
-    logins.push(...otherLogins.filter((login) => !isErased(login)));
+    logins.push(...otherLogins.filter((login) => !isErasedLogin(login)));
   }
   assertActiveAdminRemains(activeAdminIds, leavingAdminIds(logins));
 
@@ -130,23 +165,7 @@ export async function eraseUserByAdmin(
         })
       ).map(({ id }) => id)
     : [];
-  const now = new Date();
-  for (const loginId of loginIds) {
-    await manager.update(
-      User,
-      { id: loginId },
-      {
-        isActive: false,
-        deactivatedAt: now,
-        credentialsValidAfter: now,
-        email: erasedEmailFor(loginId),
-      },
-    );
-  }
-  for (const loginId of [...loginIds, ...volunteerLoginIds]) {
-    await revokeUserRefreshSessions(manager, loginId);
-  }
-  await revokeApiKeys(manager, [...loginIds, ...volunteerLoginIds], now);
+  await eraseLogins(manager, loginIds, volunteerLoginIds);
   const eraseSummary = personId
     ? await erasePersonPii(manager, personId)
     : undefined;
@@ -156,4 +175,72 @@ export async function eraseUserByAdmin(
     `Account id:${loginIds.join(", id:")}`,
     eraseSummary,
   );
+}
+
+export async function eraseOwnAccount(
+  manager: EntityManager,
+  id: number,
+): Promise<number[]> {
+  const caller = await manager.findOne(User, {
+    select: { id: true, personId: true },
+    where: { id },
+  });
+  if (!caller) {
+    throw new NotFoundError(`User id:${id} not found.`);
+  }
+  const { personId } = caller;
+  const activeAdminIds = await lockActiveAdminIds(manager);
+  const logins = (
+    await manager.find(User, {
+      where: personId ? { personId } : { id },
+      order: { id: "ASC" },
+      lock: { mode: "pessimistic_write" },
+    })
+  ).filter((login) => login.id === id || !isErasedLogin(login));
+  assertActiveAdminRemains(activeAdminIds, leavingAdminIds(logins));
+
+  if (personId) {
+    await eraseVolunteerProfile(manager, personId, id);
+    await lockPerson(manager, personId);
+    await manager.delete(AgentPerson, { personId });
+    await manager.delete(OrganizationPerson, { personId });
+  }
+  const loginIds = logins.map((login) => login.id);
+  await eraseLogins(manager, loginIds);
+  if (personId) {
+    const summary = await erasePersonPii(manager, personId);
+    const leftBehind = describeOtherRoles(summary);
+    if (leftBehind.length) {
+      logger.info(
+        `User ${id} erased their own account; anonymized identity remains on ${leftBehind.join(", ")}`,
+      );
+      return loginIds;
+    }
+  }
+  logger.info(`User ${id} erased their own account`);
+  return loginIds;
+}
+
+async function eraseVolunteerProfile(
+  manager: EntityManager,
+  personId: number,
+  actorUserId: number,
+): Promise<void> {
+  await deactivateVolunteerProfile(manager, personId, actorUserId);
+  const volunteer = await manager.findOne(Volunteer, {
+    select: { id: true, dealId: true },
+    where: { personId },
+  });
+  if (!volunteer) {
+    return;
+  }
+  await manager.update(
+    Volunteer,
+    { id: volunteer.id },
+    { infoAbout: null, infoExperience: null },
+  );
+  if (volunteer.dealId) {
+    await manager.update(Deal, { id: volunteer.dealId }, { info: null });
+  }
+  await deleteVolunteerNotes(manager, volunteer.id);
 }

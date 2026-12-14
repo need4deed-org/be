@@ -43,15 +43,15 @@ export default class Volunteer {
   @Column({ default: false })
   isLeadFromStatisticsEligible: boolean;
 
-  @Column({ nullable: true })
+  @Column({ type: "varchar", nullable: true })
   @IsOptional()
   @IsString()
-  infoAbout: string;
+  infoAbout: string | null;
 
-  @Column({ nullable: true })
+  @Column({ type: "varchar", nullable: true })
   @IsOptional()
   @IsString()
-  infoExperience: string;
+  infoExperience: string | null;
 
   @Column({
     type: "enum",

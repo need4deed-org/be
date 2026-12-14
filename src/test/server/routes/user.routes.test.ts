@@ -2,12 +2,16 @@ import { FastifyInstance } from "fastify";
 import {
   AgentMembershipStatus,
   AgentRoleType,
+  ContactMethodType,
+  ContactType,
+  EntityTableName,
   OpportunityVolunteerStatusType,
   UserRole,
   VolunteerStateEngagementType,
 } from "need4deed-sdk";
 import { EntityManager, In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import Comment from "../../../data/entity/comment.entity";
 import Deal from "../../../data/entity/deal.entity";
 import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
@@ -26,6 +30,7 @@ import { DealType } from "../../../data/types";
 import { getPostcode, hashPassword } from "../../../data/utils";
 import logger from "../../../logger";
 import { createServer } from "../../../server";
+import { erasedEmailFor } from "../../../server/utils/data/erase-person-pii";
 import { isPersonReferenced } from "../../../server/utils/data/is-person-referenced";
 import {
   createOpportunity,
@@ -1741,7 +1746,7 @@ describe("DELETE /user/:id (be#583)", () => {
     };
   }
 
-  it("deactivates the caller's own account", async () => {
+  it("deletes the caller's own account", async () => {
     const { user, accessToken } = await makeUser(
       `self-delete-${suffix}@example.com`,
     );
@@ -1761,8 +1766,88 @@ describe("DELETE /user/:id (be#583)", () => {
       expect(updated.isActive).toBe(false);
       expect(updated.deactivatedAt).toBeInstanceOf(Date);
       expect(updated.credentialsValidAfter).toEqual(updated.deactivatedAt);
+      expect(updated.email).toBe(erasedEmailFor(user.id));
     } finally {
       await fastify.db.userRepository.delete({ id: user.id });
+    }
+  });
+
+  it("erases an NGO user's personal data and NGO membership, keeping the NGO", async () => {
+    const suffix = randomNumericSuffix();
+    const person = await fastify.db.personRepository.save(
+      new Person({
+        firstName: "Self",
+        lastName: `Delete-${suffix}`,
+        email: `ngo-self-delete-${suffix}@example.com`,
+        phone: "+4930123456",
+      }),
+    );
+    const agent = await fastify.db.agentRepository.save(
+      new Agent({ title: `Self-delete NGO ${suffix}` }),
+    );
+    await fastify.db.agentPersonRepository.save(
+      new AgentPerson({
+        agentId: agent.id,
+        personId: person.id,
+        status: AgentMembershipStatus.ACTIVE,
+      }),
+    );
+    const user = await fastify.db.userRepository.save(
+      new User({
+        email: `ngo-self-delete-${suffix}@example.com`,
+        password: await hashPassword("test_password"),
+        role: UserRole.AGENT,
+        isActive: true,
+        personId: person.id,
+      }),
+    );
+    const accessToken = fastify.jwt.sign({
+      id: user.id,
+      email: user.email,
+      role: user.role,
+      type: "access",
+    });
+
+    try {
+      const res = await fastify.inject({
+        method: "DELETE",
+        url: `/user/${user.id}`,
+        cookies: { access: accessToken },
+      });
+
+      expect(res.statusCode, res.body).toBe(200);
+      const erasedPerson = await fastify.db.personRepository.findOneByOrFail({
+        id: person.id,
+      });
+      expect(erasedPerson).toMatchObject({
+        firstName: "[deleted]",
+        lastName: null,
+        email: null,
+        phone: null,
+      });
+      const account = await fastify.db.userRepository.findOneByOrFail({
+        id: user.id,
+      });
+      expect(account.isActive).toBe(false);
+      expect(account.email).toBe(erasedEmailFor(user.id));
+      expect(
+        await fastify.db.agentPersonRepository.countBy({ personId: person.id }),
+      ).toBe(0);
+      expect(await fastify.db.agentRepository.existsBy({ id: agent.id })).toBe(
+        true,
+      );
+
+      const me = await fastify.inject({
+        method: "GET",
+        url: "/user/me",
+        cookies: { access: accessToken },
+      });
+      expect(me.statusCode).toBe(401);
+    } finally {
+      await fastify.db.userRepository.delete({ id: user.id });
+      await fastify.db.agentPersonRepository.delete({ agentId: agent.id });
+      await fastify.db.agentRepository.delete({ id: agent.id });
+      await fastify.db.personRepository.delete({ id: person.id });
     }
   });
 
@@ -2138,7 +2223,124 @@ describe("DELETE /user/:id deactivates the caller's volunteer profile (be#1044)"
     ).toBe(0);
   });
 
-  it("leaves the volunteer profile alone when the account is not a volunteer's", async () => {
+  it("erases the volunteer's personal data and free-text profile", async () => {
+    const { volunteer, user, accessToken } = await volunteerAccount();
+    await manager.update(
+      Volunteer,
+      { id: volunteer.id },
+      { infoAbout: "About me", infoExperience: "My experience" },
+    );
+    await manager.update(
+      Deal,
+      { id: volunteer.dealId },
+      { info: "Lives near the shelter" },
+    );
+    const de = await fastify.db.languageRepository.findOneByOrFail({
+      isoCode: "de",
+    });
+    const comment = await fastify.db.commentRepository.save(
+      new Comment({
+        text: "Coordinator note",
+        entityType: EntityTableName.VOLUNTEER,
+        entityId: volunteer.id,
+        userId: user.id,
+        languageId: de.id,
+      }),
+    );
+    await manager.update(
+      Person,
+      { id: volunteer.personId },
+      { email: `vol-pii-${randomNumericSuffix()}@example.com` },
+    );
+
+    const res = await selfDelete(user.id, accessToken);
+    expect(res.statusCode).toBe(200);
+
+    const person = await fastify.db.personRepository.findOneByOrFail({
+      id: volunteer.personId,
+    });
+    expect(person).toMatchObject({
+      firstName: "[deleted]",
+      lastName: null,
+      email: null,
+    });
+    const refreshed = await fastify.db.volunteerRepository.findOneByOrFail({
+      id: volunteer.id,
+    });
+    expect(refreshed.infoAbout).toBeNull();
+    expect(refreshed.infoExperience).toBeNull();
+    const deal = await fastify.db.dealRepository.findOneByOrFail({
+      id: volunteer.dealId,
+    });
+    expect(deal.info).toBeNull();
+    expect(
+      await fastify.db.commentRepository.existsBy({ id: comment.id }),
+    ).toBe(false);
+    const account = await fastify.db.userRepository.findOneByOrFail({
+      id: user.id,
+    });
+    expect(account.email).toBe(erasedEmailFor(user.id));
+  });
+
+  it("refuses staff edits, comments and contact logs on a volunteer who deleted their account", async () => {
+    const { volunteer, user, accessToken } = await volunteerAccount();
+    const coordinator = await fastify.db.userRepository.save(
+      new User({
+        email: `self-delete-coord-${randomNumericSuffix()}@example.com`,
+        password: await hashPassword("test_password"),
+        role: UserRole.COORDINATOR,
+        isActive: true,
+      }),
+    );
+    userIds.push(coordinator.id);
+    const coordinatorToken = fastify.jwt.sign({
+      id: coordinator.id,
+      email: coordinator.email,
+      role: coordinator.role,
+      type: "access",
+    });
+
+    expect((await selfDelete(user.id, accessToken)).statusCode).toBe(200);
+
+    const res = await fastify.inject({
+      method: "PATCH",
+      url: `/volunteer/${volunteer.id}`,
+      cookies: { access: coordinatorToken },
+      payload: { statusEngagement: VolunteerStateEngagementType.ACTIVE },
+    });
+    expect(res.statusCode, res.body).toBe(409);
+    const refreshed = await fastify.db.volunteerRepository.findOneByOrFail({
+      id: volunteer.id,
+    });
+    expect(refreshed.statusEngagement).toBe(
+      VolunteerStateEngagementType.INACTIVE,
+    );
+
+    const comment = await fastify.inject({
+      method: "POST",
+      url: "/comment",
+      cookies: { access: coordinatorToken },
+      payload: {
+        text: "Called them today",
+        entityType: EntityTableName.VOLUNTEER,
+        entityId: volunteer.id,
+      },
+    });
+    expect(comment.statusCode, comment.body).toBe(409);
+    const communication = await fastify.inject({
+      method: "POST",
+      url: `/volunteer/${volunteer.id}/communication`,
+      cookies: { access: coordinatorToken },
+      payload: {
+        contactType: ContactType.CALL,
+        contactMethod: ContactMethodType.PHONE,
+        date: new Date().toISOString(),
+      },
+    });
+    expect(communication.statusCode, communication.body).toBe(409);
+  });
+
+  it("also ends the volunteer profile when a staff login of the same person is deleted", async () => {
     const { volunteer, user, accessToken } = await volunteerAccount(
       UserRole.COORDINATOR,
     );
@@ -2150,14 +2352,12 @@ describe("DELETE /user/:id deactivates the caller's volunteer profile (be#1044)"
     const res = await selfDelete(user.id, accessToken);
     expect(res.statusCode).toBe(200);
 
-    expect(await matchStatus(matched.id)).toBe(
-      OpportunityVolunteerStatusType.MATCHED,
-    );
+    expect(await matchStatus(matched.id)).toBeUndefined();
     const refreshed = await fastify.db.volunteerRepository.findOneByOrFail({
       id: volunteer.id,
     });
     expect(refreshed.statusEngagement).toBe(
-      VolunteerStateEngagementType.ACTIVE,
+      VolunteerStateEngagementType.INACTIVE,
     );
   });
 
