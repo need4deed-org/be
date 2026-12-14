@@ -23,8 +23,9 @@ import {
 import { publicFormRateLimit } from "../../utils/login-rate-limit";
 import {
   emailErrorSummary,
+  greetingName,
   isKnownVolunteerEmail,
-  plainPersonNameOrGeneric,
+  normalizedSingleEmail,
 } from "../../utils/registration-email";
 
 export default async function volunteerLegacyRoutes(
@@ -52,14 +53,25 @@ export default async function volunteerLegacyRoutes(
         leadFromParser,
       );
 
-      // Looked up before the insert: concurrent double-submits must not each
-      // see the other as a repeat and leave the volunteer without an email.
+      // Public form, unverified address: email only a single valid address
+      // that isn't a known volunteer yet. Looked up before the insert, so
+      // concurrent double-submits can't each see the other as a repeat; a
+      // failed lookup skips the email, never the registration.
+      const confirmationEmail = normalizedSingleEmail(volunteer.person.email);
+      if (confirmationEmail) {
+        volunteer.person.email = confirmationEmail;
+      }
       const sendConfirmation =
-        !!volunteer.person.email &&
+        !!confirmationEmail &&
         !(await isKnownVolunteerEmail(
           fastify.db.volunteerRepository.manager,
-          volunteer.person.email,
-        ));
+          confirmationEmail,
+        ).catch((error) => {
+          logger.warn(
+            `Known-volunteer lookup failed, skipping the confirmation email: ${emailErrorSummary(error)}`,
+          );
+          return true;
+        }));
 
       volunteer.isLeadFromStatisticsEligible = true;
       const id = await writeVolunteerLegacy(
@@ -101,14 +113,11 @@ export default async function volunteerLegacyRoutes(
           ),
         );
 
-        // The form is public and the address unverified: a known volunteer
-        // gets no repeat email, and only a plain name is echoed back, so the
-        // form can't carry arbitrary text to arbitrary inboxes.
-        if (sendConfirmation && volunteer.person.email) {
+        if (sendConfirmation && confirmationEmail) {
           fastify.notify
             .emailRegistration({
-              email: volunteer.person.email,
-              name: plainPersonNameOrGeneric(volunteer.person.name),
+              email: confirmationEmail,
+              name: greetingName(volunteer.person.name),
             })
             .catch((error) => {
               logger.warn(

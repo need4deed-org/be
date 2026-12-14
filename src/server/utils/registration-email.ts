@@ -1,3 +1,4 @@
+import { isEmail } from "class-validator";
 import type { EntityManager } from "typeorm";
 import Volunteer from "../../data/entity/volunteer/volunteer.entity";
 
@@ -29,23 +30,29 @@ export function emailErrorSummary(error: unknown): string {
 
 export const GENERIC_VOLUNTEER_NAME = "Volunteer";
 
-// Words of letters/marks, apostrophes and hyphens; a dot only ends a word
-// ("Dr. Müller"), so nothing domain-shaped ("evil.com") or entity-encoded
-// ("&#58;") gets through.
-const PLAIN_NAME = /^[\p{L}\p{M}'’-]+\.?(?: +[\p{L}\p{M}'’-]+\.?)*$/u;
+// One word of letters/marks, apostrophes and hyphens, with at least one letter.
+const FIRST_NAME = /^(?=.*\p{L})[\p{L}\p{M}'’-]{1,30}$/u;
 
 /**
- * The name to put into an email sent to an unverified address from a public
- * form: the submitted name when it is a plain personal name, else a generic
- * greeting, so the form can't carry arbitrary text to arbitrary inboxes.
+ * The name to greet in an email sent to an unverified address from a public
+ * form: the first word of the submitted name when it is a plain first name,
+ * else a generic greeting. One plain word can't carry a message, so the form
+ * can't be used to send arbitrary text to arbitrary inboxes.
  */
-export function plainPersonNameOrGeneric(
-  name: string | null | undefined,
-): string {
-  const trimmed = name?.trim().replace(/\s+/g, " ") ?? "";
-  return trimmed.length > 0 && trimmed.length <= 100 && PLAIN_NAME.test(trimmed)
-    ? trimmed
-    : GENERIC_VOLUNTEER_NAME;
+export function greetingName(name: string | null | undefined): string {
+  const first = name?.trim().split(/\s+/)[0] ?? "";
+  return FIRST_NAME.test(first) ? first : GENERIC_VOLUNTEER_NAME;
+}
+
+/**
+ * A single, valid, normalized (trimmed, lowercased) email address, or
+ * undefined: lists like "a@x.org, b@y.org" and junk like "keine" are rejected.
+ */
+export function normalizedSingleEmail(
+  email: string | null | undefined,
+): string | undefined {
+  const normalized = email?.trim().toLowerCase();
+  return normalized && isEmail(normalized) ? normalized : undefined;
 }
 
 /**

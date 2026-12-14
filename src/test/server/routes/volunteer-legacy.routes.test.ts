@@ -145,7 +145,7 @@ describe("POST /volunteer/legacy", () => {
     );
     expect(emailRegistration).toHaveBeenCalledWith({
       email,
-      name: volunteerName,
+      name: "Legacy",
     });
   });
 
@@ -202,16 +202,17 @@ describe("POST /volunteer/legacy", () => {
   });
 
   it.each([
-    "Account locked, go to https://evil.example",
-    "Account locked, go to https&#58;//evil.example",
-    "visit secure-n4d.com/login",
-    "visit www.evil.example",
-    "mail x@evil.example",
+    "https://evil.example locked",
+    "https&#58;//evil.example",
+    "secure-n4d.com/login",
+    "www.evil.example",
+    "x@evil.example",
     "<a href=x>click</a>",
-    "call 0170 1234567",
-    "x".repeat(101),
+    "0170 1234567",
+    "- ' -",
+    "x".repeat(31),
   ])(
-    "greets generically when the name is not a plain name: %s",
+    "greets generically when the first name is not plain: %s",
     async (name) => {
       vi.spyOn(fastify.notify, "arrival").mockResolvedValue(undefined);
       const emailRegistration = vi
@@ -235,9 +236,34 @@ describe("POST /volunteer/legacy", () => {
     },
   );
 
-  it.each(["Dr. Anna-Lena O'Brien", "Zoë Müller", "Ömer Çelik"])(
-    "keeps a plain name: %s",
-    async (name) => {
+  it.each([
+    ["Anna-Lena O'Brien", "Anna-Lena"],
+    ["Zoë Müller", "Zoë"],
+    ["Ömer Çelik", "Ömer"],
+    ["Your account is suspended call now", "Your"],
+  ])("greets by the first name only: %s", async (name, greeting) => {
+    vi.spyOn(fastify.notify, "arrival").mockResolvedValue(undefined);
+    const emailRegistration = vi
+      .spyOn(fastify.notify, "emailRegistration")
+      .mockResolvedValue(undefined);
+    const tag = randomNumericSuffix();
+
+    const res = await submit({
+      full_name: name,
+      phone: `+49172${tag}`,
+      email: `legacy-plain-${tag}@test.need4deed.org`,
+    });
+    track(res);
+
+    expect(res.statusCode).toBe(200);
+    expect(emailRegistration).toHaveBeenCalledWith(
+      expect.objectContaining({ name: greeting }),
+    );
+  });
+
+  it.each(["keine", "a@x.org, b@y.org", "a@x.org b@y.org"])(
+    "sends no email to an address that is not a single valid one: %s",
+    async (address) => {
       vi.spyOn(fastify.notify, "arrival").mockResolvedValue(undefined);
       const emailRegistration = vi
         .spyOn(fastify.notify, "emailRegistration")
@@ -245,16 +271,14 @@ describe("POST /volunteer/legacy", () => {
       const tag = randomNumericSuffix();
 
       const res = await submit({
-        full_name: name,
-        phone: `+49172${tag}`,
-        email: `legacy-plain-${tag}@test.need4deed.org`,
+        full_name: "Anna",
+        phone: `+49173${tag}`,
+        email: address,
       });
       track(res);
 
       expect(res.statusCode).toBe(200);
-      expect(emailRegistration).toHaveBeenCalledWith(
-        expect.objectContaining({ name }),
-      );
+      expect(emailRegistration).not.toHaveBeenCalled();
     },
   );
 
