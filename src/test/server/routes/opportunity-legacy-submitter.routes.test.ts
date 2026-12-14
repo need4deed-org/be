@@ -140,7 +140,7 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
     });
     await fastify.db.agentPersonRepository.save(
       new AgentPerson({
-        agentId: agents.own.id,
+        agentId: agents.other.id,
         personId: domainContact.id,
         role: AgentRoleType.VOLUNTEER_COORDINATOR,
       }),
