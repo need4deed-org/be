@@ -6,7 +6,7 @@ import {
   OpportunityLegacyType,
   UserRole,
 } from "need4deed-sdk";
-import { In } from "typeorm";
+import { EntityManager, In } from "typeorm";
 import {
   afterAll,
   afterEach,
@@ -546,6 +546,85 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
     expect(reloaded.lastName).toBeNull();
     expect(reloaded.addressId).toBeNull();
     expect(await membership(agents.own.id, person.id)).toBeNull();
+  });
+
+  async function submitWhileLocked(
+    personId: number,
+    change: (manager: EntityManager) => Promise<unknown>,
+    submitter: { email: string; name?: string; phone?: string },
+  ) {
+    const runner = dataSource.createQueryRunner();
+    await runner.connect();
+    let pending: Promise<Awaited<ReturnType<typeof submit>>>;
+    try {
+      await runner.startTransaction();
+      await runner.manager.findOne(Person, {
+        where: { id: personId },
+        lock: { mode: "pessimistic_write" },
+      });
+      await change(runner.manager);
+      const [{ pid }] = await runner.query("SELECT pg_backend_pid() AS pid");
+      pending = Promise.resolve(submit("own", submitter));
+      await waitForBlockedBy(pid);
+      await runner.commitTransaction();
+    } finally {
+      if (runner.isTransactionActive) {
+        await runner.rollbackTransaction();
+      }
+      await runner.release();
+    }
+    return pending;
+  }
+
+  const personsWithEmail = (email: string) =>
+    fastify.db.personRepository
+      .createQueryBuilder("p")
+      .where("lower(p.email) = :email", { email: email.toLowerCase() })
+      .orderBy("p.id")
+      .getMany();
+
+  it("uses the next no-login Person when the first is deleted while the form waits", async () => {
+    spyArrival();
+    const email = mail("race-deleted");
+    const first = await savePerson({ firstName: "Dana", email });
+    const second = await savePerson({ firstName: "Dana", email });
+
+    const res = await submitWhileLocked(
+      first.id,
+      (manager) => manager.delete(Person, { id: first.id }),
+      { email, name: "Dana Deleted", phone: "+49 30 form" },
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect((await personsWithEmail(email)).map((p) => p.id)).toEqual([
+      second.id,
+    ]);
+    expect(await membership(agents.own.id, second.id)).toMatchObject({
+      status: AgentMembershipStatus.ACTIVE,
+    });
+  });
+
+  it("leaves a Person alone whose email changes while the form waits", async () => {
+    spyArrival();
+    const email = mail("race-reemail");
+    const moved = mail("race-reemail-moved");
+    const person = await savePerson({ firstName: "Emil", email });
+
+    const res = await submitWhileLocked(
+      person.id,
+      (manager) => manager.update(Person, { id: person.id }, { email: moved }),
+      { email, name: "Emil Email", phone: "+49 30 form" },
+    );
+
+    expect(res.statusCode).toBe(200);
+    const reloaded = await fastify.db.personRepository.findOneByOrFail({
+      id: person.id,
+    });
+    expect(reloaded.phone).toBeNull();
+    expect(await membership(agents.own.id, person.id)).toBeNull();
+    const [created] = await personsWithEmail(email);
+    expect(created.id).not.toBe(person.id);
+    expect(created.phone).toBe("+49 30 form");
   });
 
   it("two quick submits for a new email create one Person", async () => {

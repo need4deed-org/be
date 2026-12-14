@@ -3,7 +3,7 @@ import {
   AgentRoleType,
   OpportunityLegacyFormData,
 } from "need4deed-sdk";
-import { DataSource, EntityManager, IsNull } from "typeorm";
+import { DataSource, EntityManager, ILike, IsNull } from "typeorm";
 import { dataSource } from "../../../data/data-source";
 import Address from "../../../data/entity/location/address.entity";
 import Postcode from "../../../data/entity/location/postcode.entity";
@@ -15,6 +15,7 @@ import { AgentPersonSource } from "../../../data/types";
 import { getRepository, normalizePostcode } from "../../../data/utils";
 import { getNameFields } from "../../../services/dto/utils";
 import { createAddress, isAddressShared } from "./address";
+import { escapeLikePattern } from "./person-name-ilike";
 import { findPersonsByEmail } from "./resolve-person-by-email";
 
 type SubmitterFields = Pick<
@@ -223,23 +224,26 @@ export async function getOrCreateSubmitterPerson(
       return accountOutcome(account);
     }
 
-    // decide on the locked row: the Person may have been deleted or verified a login meanwhile
-    let person = persons[0]
-      ? await personRepository.findOne({
-          where: { id: persons[0].id },
-          lock: { mode: "pessimistic_write" },
-        })
-      : null;
-    if (
-      person &&
-      (await getRepository(em, User).existsBy({ personId: person.id }))
-    ) {
-      return accountOutcome(
-        await personRepository.findOneOrFail({
-          where: { id: person.id },
-          relations: ["users"],
-        }),
-      );
+    // decide on the locked row: it may have been deleted, re-emailed or got a login meanwhile
+    let person: Person | null = null;
+    for (const candidate of persons) {
+      const locked = await personRepository.findOne({
+        where: { id: candidate.id, email: ILike(escapeLikePattern(email)) },
+        lock: { mode: "pessimistic_write" },
+      });
+      if (!locked) {
+        continue;
+      }
+      if (await getRepository(em, User).existsBy({ personId: locked.id })) {
+        return accountOutcome(
+          await personRepository.findOneOrFail({
+            where: { id: locked.id },
+            relations: ["users"],
+          }),
+        );
+      }
+      person = locked;
+      break;
     }
     if (person) {
       await fillEmptyFields(person, body, email, em);
