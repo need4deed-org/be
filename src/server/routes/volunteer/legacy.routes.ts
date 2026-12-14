@@ -20,11 +20,12 @@ import {
   getVolunteerNotificationText,
   writeVolunteerLegacy,
 } from "../../utils";
+import { publicFormRateLimit } from "../../utils/login-rate-limit";
 import {
   emailErrorSummary,
-  isPlainPersonName,
-} from "../../utils/email-error-summary";
-import { publicFormRateLimit } from "../../utils/login-rate-limit";
+  isKnownVolunteerEmail,
+  plainPersonNameOrGeneric,
+} from "../../utils/registration-email";
 
 export default async function volunteerLegacyRoutes(
   fastify: FastifyInstance,
@@ -50,6 +51,15 @@ export default async function volunteerLegacyRoutes(
         volunteerFormData.leadFrom as string[],
         leadFromParser,
       );
+
+      // Looked up before the insert: concurrent double-submits must not each
+      // see the other as a repeat and leave the volunteer without an email.
+      const sendConfirmation =
+        !!volunteer.person.email &&
+        !(await isKnownVolunteerEmail(
+          fastify.db.volunteerRepository.manager,
+          volunteer.person.email,
+        ));
 
       volunteer.isLeadFromStatisticsEligible = true;
       const id = await writeVolunteerLegacy(
@@ -91,18 +101,14 @@ export default async function volunteerLegacyRoutes(
           ),
         );
 
-        // The form is public and the address unverified: a repeat submission
-        // (a clone exists) or a name carrying links gets no email, so the
-        // form can't be used to mail arbitrary content to arbitrary people.
-        if (
-          volunteer.person.email &&
-          volunteerCloneIds.length === 0 &&
-          isPlainPersonName(volunteer.person.name)
-        ) {
+        // The form is public and the address unverified: a known volunteer
+        // gets no repeat email, and only a plain name is echoed back, so the
+        // form can't carry arbitrary text to arbitrary inboxes.
+        if (sendConfirmation && volunteer.person.email) {
           fastify.notify
             .emailRegistration({
               email: volunteer.person.email,
-              name: volunteer.person.name,
+              name: plainPersonNameOrGeneric(volunteer.person.name),
             })
             .catch((error) => {
               logger.warn(

@@ -29,8 +29,8 @@ import {
 import { getNgoLinkVolunteerNotificationText } from "../../utils/common";
 import { isIssuedBeforeCutoff } from "../../utils/credentials-cutoff";
 import { findLinkableAgent } from "../../utils/data/ngo-registration-token";
-import { emailErrorSummary } from "../../utils/email-error-summary";
 import { isNgoOwnedVolunteer } from "../../utils/pii/volunteer-visibility";
+import { emailErrorSummary } from "../../utils/registration-email";
 
 function isDuplicateVolunteerProfile(err: unknown): boolean {
   const e = err as { code?: string; detail?: string };
