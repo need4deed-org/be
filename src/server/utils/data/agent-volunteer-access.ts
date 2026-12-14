@@ -25,7 +25,9 @@ export type AgentVolunteerAccess = {
   activeAgentIds: number[];
   ownsDirectly: boolean;
   ownsVolunteer: boolean;
+  canManageVolunteer: boolean;
   matchedOpportunityIds: number[];
+  directMatchedOpportunityIds: number[];
   matchedOpportunityAgentIds: number[];
   isMatched: boolean;
 };
@@ -71,6 +73,10 @@ export async function resolveAgentVolunteerAccess(
       ).map(({ id }) => id)
     : [];
 
+  const activeGroupAgentIdSet = new Set(activeGroupAgentIds);
+  const activeAdminGroupAgentIds =
+    groupScope?.adminAgentIds.filter((id) => activeGroupAgentIdSet.has(id)) ??
+    [];
   const activeAgentIds = [
     ...new Set([...directAgentIds, ...activeGroupAgentIds]),
   ];
@@ -81,7 +87,9 @@ export async function resolveAgentVolunteerAccess(
       activeAgentIds,
       ownsDirectly: false,
       ownsVolunteer: false,
+      canManageVolunteer: false,
       matchedOpportunityIds: [],
+      directMatchedOpportunityIds: [],
       matchedOpportunityAgentIds: [],
       isMatched: false,
     };
@@ -92,6 +100,10 @@ export async function resolveAgentVolunteerAccess(
     need4deedAgentId,
   );
   const ownerAgentIds = withoutPlatformAgent(activeAgentIds, need4deedAgentId);
+  const manageOwnerAgentIds = withoutPlatformAgent(
+    [...new Set([...directAgentIds, ...activeAdminGroupAgentIds])],
+    need4deedAgentId,
+  );
 
   const [volunteer, matches] = await Promise.all([
     preloadedVolunteer !== undefined
@@ -123,9 +135,19 @@ export async function resolveAgentVolunteerAccess(
     volunteerOwnerId !== null && directOwnerAgentIds.includes(volunteerOwnerId);
   const ownsVolunteer =
     volunteerOwnerId !== null && ownerAgentIds.includes(volunteerOwnerId);
+  const canManageVolunteer =
+    volunteerOwnerId !== null && manageOwnerAgentIds.includes(volunteerOwnerId);
   const matchedOpportunityIds = matches.map(
     ({ opportunityId }) => opportunityId,
   );
+  const directAgentIdSet = new Set(directAgentIds);
+  const directMatchedOpportunityIds = matches
+    .filter(
+      ({ opportunity }) =>
+        typeof opportunity?.agentId === "number" &&
+        directAgentIdSet.has(opportunity.agentId),
+    )
+    .map(({ opportunityId }) => opportunityId);
   const matchedOpportunityAgentIds = [
     ...new Set(
       matches
@@ -139,7 +161,9 @@ export async function resolveAgentVolunteerAccess(
     activeAgentIds,
     ownsDirectly,
     ownsVolunteer,
+    canManageVolunteer,
     matchedOpportunityIds,
+    directMatchedOpportunityIds,
     matchedOpportunityAgentIds,
     isMatched: matchedOpportunityIds.length > 0,
   };
@@ -185,11 +209,11 @@ export async function assertCanManageOwnedVolunteer(
     return;
   }
   if (role === UserRole.AGENT) {
-    const { ownsVolunteer } = await resolveAgentVolunteerAccess(
+    const { canManageVolunteer } = await resolveAgentVolunteerAccess(
       request,
       volunteerId,
     );
-    if (ownsVolunteer) {
+    if (canManageVolunteer) {
       return;
     }
   }

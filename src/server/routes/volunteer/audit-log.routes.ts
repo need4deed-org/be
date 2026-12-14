@@ -5,7 +5,6 @@ import { idParamSchema, volunteerAuditLogSchemaGet200 } from "../../schema";
 import { assertCanReadVolunteerSection } from "../../utils/data/agent-volunteer-access";
 
 const AGENT_ID_IN_DETAIL = /\(id:(\d+)\)/;
-const QUOTED_OPPORTUNITY_TITLE = /opportunity "(.+)"/i;
 
 export default function volunteerAuditLogRoutes(
   fastify: FastifyInstance,
@@ -33,19 +32,28 @@ export default function volunteerAuditLogRoutes(
       let visible = entries;
       if (agentAccess) {
         const activeAgentIds = new Set(agentAccess.activeAgentIds);
-        const hasOpportunityEntries = entries.some(
-          (entry) => entry.type === "opportunity_status_changed",
-        );
-        const callerOpportunities =
-          hasOpportunityEntries && agentAccess.activeAgentIds.length
-            ? await fastify.db.opportunityRepository.find({
-                select: { id: true, title: true },
-                where: { agentId: In(agentAccess.activeAgentIds) },
-              })
-            : [];
-        const allowedOpportunityLabels = new Set(
-          callerOpportunities.flatMap((o) => [o.title, `#${o.id}`]),
-        );
+        const entryOpportunityIds = [
+          ...new Set(
+            entries
+              .filter((entry) => entry.type === "opportunity_status_changed")
+              .map(({ opportunityId }) => opportunityId)
+              .filter((oppId): oppId is number => typeof oppId === "number"),
+          ),
+        ];
+        const callerOpportunityIds =
+          entryOpportunityIds.length && agentAccess.activeAgentIds.length
+            ? new Set(
+                (
+                  await fastify.db.opportunityRepository.find({
+                    select: { id: true },
+                    where: {
+                      id: In(entryOpportunityIds),
+                      agentId: In(agentAccess.activeAgentIds),
+                    },
+                  })
+                ).map(({ id: opportunityId }) => opportunityId),
+              )
+            : new Set<number>();
 
         visible = entries.filter((entry) => {
           if (entry.type === "owner_changed") {
@@ -59,8 +67,11 @@ export default function volunteerAuditLogRoutes(
             return Boolean(match && activeAgentIds.has(Number(match[1])));
           }
           if (entry.type === "opportunity_status_changed") {
-            const match = QUOTED_OPPORTUNITY_TITLE.exec(entry.detail);
-            return Boolean(match && allowedOpportunityLabels.has(match[1]));
+            return (
+              entry.opportunityId !== null &&
+              entry.opportunityId !== undefined &&
+              callerOpportunityIds.has(entry.opportunityId)
+            );
           }
           return true;
         });

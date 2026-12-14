@@ -36,6 +36,7 @@ import Organization from "../../../data/entity/organization.entity";
 import Person from "../../../data/entity/person.entity";
 import Activity from "../../../data/entity/profile/activity.entity";
 import User from "../../../data/entity/user.entity";
+import VolunteerGroup from "../../../data/entity/volunteer-group.entity";
 import VolunteerAuditLog from "../../../data/entity/volunteer/volunteer-audit-log.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
@@ -109,6 +110,7 @@ describe("NGO volunteer profile sections (be#1501)", () => {
   let ownedCoordComm: Communication;
   let ownedUnauthoredComm: Communication;
   let matchedCoordComm: Communication;
+  let matchedColleagueComm: Communication;
   let matchedOwnOppComm: Communication;
   let matchedOtherOppComm: Communication;
 
@@ -375,6 +377,15 @@ describe("NGO volunteer profile sections (be#1501)", () => {
         communicationType: CommunicationType.STATUS_UPDATE,
       }),
     );
+    matchedColleagueComm = await fastify.db.communicationRepository.save(
+      new Communication({
+        volunteerId: volunteers.matched.id,
+        userId: userIds.colleague,
+        contactType: ContactType.CALL,
+        contactMethod: ContactMethodType.PHONE,
+        communicationType: CommunicationType.STATUS_UPDATE,
+      }),
+    );
     matchedOwnOppComm = await fastify.db.communicationRepository.save(
       new Communication({
         volunteerId: volunteers.matched.id,
@@ -398,14 +409,16 @@ describe("NGO volunteer profile sections (be#1501)", () => {
     await fastify.db.volunteerAuditLogRepository.save([
       new VolunteerAuditLog({
         volunteerId: volunteers.matched.id,
+        opportunityId: opportunities.homeMatch.id,
         type: "opportunity_status_changed",
-        detail: `Linked to opportunity "${opportunities.homeMatch.title}" as matched.`,
+        detail: `Linked to opportunity "${opportunities.homeMatch.title}" as opp-matched.`,
         occurredAt: new Date(),
       }),
       new VolunteerAuditLog({
         volunteerId: volunteers.matched.id,
+        opportunityId: opportunities.otherSearching.id,
         type: "opportunity_status_changed",
-        detail: `Linked to opportunity "${opportunities.otherSearching.title}" as pending.`,
+        detail: `Linked to opportunity "${opportunities.otherSearching.title}" as opp-pending.`,
         occurredAt: new Date(),
       }),
       new VolunteerAuditLog({
@@ -848,7 +861,7 @@ describe("NGO volunteer profile sections (be#1501)", () => {
       ).toBe(403);
     });
 
-    it("filters out other NGOs' opportunity communications for matched NGOs", async () => {
+    it("filters out staff, owner-NGO unlinked, and other NGOs' opportunity communications for matched NGOs", async () => {
       const res = await inject(
         "GET",
         `/volunteer/${volunteers.matched.id}/communication`,
@@ -856,9 +869,46 @@ describe("NGO volunteer profile sections (be#1501)", () => {
       );
       expect(res.statusCode, res.body).toBe(200);
       const ids = (res.json().data as { id: number }[]).map((c) => c.id);
-      expect(ids).toContain(matchedCoordComm.id);
       expect(ids).toContain(matchedOwnOppComm.id);
+      expect(ids).toContain(matchedColleagueComm.id);
+      expect(ids).not.toContain(matchedCoordComm.id);
       expect(ids).not.toContain(matchedOtherOppComm.id);
+
+      const ownerUnlinkedComm = await fastify.db.communicationRepository.save(
+        new Communication({
+          volunteerId: volunteers.otherOwned.id,
+          userId: userIds.other,
+          contactType: ContactType.CALL,
+          contactMethod: ContactMethodType.PHONE,
+          communicationType: CommunicationType.STATUS_UPDATE,
+        }),
+      );
+      const crossMatch = await fastify.db.opportunityVolunteerRepository.save(
+        new OpportunityVolunteer({
+          volunteerId: volunteers.otherOwned.id,
+          opportunityId: opportunities.homeMatch.id,
+          status: OpportunityVolunteerStatusType.MATCHED,
+        }),
+      );
+      try {
+        const crossRes = await inject(
+          "GET",
+          `/volunteer/${volunteers.otherOwned.id}/communication`,
+          "home",
+        );
+        expect(crossRes.statusCode, crossRes.body).toBe(200);
+        const crossIds = (crossRes.json().data as { id: number }[]).map(
+          (c) => c.id,
+        );
+        expect(crossIds).not.toContain(ownerUnlinkedComm.id);
+      } finally {
+        await fastify.db.opportunityVolunteerRepository.delete({
+          id: crossMatch.id,
+        });
+        await fastify.db.communicationRepository.delete({
+          id: ownerUnlinkedComm.id,
+        });
+      }
     });
 
     it("ignores extra id/agentId/opportunityId/userId fields on POST /volunteer/:id/communication", async () => {
@@ -947,6 +997,15 @@ describe("NGO volunteer profile sections (be#1501)", () => {
             "GET",
             `/volunteer/${volunteers.matched.id}/communication`,
             "volunteerOther",
+          )
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await inject(
+            "GET",
+            "/volunteer/999999999/communication",
+            "coordinator",
           )
         ).statusCode,
       ).toBe(404);
@@ -1091,6 +1150,43 @@ describe("NGO volunteer profile sections (be#1501)", () => {
         (await inject("DELETE", `/communication/${createdId}`, "home"))
           .statusCode,
       ).toBe(200);
+
+      const oppLinkedSelfAuthored =
+        await fastify.db.communicationRepository.save(
+          new Communication({
+            volunteerId: volunteers.owned.id,
+            opportunityId: opportunities.homeMatch.id,
+            userId: userIds.home,
+            contactType: ContactType.CALL,
+            contactMethod: ContactMethodType.PHONE,
+            communicationType: CommunicationType.STATUS_UPDATE,
+          }),
+        );
+      try {
+        expect(
+          (
+            await inject(
+              "PATCH",
+              `/communication/${oppLinkedSelfAuthored.id}`,
+              "home",
+              { contactMethod: ContactMethodType.EMAIL },
+            )
+          ).statusCode,
+        ).toBe(404);
+        expect(
+          (
+            await inject(
+              "DELETE",
+              `/communication/${oppLinkedSelfAuthored.id}`,
+              "home",
+            )
+          ).statusCode,
+        ).toBe(404);
+      } finally {
+        await fastify.db.communicationRepository.delete({
+          id: oppLinkedSelfAuthored.id,
+        });
+      }
     });
   });
 
@@ -1122,10 +1218,10 @@ describe("NGO volunteer profile sections (be#1501)", () => {
       );
       expect(details).toContain(`Seeded audit for matched ${suffix}`);
       expect(details).toContain(
-        `Linked to opportunity "${opportunities.homeMatch.title}" as matched.`,
+        `Linked to opportunity "${opportunities.homeMatch.title}" as opp-matched.`,
       );
       expect(details).not.toContain(
-        `Linked to opportunity "${opportunities.otherSearching.title}" as pending.`,
+        `Linked to opportunity "${opportunities.otherSearching.title}" as opp-pending.`,
       );
       expect(details).not.toContain(
         `Connected to ${agents.other.title} (id:${agents.other.id}).`,
@@ -1133,6 +1229,55 @@ describe("NGO volunteer profile sections (be#1501)", () => {
       expect(details).not.toContain(
         `Owner changed from need4deed to ${agents.other.title} (id:${agents.other.id}).`,
       );
+    });
+
+    it("filters opportunity activity-log entries by opportunityId even when titles collide or change", async () => {
+      const sameTitleEntry = await fastify.db.volunteerAuditLogRepository.save(
+        new VolunteerAuditLog({
+          volunteerId: volunteers.matched.id,
+          opportunityId: opportunities.otherSearching.id,
+          type: "opportunity_status_changed",
+          detail: `Opportunity "${opportunities.homeMatch.title}" status changed from opp-pending to opp-matched.`,
+          occurredAt: new Date(),
+        }),
+      );
+      const renamedOwnEntry = await fastify.db.volunteerAuditLogRepository.save(
+        new VolunteerAuditLog({
+          volunteerId: volunteers.matched.id,
+          opportunityId: opportunities.homeMatch.id,
+          type: "opportunity_status_changed",
+          detail:
+            'Opportunity "Old Title Before Rename" status changed from opp-pending to opp-active.',
+          occurredAt: new Date(),
+        }),
+      );
+      const nullOppIdEntry = await fastify.db.volunteerAuditLogRepository.save(
+        new VolunteerAuditLog({
+          volunteerId: volunteers.matched.id,
+          opportunityId: null,
+          type: "opportunity_status_changed",
+          detail: `Opportunity "${opportunities.homeMatch.title}" status changed to opp-active.`,
+          occurredAt: new Date(),
+        }),
+      );
+      try {
+        const res = await inject(
+          "GET",
+          `/volunteer/${volunteers.matched.id}/activity-log`,
+          "home",
+        );
+        expect(res.statusCode, res.body).toBe(200);
+        const details = (res.json().data as { detail: string }[]).map(
+          (e) => e.detail,
+        );
+        expect(details).toContain(renamedOwnEntry.detail);
+        expect(details).not.toContain(sameTitleEntry.detail);
+        expect(details).not.toContain(nullOppIdEntry.detail);
+      } finally {
+        await fastify.db.volunteerAuditLogRepository.delete({
+          id: In([sameTitleEntry.id, renamedOwnEntry.id, nullOppIdEntry.id]),
+        });
+      }
     });
 
     it("rejects GET /volunteer/:id/activity-log for pending, stranger, other-NGO, and inactive-NGO callers", async () => {
@@ -1786,6 +1931,157 @@ describe("NGO volunteer profile sections (be#1501)", () => {
           )
         ).statusCode,
       ).toBe(403);
+    });
+  });
+
+  describe("same-group sibling NGO write isolation", () => {
+    let groupOrg: Organization | undefined;
+    let group: VolunteerGroup | undefined;
+    let siblingManagerCookie: string;
+    const groupPersonIds: number[] = [];
+
+    const injectCookie = (
+      method: "GET" | "POST" | "PATCH" | "DELETE",
+      url: string,
+      cookie: string,
+      payload?: object,
+    ) =>
+      fastify.inject({
+        method,
+        url,
+        cookies: { [accessCookieName]: cookie },
+        ...(payload ? { payload } : {}),
+      });
+
+    beforeAll(async () => {
+      groupOrg = await fastify.db.organizationRepository.save(
+        new Organization({ title: `Profile Sections Group Org ${suffix}` }),
+      );
+      await fastify.db.agentRepository.update(
+        { id: In([agents.home.id, agents.other.id]) },
+        { organizationId: groupOrg.id },
+      );
+      group = await fastify.db.volunteerGroupRepository.save(
+        new VolunteerGroup({
+          title: `Profile Sections Group ${suffix}`,
+          organizationId: groupOrg.id,
+        }),
+      );
+
+      const managerPerson = await fastify.db.personRepository.save(
+        new Person({
+          firstName: "GroupMgr",
+          lastName: `Sec${suffix}`,
+          email: `groupmgr-${suffix}@test.need4deed.org`,
+        }),
+      );
+      groupPersonIds.push(managerPerson.id);
+      await fastify.db.agentPersonRepository.save(
+        new AgentPerson({
+          agentId: agents.home.id,
+          personId: managerPerson.id,
+          role: AgentRoleType.MANAGER,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+      );
+      const email = `groupmgr-${suffix}@test.need4deed.org`;
+      await fastify.db.userRepository.save(
+        new User({
+          email,
+          password: await hashPassword(PASSWORD),
+          role: UserRole.AGENT,
+          isActive: true,
+          personId: managerPerson.id,
+        }),
+      );
+      const loginRes = await fastify.inject({
+        method: "POST",
+        url: "/auth/login",
+        payload: { email, password: PASSWORD },
+      });
+      expect(loginRes.statusCode, loginRes.body).toBe(200);
+      siblingManagerCookie = loginRes.cookies.find(
+        (c) => c.name === accessCookieName,
+      )!.value;
+    });
+
+    afterAll(async () => {
+      if (group) {
+        await fastify.db.volunteerGroupRepository.delete({ id: group.id });
+      }
+      if (groupOrg) {
+        await fastify.db.agentRepository.update(
+          { id: In([agents.home.id, agents.other.id]) },
+          { organizationId: null },
+        );
+      }
+      if (groupPersonIds.length) {
+        await fastify.db.agentPersonRepository.delete({
+          personId: In(groupPersonIds),
+        });
+        await fastify.db.userRepository.delete({
+          personId: In(groupPersonIds),
+        });
+        await fastify.db.personRepository.delete({ id: In(groupPersonIds) });
+      }
+      if (groupOrg) {
+        await fastify.db.organizationRepository.delete({ id: groupOrg.id });
+      }
+    });
+
+    it("denies a same-group non-manager writes on a sibling NGO's volunteer while preserving group reads and manager writes", async () => {
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.otherOwned.id}/doc`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await inject(
+            "GET",
+            `/volunteer/${volunteers.otherOwned.id}/doc/upload-meta?mimeType=application/pdf&originalName=test.pdf&type=${DocumentType.CGC}`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "DELETE",
+            `/volunteer/${volunteers.otherOwned.id}/doc`,
+            "home",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await inject(
+            "POST",
+            `/volunteer/${volunteers.otherOwned.id}/communication`,
+            "home",
+            {
+              contactType: ContactType.CALL,
+              contactMethod: ContactMethodType.PHONE,
+              communicationType: CommunicationType.STATUS_UPDATE,
+              date: new Date().toISOString(),
+            },
+          )
+        ).statusCode,
+      ).toBe(403);
+
+      expect(
+        (
+          await injectCookie(
+            "GET",
+            `/volunteer/${volunteers.otherOwned.id}/doc/upload-meta?mimeType=application/pdf&originalName=test.pdf&type=${DocumentType.CGC}`,
+            siblingManagerCookie,
+          )
+        ).statusCode,
+      ).toBe(200);
     });
   });
 });

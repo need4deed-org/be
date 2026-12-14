@@ -1,11 +1,18 @@
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
-import { ApiVolunteerCommunicationPost } from "need4deed-sdk";
+import {
+  AgentMembershipStatus,
+  ApiVolunteerCommunicationPost,
+  UserRole,
+} from "need4deed-sdk";
+import { In } from "typeorm";
+import { NotFoundError } from "../../../config";
 import { dtoCommunication } from "../../../services/dto/dto-communication";
 import { idParamSchema } from "../../schema";
 import {
   assertCanManageOwnedVolunteer,
   assertCanReadVolunteerSection,
 } from "../../utils/data/agent-volunteer-access";
+import { isStaffRole } from "../../utils/data/is-staff-role";
 import { markVolunteerBriefed } from "../../utils/data/mark-volunteer-briefed";
 
 export default function volunteerCommunicationRoutes(
@@ -36,20 +43,62 @@ export default function volunteerCommunicationRoutes(
         volunteerId,
       );
 
-      const communications = await fastify.db.communicationRepository.find({
-        where: { volunteerId },
-        ...(agentAccess ? { relations: { opportunity: true } } : {}),
-      });
+      if (
+        !agentAccess &&
+        isStaffRole(request.authUser?.role) &&
+        !(await fastify.db.volunteerRepository.existsBy({ id: volunteerId }))
+      ) {
+        throw new NotFoundError(`Volunteer (id:${volunteerId}) not found.`);
+      }
+
+      const filterUnlinkedByAuthor = Boolean(
+        agentAccess && !agentAccess.ownsVolunteer,
+      );
+      const [communications, callerAgentMembers] = await Promise.all([
+        fastify.db.communicationRepository.find({
+          where: { volunteerId },
+          ...(agentAccess
+            ? {
+                relations: {
+                  opportunity: true,
+                  ...(filterUnlinkedByAuthor ? { user: true } : {}),
+                },
+              }
+            : {}),
+        }),
+        filterUnlinkedByAuthor && agentAccess!.activeAgentIds.length
+          ? fastify.db.agentPersonRepository.find({
+              select: { personId: true },
+              where: {
+                agentId: In(agentAccess!.activeAgentIds),
+                status: AgentMembershipStatus.ACTIVE,
+              },
+            })
+          : [],
+      ]);
 
       let visible = communications;
       if (agentAccess) {
         const activeAgentIds = new Set(agentAccess.activeAgentIds);
+        const callerAgentPersonIds = new Set(
+          callerAgentMembers.map(({ personId }) => personId),
+        );
         visible = communications.filter((c) => {
           if (c.agentId && !activeAgentIds.has(c.agentId)) {
             return false;
           }
           if (!c.opportunityId) {
-            return true;
+            if (agentAccess.ownsVolunteer) {
+              return true;
+            }
+            if (c.userId === request.authUser?.id) {
+              return true;
+            }
+            return Boolean(
+              c.user?.role === UserRole.AGENT &&
+                c.user.personId &&
+                callerAgentPersonIds.has(c.user.personId),
+            );
           }
           return agentAccess.ownsVolunteer
             ? Boolean(

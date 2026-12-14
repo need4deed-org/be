@@ -26,6 +26,7 @@ export interface MatchRow {
 
 export interface PlannedEntry {
   volunteerId: number;
+  opportunityId: number;
   kind: "linked" | "status-changed";
   imported: boolean;
   detail: string;
@@ -143,7 +144,14 @@ export function planMatchEntries(
   loggedSince: Date,
   importedOn: string[],
 ): PlannedEntry[] {
-  const { volunteerId, status, createdAt, updatedAt, createdOn } = match;
+  const {
+    volunteerId,
+    opportunityId,
+    status,
+    createdAt,
+    updatedAt,
+    createdOn,
+  } = match;
   const title = matchTitle(match);
   const changedLater = updatedAt.getTime() > createdAt.getTime();
   const imported = importedOn.includes(createdOn);
@@ -153,6 +161,7 @@ export function planMatchEntries(
     occurredAt: Date,
   ): PlannedEntry => ({
     volunteerId,
+    opportunityId,
     kind,
     imported: kind === "linked" && imported,
     detail,
@@ -258,8 +267,9 @@ async function writeEntries(
       VolunteerAuditLog,
       planned
         .slice(start, start + WRITE_CHUNK)
-        .map(({ volunteerId, detail, occurredAt }) => ({
+        .map(({ volunteerId, opportunityId, detail, occurredAt }) => ({
           volunteerId,
+          opportunityId,
           type: "opportunity_status_changed" as const,
           detail,
           occurredAt,

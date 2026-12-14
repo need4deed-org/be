@@ -7,7 +7,7 @@ export function documentSerializer(doc: Document): ApiDocumentGet {
     id: doc.id,
     type: doc.type,
     originalName: doc.originalName,
-    url: getDocumentUrl(doc.s3Key),
+    url: getDocumentUrl(doc.s3Key, doc.volunteerId ?? undefined),
     mimeType: doc.mimeType,
     createdAt: doc.createdAt,
   };

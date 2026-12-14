@@ -44,6 +44,9 @@ async function loadEditableCommunication(
   if (!communication.volunteerId) {
     throw new UnauthorizedError("Permission denied");
   }
+  if (communication.agentId || communication.opportunityId) {
+    throw notFound;
+  }
   await assertCanManageOwnedVolunteer(request, communication.volunteerId);
   // canModifyCommunication treats null userId as editable; NGOs may only modify their own entries.
   if (communication.userId !== user.id) {

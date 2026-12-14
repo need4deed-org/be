@@ -28,10 +28,11 @@ describe("documentSerializer", () => {
     });
   });
 
-  it("calls getDocumentUrl with the s3Key", async () => {
+  it("calls getDocumentUrl with the s3Key and volunteerId", async () => {
     const { getDocumentUrl } = await import("../../../server/utils");
     const doc = {
       id: 4,
+      volunteerId: 42,
       type: "passport",
       originalName: "id.jpg",
       s3Key: "docs/user-2/id.jpg",
@@ -40,6 +41,6 @@ describe("documentSerializer", () => {
     };
 
     documentSerializer(doc as any);
-    expect(getDocumentUrl).toHaveBeenCalledWith("docs/user-2/id.jpg");
+    expect(getDocumentUrl).toHaveBeenCalledWith("docs/user-2/id.jpg", 42);
   });
 });

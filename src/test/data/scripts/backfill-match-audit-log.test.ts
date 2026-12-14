@@ -94,6 +94,7 @@ describe("backfill-match-audit-log planMatchEntries", () => {
     expect(planMatchEntries(match(), cutoff, [])).toEqual([
       {
         volunteerId: 11,
+        opportunityId: 13,
         kind: "linked",
         imported: false,
         detail: 'Linked to opportunity "Kleiderkammer" as opp-matched.',
@@ -335,7 +336,8 @@ describe("backfill-match-audit-log backfill", () => {
           Object.entries(v).map(async ([key, volunteer]) => [
             key,
             (await entriesOf(volunteer)).map(
-              ({ detail, occurredAt, actorUserId }) => ({
+              ({ opportunityId, detail, occurredAt, actorUserId }) => ({
+                opportunityId,
                 detail,
                 occurredAt,
                 actorUserId,
@@ -348,6 +350,7 @@ describe("backfill-match-audit-log backfill", () => {
     expect(afterFirst).toEqual({
       fresh: [
         {
+          opportunityId: o.fresh.id,
           detail: `Linked to opportunity "${o.fresh.title}" as opp-matched.`,
           occurredAt: m.fresh.createdAt,
           actorUserId: null,
@@ -355,11 +358,13 @@ describe("backfill-match-audit-log backfill", () => {
       ],
       changed: [
         {
+          opportunityId: o.changed.id,
           detail: `Linked to opportunity "${o.changed.title}".`,
           occurredAt: m.changed.createdAt,
           actorUserId: null,
         },
         {
+          opportunityId: o.changed.id,
           detail: `Opportunity "${o.changed.title}" status changed to opp-active.`,
           occurredAt: m.changed.updatedAt,
           actorUserId: null,
@@ -367,6 +372,7 @@ describe("backfill-match-audit-log backfill", () => {
       ],
       twin: [
         {
+          opportunityId: o.twin.id,
           detail: `Linked to opportunity "${o.twin.title}" as opp-matched.`,
           occurredAt: m.twin.createdAt,
           actorUserId: null,
@@ -377,6 +383,7 @@ describe("backfill-match-audit-log backfill", () => {
       ],
       linked: [
         {
+          opportunityId: null,
           detail: `Linked to opportunity "${o.linked.title}" as opp-matched.`,
           occurredAt: m.linked.createdAt,
           actorUserId: null,

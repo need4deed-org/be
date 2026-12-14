@@ -6,12 +6,7 @@ import {
   UnauthorizedError,
 } from "../../../config";
 import Appreciation from "../../../data/entity/volunteer/appreciation.entity";
-import {
-  getActiveCallerAgentIds,
-  MATCHED_VOLUNTEER_STATUSES,
-} from "./agent-volunteer-access";
-import { getNeed4deedAgentId } from "./need4deed-agent";
-import { withoutPlatformAgent } from "./platform-pool";
+import { resolveAgentVolunteerAccess } from "./agent-volunteer-access";
 
 export type AgentAppreciationAccess = {
   agentIds: number[];
@@ -29,35 +24,11 @@ export async function resolveAgentAppreciationAccess(
   request: FastifyRequest,
   volunteerId: number,
 ): Promise<AgentAppreciationAccess> {
-  const [agentIds, need4deedAgentId] = await Promise.all([
-    getActiveCallerAgentIds(request),
-    getNeed4deedAgentId(request),
-  ]);
-  if (agentIds.length === 0) {
-    return { agentIds, ownsVolunteer: false, matchedOpportunityIds: [] };
-  }
-  const ownerAgentIds = withoutPlatformAgent(agentIds, need4deedAgentId);
-  const { db } = request.server;
-  const [ownsVolunteer, matches] = await Promise.all([
-    ownerAgentIds.length
-      ? db.volunteerRepository.existsBy({
-          id: volunteerId,
-          ownerAgentId: In(ownerAgentIds),
-        })
-      : false,
-    db.opportunityVolunteerRepository.find({
-      select: { id: true, opportunityId: true },
-      where: {
-        volunteerId,
-        status: In(MATCHED_VOLUNTEER_STATUSES),
-        opportunity: { agentId: In(agentIds) },
-      },
-    }),
-  ]);
+  const access = await resolveAgentVolunteerAccess(request, volunteerId);
   return {
-    agentIds,
-    ownsVolunteer,
-    matchedOpportunityIds: matches.map(({ opportunityId }) => opportunityId),
+    agentIds: access.directAgentIds,
+    ownsVolunteer: access.ownsDirectly,
+    matchedOpportunityIds: access.directMatchedOpportunityIds,
   };
 }
 
