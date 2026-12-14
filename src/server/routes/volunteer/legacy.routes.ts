@@ -8,6 +8,7 @@ import {
   VolunteerLegacyFormData,
 } from "need4deed-sdk";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
+import logger from "../../../logger";
 import {
   leadFromParser,
   parseFormData,
@@ -85,6 +86,17 @@ export default async function volunteerLegacyRoutes(
             volunteerCloneIds,
           ),
         );
+
+        if (volunteer.person.email) {
+          fastify.notify
+            .emailRegistration({
+              email: volunteer.person.email,
+              name: volunteer.person.name,
+            })
+            .catch((error) => {
+              logger.warn(`Registration confirmation email failed: ${error}`);
+            });
+        }
       }
 
       return reply.status(200).send({

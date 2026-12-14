@@ -14,6 +14,7 @@ describe("POST /volunteer/legacy", () => {
   const suffix = randomNumericSuffix();
   const email = `legacy-volunteer-${suffix}@test.need4deed.org`;
   let volunteerId: number | undefined;
+  const extraVolunteerIds: number[] = [];
   let lead: LeadFrom;
 
   beforeAll(async () => {
@@ -25,9 +26,12 @@ describe("POST /volunteer/legacy", () => {
   });
 
   afterAll(async () => {
-    if (volunteerId) {
+    for (const id of [volunteerId, ...extraVolunteerIds]) {
+      if (!id) {
+        continue;
+      }
       const volunteer = await fastify.db.volunteerRepository.findOneOrFail({
-        where: { id: volunteerId },
+        where: { id },
         relations: ["person"],
       });
       await fastify.db.volunteerRepository.delete({ id: volunteer.id });
@@ -50,6 +54,9 @@ describe("POST /volunteer/legacy", () => {
   it("posts the new volunteer to the arrivals channel", async () => {
     const arrival = vi
       .spyOn(fastify.notify, "arrival")
+      .mockResolvedValue(undefined);
+    const emailRegistration = vi
+      .spyOn(fastify.notify, "emailRegistration")
       .mockResolvedValue(undefined);
 
     const res = await fastify.inject({
@@ -102,7 +109,50 @@ describe("POST /volunteer/legacy", () => {
         `New volunteer arrived: Legacy Volunteer${suffix}`,
       ),
     );
+    expect(emailRegistration).toHaveBeenCalledWith({
+      email,
+      name: `Legacy Volunteer${suffix}`,
+    });
     arrival.mockRestore();
+    emailRegistration.mockRestore();
+  });
+
+  it("answers 200 when the confirmation email fails", async () => {
+    const arrival = vi
+      .spyOn(fastify.notify, "arrival")
+      .mockResolvedValue(undefined);
+    const emailRegistration = vi
+      .spyOn(fastify.notify, "emailRegistration")
+      .mockRejectedValue(new Error("smtp down"));
+
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/volunteer/legacy",
+      payload: {
+        full_name: `Legacy Mailfail${suffix}`,
+        phone: "+491701234568",
+        email: `legacy-mailfail-${suffix}@test.need4deed.org`,
+        postal_code: 10115,
+        good_conduct_certificate: "No",
+        if_measles_vaccination: false,
+        lead_from: "",
+        schedule: [],
+        preferred_berlin_locations: [],
+        activities: [],
+        skills: [],
+        native_languages: [],
+        fluent_languages: [],
+        intermediate_languages: [],
+        comments: "",
+        language: "en",
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    extraVolunteerIds.push(res.json().data.id);
+    expect(emailRegistration).toHaveBeenCalledOnce();
+    arrival.mockRestore();
+    emailRegistration.mockRestore();
   });
 
   it("429s the 61st submission from one IP within the window", async () => {
