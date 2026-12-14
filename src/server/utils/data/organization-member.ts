@@ -39,6 +39,7 @@ export async function listOrganizationMembers(
     .orderBy("person.firstName", "ASC")
     .addOrderBy("person.lastName", "ASC")
     .addOrderBy("membership.id", "ASC")
+    .addOrderBy("users.id", "ASC")
     .getMany();
 }
 

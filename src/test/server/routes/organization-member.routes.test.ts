@@ -718,19 +718,36 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       expect(res.json().data).toEqual([]);
     });
 
-    it("falls back to the login email when the person has none, and sends a missing last name as null", async () => {
-      const person = await fastify.db.personRepository.save(
+    it("sends the NGO login email over the person email, and a missing last name as null", async () => {
+      const noEmailPerson = await fastify.db.personRepository.save(
         new Person({ firstName: `NoEmail${suffix}`, lastName: null }),
       );
-      createdPersonIds.push(person.id);
-      const { user } = await makeUser("no-email", UserRole.AGENT, { person });
-      await fastify.db.organizationPersonRepository.save(
-        new OrganizationPerson({
-          organizationId: orgEmpty.id,
-          personId: person.id,
-          role: AgentRoleType.OTHER,
-          status: AgentMembershipStatus.ACTIVE,
+      const otherEmailPerson = await fastify.db.personRepository.save(
+        new Person({
+          firstName: `OtherEmail${suffix}`,
+          lastName: "Other",
+          email: `person-only-${suffix}@traeger-test.example`,
         }),
+      );
+      createdPersonIds.push(noEmailPerson.id, otherEmailPerson.id);
+      const { user: noEmailUser } = await makeUser("no-email", UserRole.AGENT, {
+        person: noEmailPerson,
+      });
+      const { user: otherEmailUser } = await makeUser(
+        "other-email",
+        UserRole.AGENT,
+        { person: otherEmailPerson },
+      );
+      await fastify.db.organizationPersonRepository.save(
+        [noEmailPerson, otherEmailPerson].map(
+          (person) =>
+            new OrganizationPerson({
+              organizationId: orgEmpty.id,
+              personId: person.id,
+              role: AgentRoleType.OTHER,
+              status: AgentMembershipStatus.ACTIVE,
+            }),
+        ),
       );
 
       const res = await list(orgEmpty.id, adminCookie);
@@ -745,10 +762,18 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
           status: AgentMembershipStatus.ACTIVE,
         },
         {
-          personId: person.id,
-          firstName: person.firstName,
+          personId: noEmailPerson.id,
+          firstName: noEmailPerson.firstName,
           lastName: null,
-          email: user.email,
+          email: noEmailUser.email,
+          role: AgentRoleType.OTHER,
+          status: AgentMembershipStatus.ACTIVE,
+        },
+        {
+          personId: otherEmailPerson.id,
+          firstName: otherEmailPerson.firstName,
+          lastName: "Other",
+          email: otherEmailUser.email,
           role: AgentRoleType.OTHER,
           status: AgentMembershipStatus.ACTIVE,
         },
