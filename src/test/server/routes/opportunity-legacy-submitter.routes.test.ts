@@ -390,19 +390,19 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
     ).toBe(shared.id);
   });
 
-  async function waitForBlockedBy(pid: number) {
+  async function waitForBlockedBy(pid: number, waiters = 1) {
     for (let attempt = 0; attempt < 100; attempt++) {
       const [{ blocked }] = await dataSource.query(
         `SELECT count(*)::int AS blocked FROM pg_stat_activity
          WHERE $1 = ANY(pg_blocking_pids(pid))`,
         [pid],
       );
-      if (blocked > 0) {
+      if (blocked >= waiters) {
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    throw new Error("the form never waited on the Person's row lock");
+    throw new Error("the form never waited on the held lock");
   }
 
   it("keeps an address a concurrent change gives the no-login Person", async () => {
@@ -447,6 +447,84 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
       id: person.id,
     });
     expect(reloaded.addressId).toBe(own.id);
+  });
+
+  it("keeps a phone a concurrent change gives the no-login Person", async () => {
+    spyArrival();
+    const person = await savePerson({
+      firstName: "Pia",
+      email: mail("race-phone"),
+    });
+    const runner = dataSource.createQueryRunner();
+    await runner.connect();
+    let pending: Promise<Awaited<ReturnType<typeof submit>>>;
+    try {
+      await runner.startTransaction();
+      await runner.manager.findOne(Person, {
+        where: { id: person.id },
+        lock: { mode: "pessimistic_write" },
+      });
+      await runner.manager.update(
+        Person,
+        { id: person.id },
+        { phone: "+49 30 coordinator", lastName: "Coordinator" },
+      );
+      const [{ pid }] = await runner.query("SELECT pg_backend_pid() AS pid");
+      pending = Promise.resolve(
+        submit("own", {
+          email: mail("race-phone"),
+          name: "Pia Form",
+          phone: "+49 30 form",
+        }),
+      );
+      await waitForBlockedBy(pid);
+      await runner.commitTransaction();
+    } finally {
+      if (runner.isTransactionActive) {
+        await runner.rollbackTransaction();
+      }
+      await runner.release();
+    }
+
+    expect((await pending).statusCode).toBe(200);
+    const reloaded = await fastify.db.personRepository.findOneByOrFail({
+      id: person.id,
+    });
+    expect(reloaded.phone).toBe("+49 30 coordinator");
+    expect(reloaded.lastName).toBe("Coordinator");
+  });
+
+  it("two quick submits for a new email create one Person", async () => {
+    spyArrival();
+    const email = mail("race-new");
+    const runner = dataSource.createQueryRunner();
+    await runner.connect();
+    let pending: Promise<Awaited<ReturnType<typeof submit>>[]>;
+    try {
+      await runner.startTransaction();
+      await runner.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+        `submitter-person:${email.toLowerCase()}`,
+      ]);
+      const [{ pid }] = await runner.query("SELECT pg_backend_pid() AS pid");
+      pending = Promise.all([
+        submit("own", { email, name: "Dora Double" }),
+        submit("own", { email: email.toUpperCase(), name: "Dora Double" }),
+      ]);
+      await waitForBlockedBy(pid, 2);
+      await runner.commitTransaction();
+    } finally {
+      if (runner.isTransactionActive) {
+        await runner.rollbackTransaction();
+      }
+      await runner.release();
+    }
+
+    expect((await pending).map((res) => res.statusCode)).toEqual([200, 200]);
+    const persons = await fastify.db.personRepository
+      .createQueryBuilder("p")
+      .where("lower(p.email) = :email", { email: email.toLowerCase() })
+      .getMany();
+    expect(persons).toHaveLength(1);
   });
 
   it("gives a new contact the submitted address", async () => {

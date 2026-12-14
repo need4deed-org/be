@@ -54,7 +54,7 @@ async function hasOwnAddress(
 async function addSubmitterAddressIfMissing(
   person: Person,
   body: SubmitterFields,
-  manager: DataSource | EntityManager,
+  em: EntityManager,
 ): Promise<void> {
   const street = streetFromAddress(body.rac_address);
   const plz = normalizePostcode(body.rac_plz ?? "");
@@ -63,45 +63,33 @@ async function addSubmitterAddressIfMissing(
   }
 
   // a concurrent PATCH /person may give the Person its own address: decide on the locked row
-  const run = async (em: EntityManager) => {
-    const locked = await getRepository(em, Person).findOne({
-      select: { id: true, addressId: true },
-      where: { id: person.id },
-      lock: { mode: "pessimistic_write" },
-    });
-    if (!locked) {
-      return;
-    }
-    const { addressId } = locked;
-    if (addressId && (await hasOwnAddress(person.id, addressId, em))) {
-      person.addressId = addressId;
-      return;
-    }
-    const resolved = plz
-      ? await getRepository(em, Postcode).findOneBy({ value: plz })
-      : null;
-    const address = await createAddress(
-      { street: street || undefined },
-      resolved ? { id: resolved.id } : { value: FALLBACK_PLZ },
-      em,
+  const locked = await getRepository(em, Person).findOne({
+    select: { id: true, addressId: true },
+    where: { id: person.id },
+    lock: { mode: "pessimistic_write" },
+  });
+  if (!locked) {
+    return;
+  }
+  const { addressId } = locked;
+  if (addressId && (await hasOwnAddress(person.id, addressId, em))) {
+    person.addressId = addressId;
+    return;
+  }
+  const resolved = plz
+    ? await getRepository(em, Postcode).findOneBy({ value: plz })
+    : null;
+  const address = await createAddress(
+    { street: street || undefined },
+    resolved ? { id: resolved.id } : { value: FALLBACK_PLZ },
+    em,
+  );
+  if (address) {
+    person.addressId = address.id;
+    await getRepository(em, Person).update(
+      { id: person.id },
+      { addressId: address.id },
     );
-    if (address) {
-      person.addressId = address.id;
-      await getRepository(em, Person).update(
-        { id: person.id },
-        { addressId: address.id },
-      );
-    }
-  };
-
-  if (
-    manager instanceof EntityManager &&
-    manager.queryRunner?.isTransactionActive
-  ) {
-    await run(manager);
-  } else {
-    const source = manager instanceof DataSource ? manager : manager.connection;
-    await source.transaction(run);
   }
 }
 
@@ -124,12 +112,34 @@ export type SubmitterOutcome =
   | { outcome: "contact"; person: Person }
   | { outcome: "account"; personId: number };
 
+// a concurrent PATCH /person may fill the name or phone: decide on the locked row
 async function fillEmptyFields(
   person: Person,
   body: SubmitterFields,
   email: string,
-  manager: DataSource | EntityManager,
+  em: EntityManager,
 ): Promise<void> {
+  const locked = await getRepository(em, Person).findOne({
+    select: {
+      id: true,
+      firstName: true,
+      middleName: true,
+      lastName: true,
+      phone: true,
+    },
+    where: { id: person.id },
+    lock: { mode: "pessimistic_write" },
+  });
+  if (!locked) {
+    return;
+  }
+  Object.assign(person, {
+    firstName: locked.firstName,
+    middleName: locked.middleName,
+    lastName: locked.lastName,
+    phone: locked.phone,
+  });
+
   const fullName = (body.rac_full_name ?? "").trim();
   const { firstName, middleName, lastName } = fullName
     ? resolveName(fullName, email)
@@ -152,21 +162,21 @@ async function fillEmptyFields(
   }
   if (Object.keys(filled).length) {
     Object.assign(person, filled);
-    await getRepository(manager, Person).update({ id: person.id }, filled);
+    await getRepository(em, Person).update({ id: person.id }, filled);
   }
 }
 
 async function linkToAgent(
   personId: number,
   agentId: number,
-  manager: DataSource | EntityManager,
+  em: EntityManager,
 ): Promise<void> {
-  const agentPersonRepository = getRepository(manager, AgentPerson);
+  const agentPersonRepository = getRepository(em, AgentPerson);
   if (await agentPersonRepository.existsBy({ agentId, personId })) {
     return;
   }
   // A public form must never claim (and so reveal) a hidden NGO.
-  const agent = await getRepository(manager, Agent).findOne({
+  const agent = await getRepository(em, Agent).findOne({
     select: { id: true, unclaimed: true },
     where: { id: agentId },
   });
@@ -181,6 +191,20 @@ async function linkToAgent(
   );
 }
 
+function inTransaction<T>(
+  manager: DataSource | EntityManager,
+  run: (em: EntityManager) => Promise<T>,
+): Promise<T> {
+  if (
+    manager instanceof EntityManager &&
+    manager.queryRunner?.isTransactionActive
+  ) {
+    return run(manager);
+  }
+  const source = manager instanceof DataSource ? manager : manager.connection;
+  return source.transaction(run);
+}
+
 // the form is anonymous: a Person with a login is never changed or linked from it
 export async function getOrCreateSubmitterPerson(
   body: SubmitterFields,
@@ -192,41 +216,47 @@ export async function getOrCreateSubmitterPerson(
     return { outcome: "none" };
   }
 
-  const personRepository = getRepository(manager, Person);
-  const persons = await findPersonsByEmail(personRepository, email);
-  const account = persons.find((person) => person.users?.length);
-  if (account) {
-    const member = await getRepository(manager, AgentPerson).existsBy({
-      agentId,
-      personId: account.id,
-      status: AgentMembershipStatus.ACTIVE,
-      source: IsNull(),
-    });
-    return member
-      ? { outcome: "contact", person: account }
-      : { outcome: "account", personId: account.id };
-  }
+  return inTransaction(manager, async (em) => {
+    // two quick submits for a new email must find, not duplicate, the Person
+    await em.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+      `submitter-person:${email.toLowerCase()}`,
+    ]);
+    const personRepository = getRepository(em, Person);
+    const persons = await findPersonsByEmail(personRepository, email);
+    const account = persons.find((person) => person.users?.length);
+    if (account) {
+      const member = await getRepository(em, AgentPerson).existsBy({
+        agentId,
+        personId: account.id,
+        status: AgentMembershipStatus.ACTIVE,
+        source: IsNull(),
+      });
+      return member
+        ? { outcome: "contact", person: account }
+        : { outcome: "account", personId: account.id };
+    }
 
-  let person = persons[0];
-  if (person) {
-    await fillEmptyFields(person, body, email, manager);
-  } else {
-    const { firstName, middleName, lastName } = resolveName(
-      body.rac_full_name,
-      email,
-    );
-    person = await personRepository.save(
-      new Person({
-        firstName,
-        middleName,
-        lastName,
+    let person = persons[0];
+    if (person) {
+      await fillEmptyFields(person, body, email, em);
+    } else {
+      const { firstName, middleName, lastName } = resolveName(
+        body.rac_full_name,
         email,
-        phone: body.rac_phone || undefined,
-      }),
-    );
-  }
+      );
+      person = await personRepository.save(
+        new Person({
+          firstName,
+          middleName,
+          lastName,
+          email,
+          phone: body.rac_phone || undefined,
+        }),
+      );
+    }
 
-  await addSubmitterAddressIfMissing(person, body, manager);
-  await linkToAgent(person.id, agentId, manager);
-  return { outcome: "contact", person };
+    await addSubmitterAddressIfMissing(person, body, em);
+    await linkToAgent(person.id, agentId, em);
+    return { outcome: "contact", person };
+  });
 }
