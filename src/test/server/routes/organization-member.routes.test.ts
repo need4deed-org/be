@@ -42,6 +42,7 @@ import { getDistrictCentroids } from "../../../data/utils/get-district";
 import { createServer } from "../../../server";
 import { resolveNeed4deedAgentId } from "../../../server/utils/data/need4deed-agent";
 import { randomNumericSuffix } from "../../random";
+import { captureSql, maxToManyJoins } from "../../sql-capture";
 
 const PASSWORD = "test_password";
 const MASKED = /^[a-z]\*\*\*$/;
@@ -658,6 +659,132 @@ describe("Träger members, /me organizationMemberships, and scoped read access",
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().data).not.toHaveProperty("organizationMemberships");
+    });
+  });
+
+  describe("GET /organization/:id/member", () => {
+    const list = (orgId: number, cookie?: string) =>
+      fastify.inject({
+        method: "GET",
+        url: `/organization/${orgId}/member`,
+        ...(cookie ? { cookies: { [accessCookieName]: cookie } } : {}),
+      });
+
+    it("rejects unauthenticated and non-admin callers", async () => {
+      expect((await list(orgMain.id)).statusCode).toBe(401);
+      for (const cookie of [
+        coordinatorCookie,
+        traegerCookie,
+        volunteerCookie,
+      ]) {
+        expect((await list(orgMain.id, cookie)).statusCode).toBe(403);
+      }
+    });
+
+    it("404s for an unknown organization", async () => {
+      expect((await list(999999999, adminCookie)).statusCode).toBe(404);
+    });
+
+    it("lists the active members with name, email, role, and status", async () => {
+      const res = await list(orgMain.id, adminCookie);
+      expect(res.statusCode).toBe(200);
+      const data = res.json().data;
+      expect(data).toEqual(
+        expect.arrayContaining([
+          {
+            personId: traegerPerson.id,
+            firstName: traegerPerson.firstName,
+            lastName: traegerPerson.lastName,
+            email: traegerPerson.email,
+            role: AgentRoleType.MANAGER,
+            status: AgentMembershipStatus.ACTIVE,
+          },
+          {
+            personId: mixedPerson.id,
+            firstName: mixedPerson.firstName,
+            lastName: mixedPerson.lastName,
+            email: mixedPerson.email,
+            role: AgentRoleType.MANAGER,
+            status: AgentMembershipStatus.ACTIVE,
+          },
+        ]),
+      );
+      expect(res.json()).not.toHaveProperty("count");
+    });
+
+    it("leaves out pending memberships", async () => {
+      const res = await list(orgOther.id, adminCookie);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data).toEqual([]);
+    });
+
+    it("sends the NGO login email over the person email, and a missing last name as null", async () => {
+      const noEmailPerson = await fastify.db.personRepository.save(
+        new Person({ firstName: `NoEmail${suffix}`, lastName: null }),
+      );
+      const otherEmailPerson = await fastify.db.personRepository.save(
+        new Person({
+          firstName: `OtherEmail${suffix}`,
+          lastName: "Other",
+          email: `person-only-${suffix}@traeger-test.example`,
+        }),
+      );
+      createdPersonIds.push(noEmailPerson.id, otherEmailPerson.id);
+      const { user: noEmailUser } = await makeUser("no-email", UserRole.AGENT, {
+        person: noEmailPerson,
+      });
+      const { user: otherEmailUser } = await makeUser(
+        "other-email",
+        UserRole.AGENT,
+        { person: otherEmailPerson },
+      );
+      await fastify.db.organizationPersonRepository.save(
+        [noEmailPerson, otherEmailPerson].map(
+          (person) =>
+            new OrganizationPerson({
+              organizationId: orgEmpty.id,
+              personId: person.id,
+              role: AgentRoleType.OTHER,
+              status: AgentMembershipStatus.ACTIVE,
+            }),
+        ),
+      );
+
+      const res = await list(orgEmpty.id, adminCookie);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data).toEqual([
+        {
+          personId: emptyTraegerPerson.id,
+          firstName: emptyTraegerPerson.firstName,
+          lastName: emptyTraegerPerson.lastName,
+          email: emptyTraegerPerson.email,
+          role: AgentRoleType.MANAGER,
+          status: AgentMembershipStatus.ACTIVE,
+        },
+        {
+          personId: noEmailPerson.id,
+          firstName: noEmailPerson.firstName,
+          lastName: null,
+          email: noEmailUser.email,
+          role: AgentRoleType.OTHER,
+          status: AgentMembershipStatus.ACTIVE,
+        },
+        {
+          personId: otherEmailPerson.id,
+          firstName: otherEmailPerson.firstName,
+          lastName: "Other",
+          email: otherEmailUser.email,
+          role: AgentRoleType.OTHER,
+          status: AgentMembershipStatus.ACTIVE,
+        },
+      ]);
+    });
+
+    it("loads members without a Cartesian join", async () => {
+      const queries = await captureSql(async () => {
+        expect((await list(orgMain.id, adminCookie)).statusCode).toBe(200);
+      });
+      expect(maxToManyJoins(queries)).toBeLessThanOrEqual(1);
     });
   });
 
