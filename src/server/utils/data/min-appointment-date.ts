@@ -1,5 +1,7 @@
 import {
+  appointmentStartsTooEarly,
   berlinToday,
+  MIN_APPOINTMENT_HOUR,
   MIN_APPOINTMENT_WORKING_DAYS,
   minAppointmentDay,
   UserRole,
@@ -24,6 +26,14 @@ export function assertAppointmentNotTooSoon(
   }
   if (isStaffRole(role)) {
     return;
+  }
+  if (current && current.getTime() === appointment.getTime()) {
+    return;
+  }
+  if (appointmentStartsTooEarly(appointment)) {
+    throw new BadRequestError(
+      `The appointment can't start before ${MIN_APPOINTMENT_HOUR}:00.`,
+    );
   }
   if (
     current &&

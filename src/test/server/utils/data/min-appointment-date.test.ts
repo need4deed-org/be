@@ -8,6 +8,8 @@ import {
 const TODAY = new Date(2026, 3, 1);
 const EARLIEST = new Date("2026-04-13T22:00:00Z");
 const JUST_BEFORE = new Date(EARLIEST.getTime() - 60_000);
+const EARLIEST_AT_9 = new Date("2026-04-14T07:00:00Z");
+const EARLIEST_AT_8_59 = new Date("2026-04-14T06:59:00Z");
 
 describe("minAppointmentDate", () => {
   it("is the start of the 7th working day, skipping Easter and the weekend", () => {
@@ -30,7 +32,7 @@ describe("assertAppointmentNotTooSoon", () => {
 
   it("accepts an appointment on the 7th working day", () => {
     expect(() =>
-      assertAppointmentNotTooSoon(EARLIEST, UserRole.AGENT, null, TODAY),
+      assertAppointmentNotTooSoon(EARLIEST_AT_9, UserRole.AGENT, null, TODAY),
     ).not.toThrow();
   });
 
@@ -79,4 +81,47 @@ describe("assertAppointmentNotTooSoon", () => {
       ),
     ).toThrow();
   });
+
+  it("rejects a start before 9:00 Berlin", () => {
+    expect(() =>
+      assertAppointmentNotTooSoon(
+        EARLIEST_AT_8_59,
+        UserRole.AGENT,
+        null,
+        TODAY,
+      ),
+    ).toThrow("The appointment can't start before 9:00.");
+  });
+
+  it("rejects moving the time before 9:00 on the current day", () => {
+    expect(() =>
+      assertAppointmentNotTooSoon(
+        new Date("2026-04-02T06:00:00Z"),
+        UserRole.AGENT,
+        new Date("2026-04-02T08:00:00Z"),
+        TODAY,
+      ),
+    ).toThrow("before 9:00");
+  });
+
+  it("allows keeping an unchanged appointment before 9:00", () => {
+    const current = new Date("2026-04-02T05:00:00Z");
+    expect(() =>
+      assertAppointmentNotTooSoon(
+        new Date(current),
+        UserRole.AGENT,
+        current,
+        TODAY,
+      ),
+    ).not.toThrow();
+  });
+
+  it.each([UserRole.COORDINATOR, UserRole.ADMIN])(
+    "lets a %s set a start before 9:00",
+    (role) => {
+      expect(() =>
+        assertAppointmentNotTooSoon(EARLIEST_AT_8_59, role, null, TODAY),
+      ).not.toThrow();
+    },
+  );
 });
