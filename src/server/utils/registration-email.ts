@@ -28,8 +28,9 @@ export function emailErrorSummary(error: unknown): string {
 
 export const GENERIC_VOLUNTEER_NAME = "Volunteer";
 
-// One word of letters/marks, apostrophes and hyphens, with at least one letter.
-const FIRST_NAME = /^(?=.*\p{L})[\p{L}\p{M}'’-]{1,30}$/u;
+// One word of letters (each with at most two combining marks), apostrophes
+// and hyphens, with at least one letter.
+const FIRST_NAME = /^(?=.*\p{L})(?:[\p{L}'’-]\p{M}{0,2}){1,30}$/u;
 
 /**
  * The name to greet in an email sent to an unverified address from a public
@@ -43,12 +44,13 @@ export function greetingName(name: string | null | undefined): string {
 }
 
 /**
- * A single, valid, normalized (trimmed, lowercased) email address, or
+ * The submitted email trimmed, when it is a single valid address, else
  * undefined: lists like "a@x.org, b@y.org" and junk like "keine" are rejected.
+ * Case is kept (local parts may be case-sensitive); lookups ignore it.
  */
-export function normalizedSingleEmail(
+export function singleValidEmail(
   email: string | null | undefined,
 ): string | undefined {
-  const normalized = email?.trim().toLowerCase();
-  return normalized && isEmail(normalized) ? normalized : undefined;
+  const trimmed = email?.trim();
+  return trimmed && isEmail(trimmed) ? trimmed : undefined;
 }

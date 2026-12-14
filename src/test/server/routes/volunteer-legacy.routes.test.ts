@@ -66,8 +66,8 @@ describe("POST /volunteer/legacy", () => {
     vi.restoreAllMocks();
   });
 
-  // Unique phone and email per submission: the shared test DB must not hold a
-  // clone, or the route would (rightly) skip the confirmation email.
+  // A unique email per submission: the shared test DB must not hold a
+  // volunteer with it, or the route would (rightly) skip the email.
   const submit = (
     fields: { full_name: string; email: string; phone: string },
     leadFrom = "",
@@ -211,6 +211,7 @@ describe("POST /volunteer/legacy", () => {
     "0170 1234567",
     "- ' -",
     "x".repeat(31),
+    "a" + "\u0336".repeat(29),
   ])(
     "greets generically when the first name is not plain: %s",
     async (name) => {

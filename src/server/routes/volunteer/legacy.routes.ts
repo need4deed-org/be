@@ -25,7 +25,7 @@ import { publicFormRateLimit } from "../../utils/login-rate-limit";
 import {
   emailErrorSummary,
   greetingName,
-  normalizedSingleEmail,
+  singleValidEmail,
 } from "../../utils/registration-email";
 
 export default async function volunteerLegacyRoutes(
@@ -58,7 +58,7 @@ export default async function volunteerLegacyRoutes(
       // concurrent submits may both get the email, but never neither (after
       // the insert each would see the other). A failed lookup skips the
       // email, never the registration.
-      const confirmationEmail = normalizedSingleEmail(volunteer.person.email);
+      const confirmationEmail = singleValidEmail(volunteer.person.email);
       const sendConfirmation =
         !!confirmationEmail &&
         (await findVolunteerIdByEmail(
