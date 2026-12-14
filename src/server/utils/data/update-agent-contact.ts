@@ -24,6 +24,7 @@ import {
   lockPerson,
 } from "./create-agent-contact";
 import { isStaffRole } from "./is-staff-role";
+import { lockPersonEmail } from "./resolve-person-by-email";
 
 const PERSON_FIELDS = [
   "firstName",
@@ -154,6 +155,9 @@ export async function updateAgentContact(
   let linked: AgentContactResult | undefined;
 
   await dataSource.manager.transaction(async (manager) => {
+    if (input.email) {
+      await lockPersonEmail(manager, input.email);
+    }
     const personRepository = getRepository(manager, Person);
     const agentPersonRepository = getRepository(manager, AgentPerson);
     const person = await personRepository.findOneOrFail({
