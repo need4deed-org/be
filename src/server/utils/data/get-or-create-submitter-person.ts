@@ -44,7 +44,8 @@ async function hasOwnAddress(
   return (
     exists &&
     !(await isAddressShared(person.addressId!, manager, {
-      exceptPersonId: person.id,
+      entity: Person,
+      id: person.id,
     }))
   );
 }

@@ -156,7 +156,7 @@ describe("opportunity own address (be#1291)", () => {
     await fastify.db.opportunityRepository.delete({ title: prefix });
     const ownAddressIds = opportunities
       .map(({ addressId }) => addressId)
-      .filter((id): id is number => !!id);
+      .filter((id): id is number => !!id && id !== agentAddress.id);
     if (ownAddressIds.length) {
       await addressRepository().delete(ownAddressIds);
     }
@@ -493,6 +493,54 @@ describe("opportunity own address (be#1291)", () => {
       expect(
         await addressRepository().findOneBy({ id: addressId! }),
       ).toBeNull();
+    });
+  });
+
+  describe("an address the opportunity shares with its NGO", () => {
+    it("moves the opportunity to a copy on PATCH and leaves the NGO's address as is", async () => {
+      const opportunity = await newOpportunity({ addressId: agentAddress.id });
+
+      const res = await patch(opportunity.id, {
+        address: ownAddress(ownPostcode),
+      });
+
+      expect(res.statusCode).toBe(204);
+      const saved = await stored(opportunity.id);
+      expect(saved.addressId).not.toBe(agentAddress.id);
+      expect(saved.address).toMatchObject({
+        street: "Musterstraße 1",
+        postcode: { value: ownPostcode.value },
+      });
+      expect(
+        await addressRepository().findOneByOrFail({ id: agentAddress.id }),
+      ).toMatchObject({ street: null, postcodeId: ngoPostcode.id });
+    });
+
+    it("keeps the NGO's address row when the opportunity drops it", async () => {
+      const opportunity = await newOpportunity({ addressId: agentAddress.id });
+
+      const res = await patch(opportunity.id, { address: null });
+
+      expect(res.statusCode).toBe(204);
+      expect((await stored(opportunity.id)).addressId).toBeNull();
+      expect(
+        await addressRepository().findOneBy({ id: agentAddress.id }),
+      ).not.toBeNull();
+    });
+
+    it("keeps the NGO's address row when the opportunity is deleted", async () => {
+      const opportunity = await newOpportunity({ addressId: agentAddress.id });
+
+      const res = await fastify.inject({
+        method: "DELETE",
+        url: `/opportunity/${opportunity.id}`,
+        cookies: { [accessCookieName]: cookie },
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(
+        await addressRepository().findOneBy({ id: agentAddress.id }),
+      ).not.toBeNull();
     });
   });
 

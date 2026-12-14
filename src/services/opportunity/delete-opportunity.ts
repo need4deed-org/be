@@ -4,7 +4,6 @@ import { NotFoundError, UnauthorizedError } from "../../config";
 import { dataSource } from "../../data/data-source";
 import Comment from "../../data/entity/comment.entity";
 import Deal from "../../data/entity/deal.entity";
-import Address from "../../data/entity/location/address.entity";
 import Accompanying from "../../data/entity/opportunity/accompanying.entity";
 import Onetimer from "../../data/entity/opportunity/onetimer.entity";
 import Opportunity from "../../data/entity/opportunity/opportunity.entity";
@@ -14,6 +13,7 @@ import {
 } from "../../data/utils";
 import {
   assertCoordinatorOrGroupCoordinator,
+  deleteAddressIfUnshared,
   isAgentAdminInGroupScope,
   isAgentInGroup,
   isInactive,
@@ -94,7 +94,7 @@ export async function deleteOpportunity(
       await manager.delete(Onetimer, { id: onetimerId });
     }
     if (addressId) {
-      await manager.delete(Address, { id: addressId });
+      await deleteAddressIfUnshared(addressId, manager);
     }
     // the cascade bypasses OpportunityVolunteerSubscriber
     for (const link of links) {

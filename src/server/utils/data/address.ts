@@ -4,6 +4,8 @@ import { dataSource } from "../../../data/data-source";
 import Address from "../../../data/entity/location/address.entity";
 import Postcode from "../../../data/entity/location/postcode.entity";
 import Agent from "../../../data/entity/opportunity/agent.entity";
+import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
+import Organization from "../../../data/entity/organization.entity";
 import Person from "../../../data/entity/person.entity";
 import { getPostcode, getRepository } from "../../../data/utils";
 import { patchEntity } from "./common";
@@ -75,31 +77,33 @@ export async function createAddress(
   return await addressRepository.save(address);
 }
 
+type AddressOwnerEntity =
+  | typeof Agent
+  | typeof Opportunity
+  | typeof Organization
+  | typeof Person;
+
+export type AddressOwner = { entity: AddressOwnerEntity; id: number };
+
+const OWNER_TABLES = new Map<AddressOwnerEntity, string>([
+  [Agent, "agent"],
+  [Opportunity, "opportunity"],
+  [Organization, "organization"],
+  [Person, "person"],
+]);
+
 export async function isAddressShared(
   addressId: number,
   manager: DataSource | EntityManager = dataSource,
-  {
-    exceptOrganizationId,
-    exceptPersonId,
-    exceptAgentId,
-  }: {
-    exceptOrganizationId?: number;
-    exceptPersonId?: number;
-    exceptAgentId?: number;
-  } = {},
+  except?: AddressOwner,
 ): Promise<boolean> {
   const [{ shared }]: { shared: boolean }[] = await manager.query(
-    `SELECT EXISTS (SELECT 1 FROM "agent" WHERE "address_id" = $1 AND "id" <> $4)
-         OR EXISTS (SELECT 1 FROM "person" WHERE "address_id" = $1 AND "id" <> $3)
-         OR EXISTS (SELECT 1 FROM "opportunity" WHERE "address_id" = $1)
-         OR EXISTS (SELECT 1 FROM "organization" WHERE "address_id" = $1 AND "id" <> $2)
+    `SELECT EXISTS (SELECT 1 FROM "agent" WHERE "address_id" = $1 AND ($2 <> 'agent' OR "id" <> $3))
+         OR EXISTS (SELECT 1 FROM "person" WHERE "address_id" = $1 AND ($2 <> 'person' OR "id" <> $3))
+         OR EXISTS (SELECT 1 FROM "opportunity" WHERE "address_id" = $1 AND ($2 <> 'opportunity' OR "id" <> $3))
+         OR EXISTS (SELECT 1 FROM "organization" WHERE "address_id" = $1 AND ($2 <> 'organization' OR "id" <> $3))
        AS "shared"`,
-    [
-      addressId,
-      exceptOrganizationId ?? 0,
-      exceptPersonId ?? 0,
-      exceptAgentId ?? 0,
-    ],
+    [addressId, except ? OWNER_TABLES.get(except.entity) : "", except?.id ?? 0],
   );
   return shared;
 }
@@ -117,8 +121,6 @@ export async function deleteAddressIfUnshared(
     await repository.delete({ id: addressId });
   }
 }
-
-type AddressOwner = { entity: typeof Person | typeof Agent; id: number };
 
 export async function patchOrReplaceAddress(
   owner: AddressOwner,
@@ -141,13 +143,7 @@ export async function patchOrReplaceAddress(
     });
   }
 
-  const shared = await isAddressShared(
-    addressData.id,
-    manager,
-    owner.entity === Agent
-      ? { exceptAgentId: owner.id }
-      : { exceptPersonId: owner.id },
-  );
+  const shared = await isAddressShared(addressData.id, manager, owner);
   if (!shared) {
     return (await patchAddress(addressData, postcodeData, manager))
       ? addressData.id

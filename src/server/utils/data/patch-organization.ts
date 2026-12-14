@@ -7,7 +7,6 @@ import {
 import { EntityManager } from "typeorm";
 import { BadRequestError, ConflictError, NotFoundError } from "../../../config";
 import { dataSource } from "../../../data/data-source";
-import Address from "../../../data/entity/location/address.entity";
 import Organization from "../../../data/entity/organization.entity";
 import { isUniqueViolation } from "../../../data/utils/is-unique-violation";
 import { languageHint } from "../../../services/translation/language-hint";
@@ -17,7 +16,12 @@ import {
 } from "../../../services/translation/queue";
 import { writeHumanTranslations } from "../../../services/translation/write";
 import { assertMaxTextLength } from "../../../services/utils";
-import { isAddressShared, resolveAddressPostcode } from "./address";
+import {
+  createAddress,
+  deleteAddressIfUnshared,
+  patchOrReplaceAddress,
+  resolveAddressPostcode,
+} from "./address";
 import { languageIdOf } from "./request-language";
 
 type OrganizationColumns = Partial<
@@ -34,29 +38,18 @@ async function resolveAddressId(
   patch: ApiOrganizationPatch,
   manager: EntityManager,
 ): Promise<number | null> {
-  const repository = manager.getRepository(Address);
-  const current = organization.addressId
-    ? await repository.findOne({
-        where: { id: organization.addressId },
-        lock: { mode: "pessimistic_write" },
-      })
-    : null;
+  const { addressId } = organization;
   const clearsStreet = "addressStreet" in patch && !patch.addressStreet;
   const clearsPostcode = "addressPostcode" in patch && !patch.addressPostcode;
   if (
     (clearsStreet && clearsPostcode) ||
-    (!current && !patch.addressStreet && !patch.addressPostcode)
+    (!addressId && !patch.addressStreet && !patch.addressPostcode)
   ) {
-    if (
-      current &&
-      !(await isAddressShared(current.id, manager, {
-        exceptOrganizationId: organization.id,
-      }))
-    ) {
+    if (addressId) {
       await manager
         .getRepository(Organization)
         .update({ id: organization.id }, { addressId: null });
-      await repository.delete({ id: current.id });
+      await deleteAddressIfUnshared(addressId, manager);
     }
     return null;
   }
@@ -66,45 +59,28 @@ async function resolveAddressId(
     );
   }
 
-  const street =
+  const fields =
     patch.addressStreet !== undefined
-      ? patch.addressStreet || null
-      : (current?.street ?? null);
-  const postcodeId = patch.addressPostcode
-    ? (await resolveAddressPostcode(patch.addressPostcode, manager)).id
-    : current?.postcodeId;
-  const city =
-    current && postcodeId === current.postcodeId ? current.city : null;
-  if (!postcodeId) {
+      ? { street: patch.addressStreet || null }
+      : {};
+  const postcodeData = await resolveAddressPostcode(
+    patch.addressPostcode ?? undefined,
+    manager,
+  );
+  const resolvedId = addressId
+    ? await patchOrReplaceAddress(
+        { entity: Organization, id: organization.id },
+        { id: addressId, ...fields },
+        postcodeData,
+        manager,
+      )
+    : (await createAddress(fields, postcodeData, manager))?.id;
+  if (!resolvedId) {
     throw new BadRequestError(
       `Address for organization (id=${organization.id}) not saved; a valid postcode is required.`,
     );
   }
-
-  if (
-    current &&
-    !(await isAddressShared(current.id, manager, {
-      exceptOrganizationId: organization.id,
-    }))
-  ) {
-    await repository.update(
-      { id: current.id },
-      {
-        street,
-        city,
-        postcodeId,
-      },
-    );
-    return current.id;
-  }
-  const created = await repository.save(
-    repository.create({
-      street,
-      city,
-      postcodeId,
-    }),
-  );
-  return created.id;
+  return resolvedId;
 }
 
 async function patchAbout(
