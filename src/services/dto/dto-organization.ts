@@ -4,6 +4,7 @@ import {
   ApiOrganizationGet,
   ApiOrganizationGetList,
   ApiOrganizationMember,
+  ApiOrganizationMemberListItem,
   Lang,
   Service,
 } from "need4deed-sdk";
@@ -54,6 +55,20 @@ export function dtoOrganizationMember(
   return {
     organizationId: membership.organizationId,
     personId: membership.personId,
+    role: membership.role,
+    status: membership.status,
+  };
+}
+
+export function dtoOrganizationMemberListItem(
+  membership: OrganizationPerson,
+): ApiOrganizationMemberListItem {
+  const { person } = membership;
+  return {
+    personId: membership.personId,
+    firstName: person.firstName,
+    lastName: person.lastName ?? null,
+    email: person.users?.[0]?.email ?? person.email ?? "",
     role: membership.role,
     status: membership.status,
   };

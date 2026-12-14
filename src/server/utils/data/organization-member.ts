@@ -2,6 +2,7 @@ import {
   AgentMembershipStatus,
   AgentRoleType,
   ApiOrganizationMemberPost,
+  UserRole,
 } from "need4deed-sdk";
 import { EntityManager } from "typeorm";
 import { ConflictError, NotFoundError } from "../../../config";
@@ -12,6 +13,34 @@ import {
   findExistingAgentUserPerson,
   lockPerson,
 } from "./create-agent-contact";
+
+export async function listOrganizationMembers(
+  manager: EntityManager,
+  organizationId: number,
+): Promise<OrganizationPerson[]> {
+  const organizationExists = await getRepository(
+    manager,
+    Organization,
+  ).existsBy({ id: organizationId });
+  if (!organizationExists) {
+    throw new NotFoundError(`Organization (id:${organizationId}) not found.`);
+  }
+
+  return getRepository(manager, OrganizationPerson)
+    .createQueryBuilder("membership")
+    .innerJoinAndSelect("membership.person", "person")
+    .leftJoinAndSelect("person.users", "users", "users.role = :role", {
+      role: UserRole.AGENT,
+    })
+    .where("membership.organizationId = :organizationId", { organizationId })
+    .andWhere("membership.status = :status", {
+      status: AgentMembershipStatus.ACTIVE,
+    })
+    .orderBy("person.firstName", "ASC")
+    .addOrderBy("person.lastName", "ASC")
+    .addOrderBy("membership.id", "ASC")
+    .getMany();
+}
 
 export async function addOrganizationMember(
   manager: EntityManager,

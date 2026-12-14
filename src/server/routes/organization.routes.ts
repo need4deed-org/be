@@ -4,12 +4,16 @@ import {
   ApiOrganizationGet,
   ApiOrganizationGetList,
   ApiOrganizationMember,
+  ApiOrganizationMemberList,
   ApiOrganizationMemberPost,
   ApiOrganizationPatch,
   UserRole,
 } from "need4deed-sdk";
 import { UnauthorizedError } from "../../config";
-import { dtoOrganizationMember } from "../../services";
+import {
+  dtoOrganizationMember,
+  dtoOrganizationMemberListItem,
+} from "../../services";
 import {
   idParamSchema,
   IdPersonIdParam,
@@ -23,6 +27,7 @@ import { isStaffRole } from "../utils/data/is-staff-role";
 import { listOrganizations } from "../utils/data/list-organizations";
 import {
   addOrganizationMember,
+  listOrganizationMembers,
   removeOrganizationMember,
 } from "../utils/data/organization-member";
 import { patchOrganization } from "../utils/data/patch-organization";
@@ -90,6 +95,35 @@ export default async function organizationRoutes(
         editLanguage(request.query),
       );
       return reply.status(204).send();
+    },
+  );
+
+  fastify.get<{
+    Params: ParamsId;
+    Reply: ReplyData<ApiOrganizationMemberList>;
+  }>(
+    "/:id/member",
+    {
+      preHandler: fastify.authenticate({ role: UserRole.ADMIN }),
+      schema: {
+        params: idParamSchema,
+        response: responseSchema({
+          dataSchemaRef: "ApiOrganizationMemberListItem#",
+          isArray: true,
+          count: false,
+        }),
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.params;
+      const memberships = await listOrganizationMembers(
+        fastify.db.organizationPersonRepository.manager,
+        id,
+      );
+      return reply.status(200).send({
+        message: `Members of organization (id:${id}) fetched successfully.`,
+        data: memberships.map(dtoOrganizationMemberListItem),
+      });
     },
   );
 
