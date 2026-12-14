@@ -53,7 +53,7 @@ import {
   getDistrictToAgentHandler,
   getSkipTake,
   isStaffRole,
-  patchAddress,
+  patchOrReplaceAddress,
   resolveAddressPostcode,
   syncAgentDistrictFromPostcode,
   updateAgentLanguages,
@@ -402,6 +402,15 @@ export default async function agentRoutes(
             }
           }
         }
+        const current = await manager.getRepository(Agent).findOne({
+          where: { id },
+          lock: { mode: "pessimistic_write" },
+        });
+        if (!current) {
+          throw new NotFoundError(`Agent (id:${id}) not found.`);
+        }
+        Object.assign(agent, current);
+
         const postcodeData = await resolveAddressPostcode(
           addressPostcode,
           manager,
@@ -411,16 +420,18 @@ export default async function agentRoutes(
           const addressData = addressStreet ? { street: addressStreet } : {};
 
           if (agent.addressId) {
-            const success = await patchAddress(
+            const addressId = await patchOrReplaceAddress(
+              { entity: Agent, id },
               { id: agent.addressId, ...addressData },
               postcodeData,
               manager,
             );
-            if (!success) {
+            if (!addressId) {
               throw new BadRequestError(
                 `Address (id=${agent.addressId}) not updated.`,
               );
             }
+            agent.addressId = addressId;
           } else {
             const address = await createAddress(
               addressData,

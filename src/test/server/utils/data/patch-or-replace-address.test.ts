@@ -2,12 +2,21 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dataSource } from "../../../../data/data-source";
 import Address from "../../../../data/entity/location/address.entity";
 import Postcode from "../../../../data/entity/location/postcode.entity";
+import Agent from "../../../../data/entity/opportunity/agent.entity";
 import Person from "../../../../data/entity/person.entity";
 import { getRepository } from "../../../../data/utils";
 import { patchOrReplaceAddress } from "../../../../server/utils/data/address";
 import { randomNumericSuffix } from "../../../random";
 import { firstSeeded } from "../../../seeded";
 import { captureSql } from "../../../sql-capture";
+
+function lockOn(queries: string[], table: string): number {
+  return queries.findIndex(
+    (sql) =>
+      new RegExp(`FROM (?:"[^"]+"\\.)?"${table}"`).test(sql) &&
+      sql.includes("FOR UPDATE"),
+  );
+}
 
 describe("patchOrReplaceAddress lock order", () => {
   const createdAddressIds: number[] = [];
@@ -41,7 +50,7 @@ describe("patchOrReplaceAddress lock order", () => {
     const queries = await dataSource.transaction((manager) =>
       captureSql(() =>
         patchOrReplaceAddress(
-          person.id,
+          { entity: Person, id: person.id },
           { id: address.id },
           { id: postcode.id },
           manager,
@@ -49,13 +58,42 @@ describe("patchOrReplaceAddress lock order", () => {
       ),
     );
 
-    const lockOn = (table: string) =>
-      queries.findIndex(
-        (sql) =>
-          new RegExp(`FROM (?:"[^"]+"\\.)?"${table}"`).test(sql) &&
-          sql.includes("FOR UPDATE"),
+    expect(lockOn(queries, "person")).toBeGreaterThanOrEqual(0);
+    expect(lockOn(queries, "address")).toBeGreaterThan(
+      lockOn(queries, "person"),
+    );
+  });
+  it("locks the Agent row before the Address row inside a transaction", async () => {
+    const postcode = await firstSeeded(getRepository(dataSource, Postcode));
+    const address = await getRepository(dataSource, Address).save(
+      new Address({ street: "Agent Lock St", postcodeId: postcode.id }),
+    );
+    createdAddressIds.push(address.id);
+    const agent = await getRepository(dataSource, Agent).save(
+      new Agent({
+        title: `Agent Lock Order ${randomNumericSuffix()}`,
+        addressId: address.id,
+      }),
+    );
+
+    try {
+      const queries = await dataSource.transaction((manager) =>
+        captureSql(() =>
+          patchOrReplaceAddress(
+            { entity: Agent, id: agent.id },
+            { id: address.id },
+            { id: postcode.id },
+            manager,
+          ),
+        ),
       );
-    expect(lockOn("person")).toBeGreaterThanOrEqual(0);
-    expect(lockOn("address")).toBeGreaterThan(lockOn("person"));
+
+      expect(lockOn(queries, "agent")).toBeGreaterThanOrEqual(0);
+      expect(lockOn(queries, "address")).toBeGreaterThan(
+        lockOn(queries, "agent"),
+      );
+    } finally {
+      await getRepository(dataSource, Agent).delete({ id: agent.id });
+    }
   });
 });

@@ -3,6 +3,7 @@ import { BadRequestError } from "../../../config";
 import { dataSource } from "../../../data/data-source";
 import Address from "../../../data/entity/location/address.entity";
 import Postcode from "../../../data/entity/location/postcode.entity";
+import Agent from "../../../data/entity/opportunity/agent.entity";
 import Person from "../../../data/entity/person.entity";
 import { getPostcode, getRepository } from "../../../data/utils";
 import { patchEntity } from "./common";
@@ -80,15 +81,25 @@ export async function isAddressShared(
   {
     exceptOrganizationId,
     exceptPersonId,
-  }: { exceptOrganizationId?: number; exceptPersonId?: number } = {},
+    exceptAgentId,
+  }: {
+    exceptOrganizationId?: number;
+    exceptPersonId?: number;
+    exceptAgentId?: number;
+  } = {},
 ): Promise<boolean> {
   const [{ shared }]: { shared: boolean }[] = await manager.query(
-    `SELECT EXISTS (SELECT 1 FROM "agent" WHERE "address_id" = $1)
+    `SELECT EXISTS (SELECT 1 FROM "agent" WHERE "address_id" = $1 AND "id" <> $4)
          OR EXISTS (SELECT 1 FROM "person" WHERE "address_id" = $1 AND "id" <> $3)
          OR EXISTS (SELECT 1 FROM "opportunity" WHERE "address_id" = $1)
          OR EXISTS (SELECT 1 FROM "organization" WHERE "address_id" = $1 AND "id" <> $2)
        AS "shared"`,
-    [addressId, exceptOrganizationId ?? 0, exceptPersonId ?? 0],
+    [
+      addressId,
+      exceptOrganizationId ?? 0,
+      exceptPersonId ?? 0,
+      exceptAgentId ?? 0,
+    ],
   );
   return shared;
 }
@@ -107,8 +118,10 @@ export async function deleteAddressIfUnshared(
   }
 }
 
+type AddressOwner = { entity: typeof Person | typeof Agent; id: number };
+
 export async function patchOrReplaceAddress(
-  personId: number,
+  owner: AddressOwner,
   addressData: Partial<Address> & { id: number },
   postcodeData: Partial<Postcode>,
   manager: DataSource | EntityManager = dataSource,
@@ -117,9 +130,9 @@ export async function patchOrReplaceAddress(
     manager instanceof EntityManager &&
     manager.queryRunner?.isTransactionActive
   ) {
-    await manager.getRepository(Person).findOne({
+    await manager.getRepository(owner.entity).findOne({
       select: { id: true },
-      where: { id: personId },
+      where: { id: owner.id },
       lock: { mode: "pessimistic_write" },
     });
     await manager.getRepository(Address).findOne({
@@ -128,9 +141,13 @@ export async function patchOrReplaceAddress(
     });
   }
 
-  const shared = await isAddressShared(addressData.id, manager, {
-    exceptPersonId: personId,
-  });
+  const shared = await isAddressShared(
+    addressData.id,
+    manager,
+    owner.entity === Agent
+      ? { exceptAgentId: owner.id }
+      : { exceptPersonId: owner.id },
+  );
   if (!shared) {
     return (await patchAddress(addressData, postcodeData, manager))
       ? addressData.id
@@ -160,9 +177,10 @@ export async function patchOrReplaceAddress(
     return false;
   }
 
-  await getRepository(manager, Person).update(
-    { id: personId },
-    { addressId: created.id },
-  );
+  const entityManager =
+    manager instanceof DataSource ? manager.manager : manager;
+  await entityManager.update(owner.entity, owner.id, {
+    addressId: created.id,
+  });
   return created.id;
 }
