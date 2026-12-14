@@ -130,6 +130,18 @@ export async function deleteAddressIfUnshared(
   }
 }
 
+export async function lockOwnerAddressId(
+  owner: AddressOwner,
+  manager: EntityManager,
+): Promise<number | null> {
+  const locked = await manager.getRepository(owner.entity).findOne({
+    select: { id: true, addressId: true },
+    where: { id: owner.id },
+    lock: { mode: "pessimistic_write" },
+  });
+  return locked?.addressId ?? null;
+}
+
 export async function patchOrReplaceAddress(
   owner: AddressOwner,
   addressData: Partial<Address> & { id: number },
@@ -141,12 +153,11 @@ export async function patchOrReplaceAddress(
     manager instanceof EntityManager &&
     manager.queryRunner?.isTransactionActive
   ) {
-    const locked = await manager.getRepository(owner.entity).findOne({
-      select: { id: true, addressId: true },
-      where: { id: owner.id },
-      lock: { mode: "pessimistic_write" },
-    });
-    addressId = locked?.addressId ?? addressId;
+    const lockedId = await lockOwnerAddressId(owner, manager);
+    if (!lockedId) {
+      return false;
+    }
+    addressId = lockedId;
     await manager.getRepository(Address).findOne({
       where: { id: addressId },
       lock: { mode: "pessimistic_write" },

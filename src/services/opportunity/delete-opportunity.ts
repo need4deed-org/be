@@ -17,9 +17,9 @@ import {
   isAgentAdminInGroupScope,
   isAgentInGroup,
   isInactive,
+  lockOwnerAddressId,
 } from "../../server/utils";
 import { syncEngagementForMatchChange } from "../../server/utils/data/sync-volunteer-engagement";
-import { lockedAddressId } from "./opportunity-address";
 
 export async function assertCanDeleteOpportunity(
   fastify: FastifyInstance,
@@ -80,7 +80,10 @@ export async function deleteOpportunity(
   const linkedVolunteerIds = links.map((ov) => ov.volunteerId);
 
   await dataSource.manager.transaction(async (manager) => {
-    const addressId = await lockedAddressId(manager, id);
+    const addressId = await lockOwnerAddressId(
+      { entity: Opportunity, id },
+      manager,
+    );
     await manager.delete(Comment, {
       entityType: EntityTableName.OPPORTUNITY,
       entityId: id,

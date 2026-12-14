@@ -9,6 +9,7 @@ import { getDistrictFromPostcode } from "../../data/utils/get-district";
 import {
   createAddress,
   deleteAddressIfUnshared,
+  lockOwnerAddressId,
   patchOrReplaceAddress,
 } from "../../server/utils/data/address";
 
@@ -35,25 +36,16 @@ export async function clearStaleAccompanying(
   }
 }
 
-export async function lockedAddressId(
-  manager: EntityManager,
-  opportunityId: number,
-): Promise<number | null> {
-  const locked = await manager.findOne(Opportunity, {
-    select: { id: true, addressId: true },
-    where: { id: opportunityId },
-    lock: { mode: "pessimistic_write" },
-  });
-  return locked?.addressId ?? null;
-}
-
 export async function upsertOwnAddress(
   manager: EntityManager,
   opportunity: Opportunity,
   address: Pick<Address, "street" | "city" | "postcodeId">,
 ): Promise<void> {
   const { postcodeId, ...fields } = address;
-  const currentAddressId = await lockedAddressId(manager, opportunity.id);
+  const currentAddressId = await lockOwnerAddressId(
+    { entity: Opportunity, id: opportunity.id },
+    manager,
+  );
   const addressId = currentAddressId
     ? await patchOrReplaceAddress(
         { entity: Opportunity, id: opportunity.id },
@@ -87,7 +79,10 @@ export async function removeOwnAddress(
   manager: EntityManager,
   opportunity: Opportunity,
 ): Promise<void> {
-  const addressId = await lockedAddressId(manager, opportunity.id);
+  const addressId = await lockOwnerAddressId(
+    { entity: Opportunity, id: opportunity.id },
+    manager,
+  );
   if (!addressId) {
     return;
   }
