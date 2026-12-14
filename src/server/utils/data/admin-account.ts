@@ -180,7 +180,7 @@ export async function eraseUserByAdmin(
 export async function eraseOwnAccount(
   manager: EntityManager,
   id: number,
-): Promise<void> {
+): Promise<number[]> {
   const caller = await manager.findOne(User, {
     select: { id: true, personId: true },
     where: { id },
@@ -194,7 +194,7 @@ export async function eraseOwnAccount(
     await manager.find(User, {
       where: personId ? { personId } : { id },
       order: { id: "ASC" },
-      lock: { mode: "for_no_key_update" },
+      lock: { mode: "pessimistic_write" },
     })
   ).filter((login) => login.id === id || !isErasedLogin(login));
   assertActiveAdminRemains(activeAdminIds, leavingAdminIds(logins));
@@ -205,10 +205,8 @@ export async function eraseOwnAccount(
     await manager.delete(AgentPerson, { personId });
     await manager.delete(OrganizationPerson, { personId });
   }
-  await eraseLogins(
-    manager,
-    logins.map((login) => login.id),
-  );
+  const loginIds = logins.map((login) => login.id);
+  await eraseLogins(manager, loginIds);
   if (personId) {
     const summary = await erasePersonPii(manager, personId);
     const leftBehind = describeOtherRoles(summary);
@@ -216,10 +214,11 @@ export async function eraseOwnAccount(
       logger.info(
         `User ${id} erased their own account; anonymized identity remains on ${leftBehind.join(", ")}`,
       );
-      return;
+      return loginIds;
     }
   }
   logger.info(`User ${id} erased their own account`);
+  return loginIds;
 }
 
 async function eraseVolunteerProfile(

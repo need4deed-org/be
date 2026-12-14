@@ -271,11 +271,13 @@ export default async function userRoutes(
         return reply.status(200).send({ message });
       }
 
-      await fastify.db.userRepository.manager.transaction((manager) =>
-        eraseOwnAccount(manager, id),
+      const erasedIds = await fastify.db.userRepository.manager.transaction(
+        (manager) => eraseOwnAccount(manager, id),
       );
 
-      return reply.status(200).send({ message: `Account id:${id} deleted.` });
+      return reply
+        .status(200)
+        .send({ message: `Account id:${erasedIds.join(", id:")} deleted.` });
     },
   );
 

@@ -22,7 +22,7 @@ import {
   resolveAgentAppreciationAccess,
 } from "../../utils/data/agent-appreciation-access";
 import { isStaffRole } from "../../utils/data/is-staff-role";
-import { assertVolunteerNotErased } from "../../utils/data/is-volunteer-deactivated";
+import { lockLiveVolunteer } from "../../utils/data/is-volunteer-deactivated";
 import { maskForCaller } from "../../utils/pii/pre-serialization";
 
 export default function volunteerAppreciationRoutes(
@@ -131,10 +131,6 @@ export default function volunteerAppreciationRoutes(
       const userId = request.authUser!.id;
       const { title, status, dateDue, dateDelivery, opportunityId } =
         request.body;
-      await assertVolunteerNotErased(
-        fastify.db.appreciationRepository.manager,
-        volunteerId,
-      );
       const groupScope = await resolveGroupCoordinatorScope(request);
       let canAppreciateAsGroup = false;
       if (groupScope !== null) {
@@ -198,7 +194,10 @@ export default function volunteerAppreciationRoutes(
       });
 
       const savedAppreciation =
-        await appreciationRepository.save(newAppreciation);
+        await appreciationRepository.manager.transaction(async (manager) => {
+          await lockLiveVolunteer(manager, volunteerId);
+          return manager.getRepository(Appreciation).save(newAppreciation);
+        });
 
       return reply.status(201).send({
         message: `Appreciation for volunteer_id:${volunteerId} created successfully.`,

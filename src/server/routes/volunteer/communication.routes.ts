@@ -1,10 +1,11 @@
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import { ApiVolunteerCommunicationPost, UserRole } from "need4deed-sdk";
 import { UnauthorizedError } from "../../../config";
+import Communication from "../../../data/entity/communication.entity";
 import { dtoCommunication } from "../../../services/dto/dto-communication";
 import { idParamSchema } from "../../schema";
 import { isStaffRole } from "../../utils";
-import { assertVolunteerNotErased } from "../../utils/data/is-volunteer-deactivated";
+import { lockLiveVolunteer } from "../../utils/data/is-volunteer-deactivated";
 import { markVolunteerBriefed } from "../../utils/data/mark-volunteer-briefed";
 
 export default function volunteerCommunicationRoutes(
@@ -78,16 +79,17 @@ export default function volunteerCommunicationRoutes(
     },
     async (request, reply) => {
       const volunteerId = Number(request.params.id);
-      await assertVolunteerNotErased(
-        fastify.db.communicationRepository.manager,
-        volunteerId,
-      );
-
-      const communication = await fastify.db.communicationRepository.save({
-        ...request.body,
-        userId: request.authUser!.id,
-        volunteerId,
-      });
+      const communication =
+        await fastify.db.communicationRepository.manager.transaction(
+          async (manager) => {
+            await lockLiveVolunteer(manager, volunteerId);
+            return manager.getRepository(Communication).save({
+              ...request.body,
+              userId: request.authUser!.id,
+              volunteerId,
+            });
+          },
+        );
       await markVolunteerBriefed(fastify, communication);
 
       return reply.status(201).send({

@@ -30,7 +30,7 @@ import {
   resolveCommentReadScope,
   staffCommentWhere,
 } from "../utils/data/comment-read-scope";
-import { assertVolunteerNotErased } from "../utils/data/is-volunteer-deactivated";
+import { lockLiveVolunteer } from "../utils/data/is-volunteer-deactivated";
 
 const COMMENT_READER_ROLES = STAFF_ROLES;
 
@@ -250,9 +250,6 @@ export default async function commentRoutes(
       ) {
         throw new NotFoundError(`Volunteer (id:${entityId}) not found.`);
       }
-      if (entityType === EntityTableName.VOLUNTEER) {
-        await assertVolunteerNotErased(commentRepository.manager, entityId);
-      }
 
       const errors = await validate(newComment);
       if (errors.length > 0) {
@@ -265,6 +262,9 @@ export default async function commentRoutes(
 
       const reloaded = await commentRepository.manager
         .transaction(async (manager) => {
+          if (entityType === EntityTableName.VOLUNTEER) {
+            await lockLiveVolunteer(manager, entityId);
+          }
           const saved = await manager.getRepository(Comment).save(newComment);
           await syncCommentTags(saved.id, taggedPersonIds, manager);
           return manager.getRepository(Comment).findOne({
