@@ -177,7 +177,9 @@ export async function patchOrReplaceAddress(
     return false;
   }
 
-  await getRepository(manager, Address).manager.update(owner.entity, owner.id, {
+  const entityManager =
+    manager instanceof DataSource ? manager.manager : manager;
+  await entityManager.update(owner.entity, owner.id, {
     addressId: created.id,
   });
   return created.id;

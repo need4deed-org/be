@@ -142,4 +142,25 @@ describe("PATCH /agent/:id address", () => {
     const own = await addressRepository().findOneByOrFail({ id: ownAddressId });
     expect(own.street).toBe("Own Street 2");
   });
+  it("moves the agent to a copy when another agent shares its address", async () => {
+    const sharedAddressId = await createAddress("Twin Street 1");
+    const agentId = await createAgent(sharedAddressId);
+    const otherAgentId = await createAgent(sharedAddressId);
+
+    const res = await patchAgent(agentId, { addressStreet: "Twin Street 2" });
+    expect(res.statusCode).toBe(204);
+
+    const agent = await fastify.db.agentRepository.findOneByOrFail({
+      id: agentId,
+    });
+    expect(agent.addressId).not.toBe(sharedAddressId);
+    const other = await fastify.db.agentRepository.findOneByOrFail({
+      id: otherAgentId,
+    });
+    expect(other.addressId).toBe(sharedAddressId);
+    const shared = await addressRepository().findOneByOrFail({
+      id: sharedAddressId,
+    });
+    expect(shared.street).toBe("Twin Street 1");
+  });
 });

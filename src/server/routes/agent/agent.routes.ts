@@ -402,6 +402,15 @@ export default async function agentRoutes(
             }
           }
         }
+        const current = await manager.getRepository(Agent).findOne({
+          where: { id },
+          lock: { mode: "pessimistic_write" },
+        });
+        if (!current) {
+          throw new NotFoundError(`Agent (id:${id}) not found.`);
+        }
+        Object.assign(agent, current);
+
         const postcodeData = await resolveAddressPostcode(
           addressPostcode,
           manager,
