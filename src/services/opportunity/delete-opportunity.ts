@@ -4,7 +4,6 @@ import { NotFoundError, UnauthorizedError } from "../../config";
 import { dataSource } from "../../data/data-source";
 import Comment from "../../data/entity/comment.entity";
 import Deal from "../../data/entity/deal.entity";
-import Address from "../../data/entity/location/address.entity";
 import Accompanying from "../../data/entity/opportunity/accompanying.entity";
 import Onetimer from "../../data/entity/opportunity/onetimer.entity";
 import Opportunity from "../../data/entity/opportunity/opportunity.entity";
@@ -14,9 +13,11 @@ import {
 } from "../../data/utils";
 import {
   assertCoordinatorOrGroupCoordinator,
+  deleteAddressIfUnshared,
   isAgentAdminInGroupScope,
   isAgentInGroup,
   isInactive,
+  lockOwnerAddressId,
 } from "../../server/utils";
 import { syncEngagementForMatchChange } from "../../server/utils/data/sync-volunteer-engagement";
 
@@ -71,7 +72,7 @@ export async function deleteOpportunity(
   opportunity: Opportunity,
   actorUserId: number | undefined,
 ): Promise<void> {
-  const { id, dealId, accompanyingId, onetimerId, addressId } = opportunity;
+  const { id, dealId, accompanyingId, onetimerId } = opportunity;
 
   const links = await fastify.db.opportunityVolunteerRepository.find({
     where: { opportunityId: id },
@@ -79,6 +80,10 @@ export async function deleteOpportunity(
   const linkedVolunteerIds = links.map((ov) => ov.volunteerId);
 
   await dataSource.manager.transaction(async (manager) => {
+    const addressId = await lockOwnerAddressId(
+      { entity: Opportunity, id },
+      manager,
+    );
     await manager.delete(Comment, {
       entityType: EntityTableName.OPPORTUNITY,
       entityId: id,
@@ -94,7 +99,7 @@ export async function deleteOpportunity(
       await manager.delete(Onetimer, { id: onetimerId });
     }
     if (addressId) {
-      await manager.delete(Address, { id: addressId });
+      await deleteAddressIfUnshared(addressId, manager);
     }
     // the cascade bypasses OpportunityVolunteerSubscriber
     for (const link of links) {

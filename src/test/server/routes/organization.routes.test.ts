@@ -8,6 +8,7 @@ import {
   TranslationStatus,
   UserRole,
 } from "need4deed-sdk";
+import { Like, Not } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accessCookieName } from "../../../config/constants";
 import { dataSource } from "../../../data/data-source";
@@ -570,6 +571,26 @@ describe("organization.routes", () => {
       } finally {
         await dataSource.getRepository(Agent).delete({ id: sharedAgent.id });
       }
+    });
+
+    it("keeps the city when only the postcode changes", async () => {
+      const otherPostcode = await fastify.db.postcodeRepository.findOneOrFail({
+        where: { id: Not(addressB.postcodeId), value: Like("10%") },
+        order: { id: "ASC" },
+      });
+      await dataSource
+        .getRepository(Address)
+        .update({ id: addressB.id }, { city: "Berlin" });
+
+      expect(
+        (await patch({ addressPostcode: otherPostcode.value })).statusCode,
+      ).toBe(204);
+
+      expect(
+        await dataSource
+          .getRepository(Address)
+          .findOneByOrFail({ id: addressB.id }),
+      ).toMatchObject({ city: "Berlin", postcodeId: otherPostcode.id });
     });
 
     it("updates the address and clears it with nulls", async () => {
