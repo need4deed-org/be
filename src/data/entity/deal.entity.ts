@@ -37,10 +37,10 @@ export default class Deal {
   @IsEnum(DealType)
   type: DealType;
 
-  @Column({ nullable: true })
+  @Column({ type: "varchar", nullable: true })
   @IsOptional()
   @IsString()
-  info?: string;
+  info?: string | null;
 
   @ManyToOne(() => Category, (category) => category.deal, {
     nullable: true,

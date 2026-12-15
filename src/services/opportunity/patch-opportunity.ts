@@ -40,6 +40,7 @@ import {
   isAgentInGroup,
   isAgentInGroupScope,
   isInactive,
+  isStaffRole,
   patchEntity,
   resolveGroupCoordinatorScope,
   setAgentSearching,
@@ -672,11 +673,15 @@ export async function patchOpportunity(
     opportunity.type !== OpportunityType.ACCOMPANYING;
   assertAddressAllowedForType(effectiveType, body.address);
   if (effectiveType === OpportunityType.ACCOMPANYING && parsed.onetimerDate) {
-    const current = opportunity.onetimerId
-      ? await fastify.db.onetimerRepository.findOneBy({
-          id: opportunity.onetimerId,
-        })
-      : null;
+    if (!body.accompanyingDetails?.appointmentTime && !isStaffRole(role)) {
+      throw new BadRequestError("The appointment time is required.");
+    }
+    const current =
+      opportunity.onetimerId && !switchedToAccompanying
+        ? await fastify.db.onetimerRepository.findOneBy({
+            id: opportunity.onetimerId,
+          })
+        : null;
     assertAppointmentNotTooSoon(parsed.onetimerDate, role, current?.date);
   }
   const submitted = {

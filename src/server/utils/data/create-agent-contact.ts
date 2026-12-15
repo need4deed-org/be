@@ -5,13 +5,16 @@ import {
   UserRole,
 } from "need4deed-sdk";
 import { EntityManager, IsNull } from "typeorm";
+import { NotFoundError } from "../../../config";
 import { dataSource } from "../../../data/data-source";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import Person from "../../../data/entity/person.entity";
+import User from "../../../data/entity/user.entity";
 import { getRepository } from "../../../data/utils";
 import { createAddress, resolveAddressPostcode } from "./address";
 import { claimAgent } from "./claim-agent";
 import { isStaffRole } from "./is-staff-role";
+import { lockPersonEmail } from "./resolve-person-by-email";
 
 export type AgentContactResult = {
   agentPerson: AgentPerson;
@@ -52,13 +55,28 @@ export async function lockPerson(
   });
 }
 
+export async function lockActiveAgentUserPerson(
+  manager: EntityManager,
+  personId: number,
+): Promise<void> {
+  await lockPerson(manager, personId);
+  const stillActive = await getRepository(manager, User).existsBy({
+    personId,
+    role: UserRole.AGENT,
+    isActive: true,
+  });
+  if (!stillActive) {
+    throw new NotFoundError("Active NGO user not found for this email.");
+  }
+}
+
 export async function linkExistingAgentUser(
   manager: EntityManager,
   agentId: number,
   person: Person,
   role: AgentRoleType,
 ): Promise<{ agentPerson: AgentPerson; accessGranted: boolean }> {
-  await lockPerson(manager, person.id);
+  await lockActiveAgentUserPerson(manager, person.id);
   const agentPersonRepository = getRepository(manager, AgentPerson);
   const hadAccess = await agentPersonRepository.exists({
     where: {
@@ -108,6 +126,9 @@ export async function createAgentContact(
   const canLinkExisting = isStaffRole(callerRole);
 
   await dataSource.manager.transaction(async (manager) => {
+    if (input.email) {
+      await lockPersonEmail(manager, input.email);
+    }
     const personRepository = getRepository(manager, Person);
     const agentPersonRepository = getRepository(manager, AgentPerson);
 

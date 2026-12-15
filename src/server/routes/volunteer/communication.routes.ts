@@ -6,6 +6,7 @@ import {
 } from "need4deed-sdk";
 import { In } from "typeorm";
 import { NotFoundError } from "../../../config";
+import Communication from "../../../data/entity/communication.entity";
 import { dtoCommunication } from "../../../services/dto/dto-communication";
 import { idParamSchema } from "../../schema";
 import {
@@ -13,6 +14,7 @@ import {
   assertCanReadVolunteerSection,
 } from "../../utils/data/agent-volunteer-access";
 import { isStaffRole } from "../../utils/data/is-staff-role";
+import { lockLiveVolunteer } from "../../utils/data/is-volunteer-deactivated";
 import { markVolunteerBriefed } from "../../utils/data/mark-volunteer-briefed";
 
 export default function volunteerCommunicationRoutes(
@@ -140,14 +142,20 @@ export default function volunteerCommunicationRoutes(
       const { contactType, contactMethod, communicationType, date } =
         request.body;
 
-      const communication = await fastify.db.communicationRepository.save({
-        contactType,
-        contactMethod,
-        communicationType,
-        date,
-        userId: request.authUser!.id,
-        volunteerId,
-      });
+      const communication =
+        await fastify.db.communicationRepository.manager.transaction(
+          async (manager) => {
+            await lockLiveVolunteer(manager, volunteerId);
+            return manager.getRepository(Communication).save({
+              contactType,
+              contactMethod,
+              communicationType,
+              date,
+              userId: request.authUser!.id,
+              volunteerId,
+            });
+          },
+        );
       await markVolunteerBriefed(fastify, communication);
 
       return reply.status(201).send({

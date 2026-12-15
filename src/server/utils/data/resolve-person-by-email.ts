@@ -1,9 +1,19 @@
 import { validate } from "class-validator";
-import { ILike, Repository } from "typeorm";
+import { EntityManager, ILike, Repository } from "typeorm";
 import { BadRequestError, PersonAlreadyRegisteredError } from "../../../config";
 import Person from "../../../data/entity/person.entity";
 import logger from "../../../logger";
 import { escapeLikePattern } from "./person-name-ilike";
+
+export async function lockPersonEmail(
+  manager: EntityManager,
+  email: string,
+): Promise<void> {
+  await manager.query(
+    "SELECT pg_advisory_xact_lock(hashtext('person-email'), hashtext(lower(trim($1))))",
+    [email],
+  );
+}
 
 export function findPersonsByEmail(
   personRepository: Repository<Person>,

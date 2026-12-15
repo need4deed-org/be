@@ -30,6 +30,7 @@ import {
   resolveCommentReadScope,
   staffCommentWhere,
 } from "../utils/data/comment-read-scope";
+import { lockLiveVolunteer } from "../utils/data/is-volunteer-deactivated";
 
 const COMMENT_READER_ROLES = STAFF_ROLES;
 
@@ -261,6 +262,9 @@ export default async function commentRoutes(
 
       const reloaded = await commentRepository.manager
         .transaction(async (manager) => {
+          if (entityType === EntityTableName.VOLUNTEER) {
+            await lockLiveVolunteer(manager, entityId);
+          }
           const saved = await manager.getRepository(Comment).save(newComment);
           await syncCommentTags(saved.id, taggedPersonIds, manager);
           return manager.getRepository(Comment).findOne({

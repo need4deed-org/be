@@ -6,7 +6,7 @@ import {
   OpportunityLegacyType,
   UserRole,
 } from "need4deed-sdk";
-import { In } from "typeorm";
+import { EntityManager, In } from "typeorm";
 import {
   afterAll,
   afterEach,
@@ -24,6 +24,7 @@ import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
 import { getRepository, hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
+import { lockPersonEmail } from "../../../server/utils/data/resolve-person-by-email";
 import { randomNumericSuffix, uniqueRemoteAddress } from "../../random";
 import { firstSeeded } from "../../seeded";
 
@@ -133,6 +134,17 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
       makeAgent("other"),
       makeAgent("hidden", true),
     ]);
+    const domainContact = await savePerson({
+      firstName: "Domain",
+      email: mail("domain-contact"),
+    });
+    await fastify.db.agentPersonRepository.save(
+      new AgentPerson({
+        agentId: agents.other.id,
+        personId: domainContact.id,
+        role: AgentRoleType.VOLUNTEER_COORDINATOR,
+      }),
+    );
   });
 
   afterEach(() => {
@@ -389,6 +401,483 @@ describe("POST /opportunity/legacy — the submitter's Person", () => {
         .addressId,
     ).toBe(shared.id);
   });
+
+  async function waitForBlockedBy(pid: number, waiters = 1) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const [{ blocked }] = await dataSource.query(
+        `SELECT count(*)::int AS blocked FROM pg_stat_activity
+         WHERE $1 = ANY(pg_blocking_pids(pid))`,
+        [pid],
+      );
+      if (blocked >= waiters) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error(`waiter ${waiters} never blocked on the held lock`);
+  }
+
+  it("keeps an address a concurrent change gives the no-login Person", async () => {
+    spyArrival();
+    const postcode = await firstSeeded(fastify.db.postcodeRepository);
+    const person = await savePerson({
+      firstName: "Rita",
+      email: mail("race-address"),
+    });
+    const runner = dataSource.createQueryRunner();
+    await runner.connect();
+    let own: Address;
+    let pending: Promise<Awaited<ReturnType<typeof submit>>>;
+    try {
+      await runner.startTransaction();
+      await runner.manager.findOne(Person, {
+        where: { id: person.id },
+        lock: { mode: "pessimistic_write" },
+      });
+      own = await runner.manager.save(
+        new Address({ street: `Eigen-${suffix} 3`, postcodeId: postcode.id }),
+      );
+      addressIds.push(own.id);
+      await runner.manager.update(
+        Person,
+        { id: person.id },
+        { addressId: own.id },
+      );
+      const [{ pid }] = await runner.query("SELECT pg_backend_pid() AS pid");
+      pending = Promise.resolve(submit("own", { email: mail("race-address") }));
+      await waitForBlockedBy(pid);
+      await runner.commitTransaction();
+    } finally {
+      if (runner.isTransactionActive) {
+        await runner.rollbackTransaction();
+      }
+      await runner.release();
+    }
+
+    expect((await pending).statusCode).toBe(200);
+    const reloaded = await fastify.db.personRepository.findOneByOrFail({
+      id: person.id,
+    });
+    expect(reloaded.addressId).toBe(own.id);
+  });
+
+  it("keeps a phone a concurrent change gives the no-login Person", async () => {
+    spyArrival();
+    const person = await savePerson({
+      firstName: "Pia",
+      email: mail("race-phone"),
+    });
+
+    const res = await submitWhileLocked(
+      person.id,
+      (manager) =>
+        manager.update(
+          Person,
+          { id: person.id },
+          { phone: "+49 30 coordinator", lastName: "Coordinator" },
+        ),
+      { email: mail("race-phone"), name: "Pia Form", phone: "+49 30 form" },
+    );
+
+    expect(res.statusCode).toBe(200);
+    const reloaded = await fastify.db.personRepository.findOneByOrFail({
+      id: person.id,
+    });
+    expect(reloaded.phone).toBe("+49 30 coordinator");
+    expect(reloaded.lastName).toBe("Coordinator");
+  });
+
+  it("leaves a Person alone that gets a login while the form waits", async () => {
+    spyArrival();
+    const person = await savePerson({
+      firstName: "Vera",
+      email: mail("race-login"),
+    });
+
+    const res = await submitWhileLocked(
+      person.id,
+      async (manager) => {
+        const user = await manager.save(
+          new User({
+            email: person.email!,
+            password: await hashPassword(PASSWORD),
+            role: UserRole.AGENT,
+            isActive: true,
+            language: "en",
+            timezone: "CET",
+            personId: person.id,
+          }),
+        );
+        userIds.push(user.id);
+      },
+      { email: mail("race-login"), name: "Vera Form", phone: "+49 30 form" },
+    );
+
+    expect(res.statusCode).toBe(200);
+    const reloaded = await fastify.db.personRepository.findOneByOrFail({
+      id: person.id,
+    });
+    expect(reloaded.phone).toBeNull();
+    expect(reloaded.lastName).toBeNull();
+    expect(reloaded.addressId).toBeNull();
+    expect(await membership(agents.own.id, person.id)).toBeNull();
+  });
+
+  async function submitWhileLocked(
+    personId: number,
+    change: (manager: EntityManager) => Promise<unknown>,
+    submitter: { email: string; name?: string; phone?: string },
+  ) {
+    const runner = dataSource.createQueryRunner();
+    await runner.connect();
+    let pending: Promise<Awaited<ReturnType<typeof submit>>>;
+    try {
+      await runner.startTransaction();
+      await runner.manager.findOne(Person, {
+        where: { id: personId },
+        lock: { mode: "pessimistic_write" },
+      });
+      await change(runner.manager);
+      const [{ pid }] = await runner.query("SELECT pg_backend_pid() AS pid");
+      pending = Promise.resolve(submit("own", submitter));
+      await waitForBlockedBy(pid);
+      await runner.commitTransaction();
+    } finally {
+      if (runner.isTransactionActive) {
+        await runner.rollbackTransaction();
+      }
+      await runner.release();
+    }
+    return pending;
+  }
+
+  const personsWithEmail = (email: string) =>
+    fastify.db.personRepository
+      .createQueryBuilder("p")
+      .where("lower(p.email) = :email", { email: email.toLowerCase() })
+      .orderBy("p.id")
+      .getMany();
+
+  it("uses the next no-login Person when the first is deleted while the form waits", async () => {
+    spyArrival();
+    const email = mail("race-deleted");
+    const first = await savePerson({ firstName: "Dana", email });
+    const second = await savePerson({ firstName: "Dana", email });
+
+    const res = await submitWhileLocked(
+      first.id,
+      (manager) => manager.delete(Person, { id: first.id }),
+      { email, name: "Dana Deleted", phone: "+49 30 form" },
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect((await personsWithEmail(email)).map((p) => p.id)).toEqual([
+      second.id,
+    ]);
+    expect(await membership(agents.own.id, second.id)).toMatchObject({
+      status: AgentMembershipStatus.ACTIVE,
+    });
+  });
+
+  it("leaves a Person alone whose email changes while the form waits", async () => {
+    spyArrival();
+    const email = mail("race-reemail");
+    const moved = mail("race-reemail-moved");
+    const person = await savePerson({ firstName: "Emil", email });
+
+    const res = await submitWhileLocked(
+      person.id,
+      (manager) => manager.update(Person, { id: person.id }, { email: moved }),
+      { email, name: "Emil Email", phone: "+49 30 form" },
+    );
+
+    expect(res.statusCode).toBe(200);
+    const reloaded = await fastify.db.personRepository.findOneByOrFail({
+      id: person.id,
+    });
+    expect(reloaded.phone).toBeNull();
+    expect(await membership(agents.own.id, person.id)).toBeNull();
+    const [created] = await personsWithEmail(email);
+    expect(created.id).not.toBe(person.id);
+    expect(created.phone).toBe("+49 30 form");
+  });
+
+  type Injected = Awaited<ReturnType<typeof fastify.inject>>;
+
+  // Postgres queues advisory lock waiters in order, so starting them one by one fixes who goes first
+  async function whileEmailLocked(
+    email: string,
+    starts: (() => Promise<Injected>)[],
+  ): Promise<Injected[]> {
+    const runner = dataSource.createQueryRunner();
+    await runner.connect();
+    const pending: Promise<Injected>[] = [];
+    try {
+      await runner.startTransaction();
+      await lockPersonEmail(runner.manager, email);
+      const [{ pid }] = await runner.query("SELECT pg_backend_pid() AS pid");
+      for (const start of starts) {
+        const request = Promise.resolve(start());
+        request.catch(() => undefined);
+        pending.push(request);
+        await waitForBlockedBy(pid, pending.length);
+      }
+      await runner.commitTransaction();
+    } catch (err) {
+      if (runner.isTransactionActive) {
+        await runner.rollbackTransaction();
+      }
+      await Promise.allSettled(pending);
+      throw err;
+    } finally {
+      await runner.release();
+    }
+    return Promise.all(pending);
+  }
+
+  async function race(
+    email: string,
+    first: () => Promise<Injected>,
+    second: () => Promise<Injected>,
+    reversed: boolean,
+  ): Promise<[Injected, Injected]> {
+    if (reversed) {
+      const [b, a] = await whileEmailLocked(email, [second, first]);
+      return [a, b];
+    }
+    const [a, b] = await whileEmailLocked(email, [first, second]);
+    return [a, b];
+  }
+
+  async function adminCookie(tag: string) {
+    const admin = await savePerson({
+      firstName: "Admin",
+      email: mail(`admin-${tag}`),
+    });
+    const user = await saveAccount(admin, UserRole.ADMIN);
+    return {
+      access: fastify.jwt.sign({
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        type: "access",
+      }),
+    };
+  }
+
+  async function registerForVerify(email: string, firstName: string) {
+    const registered = await fastify.inject({
+      method: "POST",
+      url: "/user",
+      remoteAddress: uniqueRemoteAddress(),
+      payload: {
+        email,
+        password: PASSWORD,
+        role: UserRole.AGENT,
+        person: { firstName, lastName: "Racer" },
+      },
+    });
+    expect(registered.statusCode).toBe(201);
+    const token = fastify.jwt.sign({
+      id: registered.json().id,
+      email,
+      type: "verify",
+    });
+    return () =>
+      fastify.inject({
+        method: "POST",
+        url: "/user/verify-email",
+        payload: { token },
+      });
+  }
+
+  it("two quick submits for a new email create one Person", async () => {
+    spyArrival();
+    const email = mail("race-new");
+
+    const responses = await whileEmailLocked(email, [
+      () => submit("own", { email, name: "Dora Double" }),
+      () => submit("own", { email: email.toUpperCase(), name: "Dora Double" }),
+    ]);
+
+    expect(responses.map((res) => res.statusCode)).toEqual([200, 200]);
+    expect(await personsWithEmail(email)).toHaveLength(1);
+  });
+
+  const orders = [
+    { order: "form first", reversed: false },
+    { order: "form last", reversed: true },
+  ];
+
+  it.each(orders)(
+    "a sign-up verified while the form is submitted ends with one Person ($order)",
+    async ({ reversed }) => {
+      spyArrival();
+      const email = mail(`race-verify-${reversed}`);
+      const verify = await registerForVerify(email, "Vic");
+
+      const [submitted, verified] = await race(
+        email,
+        () => submit("own", { email, name: "Vic Verify" }),
+        verify,
+        reversed,
+      );
+
+      expect(submitted.statusCode).toBe(200);
+      expect(verified.statusCode).toBe(200);
+      expect(await personsWithEmail(email)).toHaveLength(1);
+    },
+  );
+
+  it.each(orders)(
+    "a user an admin creates while the form is submitted shares one Person ($order)",
+    async ({ reversed }) => {
+      spyArrival();
+      const email = mail(`race-admin-${reversed}`);
+      const cookies = await adminCookie(`create-${reversed}`);
+
+      const [submitted, created] = await race(
+        email,
+        () => submit("own", { email, name: "Ada Admin" }),
+        () =>
+          fastify.inject({
+            method: "POST",
+            url: "/user/admin",
+            cookies,
+            payload: {
+              email,
+              password: PASSWORD,
+              role: UserRole.AGENT,
+              person: { firstName: "Ada", lastName: "Admin" },
+            },
+          }),
+        reversed,
+      );
+
+      expect(submitted.statusCode).toBe(200);
+      expect(created.statusCode).toBe(201);
+      expect(await personsWithEmail(email)).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    { order: "contact first", reversed: false },
+    { order: "contact last", reversed: true },
+  ])(
+    "a contact staff add while the sign-up is verified shares one Person ($order)",
+    async ({ reversed }) => {
+      vi.spyOn(fastify.notify, "emailAgentAccess").mockResolvedValue(undefined);
+      const email = mail(`race-contact-${reversed}`);
+      const cookies = await adminCookie(`contact-${reversed}`);
+      const verify = await registerForVerify(email, "Cora");
+
+      const [added, verified] = await race(
+        email,
+        () =>
+          fastify.inject({
+            method: "POST",
+            url: `/agent/${agents.other.id}/contact`,
+            cookies,
+            payload: {
+              firstName: "Cora",
+              lastName: "Contact",
+              role: AgentRoleType.VOLUNTEER_COORDINATOR,
+              email,
+            },
+          }),
+        verify,
+        reversed,
+      );
+
+      expect(added.statusCode).toBe(201);
+      expect(verified.statusCode).toBe(200);
+      expect(await personsWithEmail(email)).toHaveLength(1);
+    },
+  );
+
+  it("a contact an NGO member adds before the sign-up is verified shares one Person", async () => {
+    vi.spyOn(fastify.notify, "emailAgentAccess").mockResolvedValue(undefined);
+    const email = mail("race-member-contact");
+    const member = await savePerson({
+      firstName: "Mia",
+      email: mail("member"),
+    });
+    await fastify.db.agentPersonRepository.save(
+      new AgentPerson({
+        agentId: agents.other.id,
+        personId: member.id,
+        role: AgentRoleType.VOLUNTEER_COORDINATOR,
+      }),
+    );
+    const memberUser = await saveAccount(member);
+    const cookies = {
+      access: fastify.jwt.sign({
+        id: memberUser.id,
+        email: memberUser.email,
+        role: memberUser.role,
+        type: "access",
+      }),
+    };
+    const verify = await registerForVerify(email, "Mona");
+
+    const [added, verified] = await whileEmailLocked(email, [
+      () =>
+        fastify.inject({
+          method: "POST",
+          url: `/agent/${agents.other.id}/contact`,
+          cookies,
+          payload: {
+            firstName: "Mona",
+            lastName: "Member",
+            role: AgentRoleType.VOLUNTEER_COORDINATOR,
+            email,
+          },
+        }),
+      verify,
+    ]);
+
+    expect(added.statusCode).toBe(201);
+    expect(verified.statusCode).toBe(200);
+    expect(await personsWithEmail(email)).toHaveLength(1);
+  });
+
+  it.each([
+    { order: "edit first", reversed: false },
+    { order: "edit last", reversed: true },
+  ])(
+    "a contact staff re-email while the sign-up is verified shares one Person ($order)",
+    async ({ reversed }) => {
+      vi.spyOn(fastify.notify, "emailAgentAccess").mockResolvedValue(undefined);
+      const email = mail(`race-reemail-contact-${reversed}`);
+      const cookies = await adminCookie(`reemail-${reversed}`);
+      const contact = await savePerson({ firstName: "Edda" });
+      const contactMembership = await fastify.db.agentPersonRepository.save(
+        new AgentPerson({
+          agentId: agents.other.id,
+          personId: contact.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+        }),
+      );
+      const verify = await registerForVerify(email, "Edda");
+
+      const [edited, verified] = await race(
+        email,
+        () =>
+          fastify.inject({
+            method: "PATCH",
+            url: `/agent/${agents.other.id}/contact/${contactMembership.id}`,
+            cookies,
+            payload: { email },
+          }),
+        verify,
+        reversed,
+      );
+
+      expect(edited.statusCode).toBe(200);
+      expect(verified.statusCode).toBe(200);
+      expect(await personsWithEmail(email)).toHaveLength(1);
+    },
+  );
 
   it("gives a new contact the submitted address", async () => {
     spyArrival();
