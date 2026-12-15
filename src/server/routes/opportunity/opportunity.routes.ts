@@ -1,5 +1,6 @@
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import {
+  ApiOpportunityDeleteResult,
   ApiOpportunityGet,
   ApiOpportunityGetList,
   ApiOpportunityOtherGetList,
@@ -36,7 +37,6 @@ import {
   QuerystringOpportunityList,
   ReplyData,
   ReplyDataCount,
-  ReplyMessage,
   RoutePrefix,
 } from "../../types";
 import {
@@ -230,24 +230,24 @@ export default async function opportunityRoutes(
     },
   );
 
-  fastify.delete<{ Params: ParamsId; Reply: ReplyMessage }>(
+  fastify.delete<{
+    Params: ParamsId;
+    Reply: ReplyData<ApiOpportunityDeleteResult>;
+  }>(
     "/:id",
     {
       schema: {
         params: idParamSchema,
-        response: responseSchema(""),
+        response: responseSchema("ApiOpportunityDeleteResult#"),
       },
     },
     async (request, reply) => {
       const { id } = request.params;
-      const opportunity = await assertCanDeleteOpportunity(
-        fastify,
-        request,
-        id,
-      );
-      await deleteOpportunity(fastify, opportunity, request.authUser?.id);
+      const deletable = await assertCanDeleteOpportunity(fastify, request, id);
+      const outcome = await deleteOpportunity(deletable, request.authUser?.id);
       return reply.status(200).send({
-        message: `Opportunity (id:${id}) deleted.`,
+        message: `Opportunity (id:${id}) ${outcome}.`,
+        data: { outcome },
       });
     },
   );

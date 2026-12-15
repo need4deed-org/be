@@ -2293,6 +2293,15 @@
       "required": ["organizationId", "personId", "role", "status"],
       "additionalProperties": false
     },
+    "ApiOpportunityDeleteResult": {
+      "$id": "ApiOpportunityDeleteResult",
+      "type": "object",
+      "properties": {
+        "outcome": { "type": "string", "enum": ["deleted", "closed"] }
+      },
+      "required": ["outcome"],
+      "additionalProperties": false
+    },
     "ApiOrganizationMemberListItem": {
       "$id": "ApiOrganizationMemberListItem",
       "type": "object",
