@@ -1,20 +1,11 @@
 import { MigrationInterface, QueryRunner } from "typeorm";
 
-export class AddOpportunityIdToVolunteerAuditLog1797265200000
+export class BackfillVolunteerAuditLogOpportunityId1797371127148
   implements MigrationInterface
 {
-  name = "AddOpportunityIdToVolunteerAuditLog1797265200000";
+  name = "BackfillVolunteerAuditLogOpportunityId1797371127148";
 
   public async up(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(
-      `ALTER TABLE "volunteer_audit_log" ADD "opportunity_id" integer`,
-    );
-    await queryRunner.query(
-      `CREATE INDEX "IDX_40e8eeab2757a79e41bdce558a" ON "volunteer_audit_log" ("opportunity_id") `,
-    );
-    await queryRunner.query(
-      `ALTER TABLE "volunteer_audit_log" ADD CONSTRAINT "FK_40e8eeab2757a79e41bdce558a6" FOREIGN KEY ("opportunity_id") REFERENCES "opportunity"("id") ON DELETE SET NULL ON UPDATE NO ACTION`,
-    );
     await queryRunner.query(
       `UPDATE "volunteer_audit_log" val
           SET "opportunity_id" = matched.id
@@ -53,17 +44,16 @@ export class AddOpportunityIdToVolunteerAuditLog1797265200000
          ) matched
         WHERE val.id = matched.log_id`,
     );
+    await queryRunner.query(
+      `UPDATE "volunteer_audit_log" val
+          SET "opportunity_id" = o.id
+         FROM "opportunity" o
+        WHERE val.type = 'opportunity_status_changed'
+          AND val.opportunity_id IS NULL
+          AND val.detail ~* 'opportunity "#[0-9]+"'
+          AND o.id = substring(val.detail FROM '(?i)opportunity "#([0-9]+)"(?: as | \\(was | \\(imported\\)| status changed|\\.)')::integer`,
+    );
   }
 
-  public async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(
-      `ALTER TABLE "volunteer_audit_log" DROP CONSTRAINT "FK_40e8eeab2757a79e41bdce558a6"`,
-    );
-    await queryRunner.query(
-      `DROP INDEX "public"."IDX_40e8eeab2757a79e41bdce558a"`,
-    );
-    await queryRunner.query(
-      `ALTER TABLE "volunteer_audit_log" DROP COLUMN "opportunity_id"`,
-    );
-  }
+  public async down(_queryRunner: QueryRunner): Promise<void> {}
 }

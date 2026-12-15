@@ -4,7 +4,7 @@ import { dtoVolunteerAuditLog } from "../../../services/dto/dto-volunteer-audit-
 import { idParamSchema, volunteerAuditLogSchemaGet200 } from "../../schema";
 import { assertCanReadVolunteerSection } from "../../utils/data/agent-volunteer-access";
 
-const AGENT_ID_IN_DETAIL = /\(id:(\d+)\)/;
+const AGENT_ID_IN_DETAIL = /\(id:(\d+)\)[^(]*$/;
 
 export default function volunteerAuditLogRoutes(
   fastify: FastifyInstance,

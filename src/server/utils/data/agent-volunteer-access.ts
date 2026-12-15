@@ -5,11 +5,16 @@ import {
   UserRole,
 } from "need4deed-sdk";
 import { In, Not } from "typeorm";
-import { UnauthorizedError } from "../../../config";
+import { NotFoundError, UnauthorizedError } from "../../../config";
+import Agent from "../../../data/entity/opportunity/agent.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { isInactive } from "./assert-agent-can-create-match";
 import { getActiveAgentMemberships } from "./get-agent-memberships";
-import { resolveGroupCoordinatorScope } from "./group-scope";
+import { getCallerAgentIds } from "./get-caller-agent-ids";
+import {
+  isAgentAdminInGroupScope,
+  resolveGroupCoordinatorScope,
+} from "./group-scope";
 import { isStaffRole } from "./is-staff-role";
 import { getNeed4deedAgentId } from "./need4deed-agent";
 import { ngoOwnerId, withoutPlatformAgent } from "./platform-pool";
@@ -23,6 +28,7 @@ export const MATCHED_VOLUNTEER_STATUSES = [
 export type AgentVolunteerAccess = {
   directAgentIds: number[];
   activeAgentIds: number[];
+  volunteerOwnerId: number | null;
   ownsDirectly: boolean;
   ownsVolunteer: boolean;
   canManageVolunteer: boolean;
@@ -85,6 +91,7 @@ export async function resolveAgentVolunteerAccess(
     return {
       directAgentIds,
       activeAgentIds,
+      volunteerOwnerId: null,
       ownsDirectly: false,
       ownsVolunteer: false,
       canManageVolunteer: false,
@@ -159,6 +166,7 @@ export async function resolveAgentVolunteerAccess(
   return {
     directAgentIds,
     activeAgentIds,
+    volunteerOwnerId,
     ownsDirectly,
     ownsVolunteer,
     canManageVolunteer,
@@ -203,19 +211,50 @@ export async function assertCanReadVolunteerSection(
 export async function assertCanManageOwnedVolunteer(
   request: FastifyRequest,
   volunteerId: number,
-): Promise<void> {
+): Promise<number | null> {
   const role = request.authUser?.role;
   if (isStaffRole(role)) {
-    return;
+    return null;
   }
   if (role === UserRole.AGENT) {
-    const { canManageVolunteer } = await resolveAgentVolunteerAccess(
-      request,
-      volunteerId,
-    );
+    const { canManageVolunteer, volunteerOwnerId } =
+      await resolveAgentVolunteerAccess(request, volunteerId);
     if (canManageVolunteer) {
-      return;
+      return volunteerOwnerId;
     }
   }
   throw new UnauthorizedError();
+}
+
+export async function assertAgentCanManageMatchHours(
+  request: FastifyRequest,
+  match: {
+    status: OpportunityVolunteerStatusType;
+    opportunity?: {
+      agentId?: number | null;
+      agent?: Pick<Agent, "engagementStatus"> | null;
+    } | null;
+  },
+  notFound: NotFoundError,
+): Promise<void> {
+  const opportunityAgentId = match.opportunity?.agentId;
+  const groupScope = await resolveGroupCoordinatorScope(request);
+  const canManageOpportunity =
+    opportunityAgentId !== null &&
+    opportunityAgentId !== undefined &&
+    (groupScope !== null
+      ? groupScope.ownAgentIds.includes(opportunityAgentId) ||
+        isAgentAdminInGroupScope(groupScope, opportunityAgentId)
+      : (await getCallerAgentIds(request, request.authUser?.personId)).includes(
+          opportunityAgentId,
+        ));
+  if (!canManageOpportunity) {
+    throw notFound;
+  }
+  if (isInactive(match.opportunity?.agent)) {
+    throw new UnauthorizedError("This NGO is inactive.");
+  }
+  if (!MATCHED_VOLUNTEER_STATUSES.includes(match.status)) {
+    throw new UnauthorizedError();
+  }
 }

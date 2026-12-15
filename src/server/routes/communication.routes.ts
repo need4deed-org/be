@@ -5,7 +5,8 @@ import Communication from "../../data/entity/communication.entity";
 import { dtoCommunication } from "../../services/dto/dto-communication";
 import { idParamSchema } from "../schema";
 import { assertCommunicationAuthor, isStaffRole } from "../utils";
-import { assertCanManageOwnedVolunteer } from "../utils/data/agent-volunteer-access";
+import { resolveAgentVolunteerAccess } from "../utils/data/agent-volunteer-access";
+import { lockLiveVolunteer } from "../utils/data/is-volunteer-deactivated";
 import { markVolunteerBriefed } from "../utils/data/mark-volunteer-briefed";
 import {
   assertVolunteerVisible,
@@ -36,18 +37,22 @@ async function loadEditableCommunication(
   }
 
   if (
-    communication.volunteerId &&
+    !communication.volunteerId ||
+    communication.opportunityId ||
     !(await isVolunteerVisibleToCaller(request, communication.volunteerId))
   ) {
     throw notFound;
   }
-  if (!communication.volunteerId) {
-    throw new UnauthorizedError("Permission denied");
-  }
-  if (communication.agentId || communication.opportunityId) {
+  const access = await resolveAgentVolunteerAccess(
+    request,
+    communication.volunteerId,
+  );
+  if (
+    !access.canManageVolunteer ||
+    (communication.agentId && communication.agentId !== access.volunteerOwnerId)
+  ) {
     throw notFound;
   }
-  await assertCanManageOwnedVolunteer(request, communication.volunteerId);
   // canModifyCommunication treats null userId as editable; NGOs may only modify their own entries.
   if (communication.userId !== user.id) {
     throw new UnauthorizedError(
@@ -100,11 +105,20 @@ export default async function communicationRoutes(
         "update",
       );
 
-      const updatedCommunication =
-        await fastify.db.communicationRepository.save({
-          ...communication,
-          ...request.body,
-        });
+      const updatedCommunication = communication.volunteerId
+        ? await fastify.db.communicationRepository.manager.transaction(
+            async (manager) => {
+              await lockLiveVolunteer(manager, communication.volunteerId!);
+              return manager.getRepository(Communication).save({
+                ...communication,
+                ...request.body,
+              });
+            },
+          )
+        : await fastify.db.communicationRepository.save({
+            ...communication,
+            ...request.body,
+          });
       await markVolunteerBriefed(fastify, updatedCommunication);
 
       return reply.status(200).send({
@@ -139,7 +153,16 @@ export default async function communicationRoutes(
         "delete",
       );
 
-      await fastify.db.communicationRepository.remove(communication);
+      if (communication.volunteerId) {
+        await fastify.db.communicationRepository.manager.transaction(
+          async (manager) => {
+            await lockLiveVolunteer(manager, communication.volunteerId!);
+            await manager.getRepository(Communication).remove(communication);
+          },
+        );
+      } else {
+        await fastify.db.communicationRepository.remove(communication);
+      }
 
       return reply.status(200).send({
         message: `Communication with id:${id} deleted.`,

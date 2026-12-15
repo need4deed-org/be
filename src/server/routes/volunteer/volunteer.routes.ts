@@ -54,7 +54,6 @@ import {
   ErasePersonPiiSummary,
   fetchVolunteerById,
   findAvailabilityDealIds,
-  getCallerAgentIds,
   getEntitySnapshot,
   getLanguageCode,
   getOrCreateTimeslot,
@@ -63,7 +62,6 @@ import {
   getVolunteerSelfEditNotificationText,
   getVolunteerWhere,
   isAgentAdminInGroupScope,
-  isAgentInGroup,
   isInactive,
   isStaffRole,
   normalizeVolunteerStatusFilter,
@@ -71,17 +69,16 @@ import {
   patchOrReplaceAddress,
   resolveAddressPostcode,
   resolveCommuteFilter,
-  resolveGroupCoordinatorScope,
   updateOptionList,
   volunteerCommuteIdWhere,
 } from "../../utils";
+import { resolveAgentVolunteerAccess } from "../../utils/data/agent-volunteer-access";
 import { resolveCommentReadScope } from "../../utils/data/comment-read-scope";
 import { deleteVolunteerNotes } from "../../utils/data/delete-volunteer-notes";
 import { engagementChangeDetail } from "../../utils/data/engagement-change-detail";
 import { assertVolunteerNotErased } from "../../utils/data/is-volunteer-deactivated";
 import { getNeed4deedAgentId } from "../../utils/data/need4deed-agent";
 import { findVolunteerIdsActiveFromOnetimer } from "../../utils/data/onetimer-active-period";
-import { ngoOwnerId } from "../../utils/data/platform-pool";
 import { changeVolunteerLeadFrom } from "../../utils/data/volunteer-lead-from";
 import { volunteerListRelations } from "../../utils/data/volunteer-list";
 import { maskPii } from "../../utils/pii/mask";
@@ -380,7 +377,6 @@ export default async function volunteerRoutes(
       const volunteerRepository = fastify.db.volunteerRepository;
       const volunteer = await volunteerRepository.findOne({
         where: { id },
-        relations: { ownerAgent: true },
       });
       if (!volunteer) {
         throw new NotFoundError(`Volunteer (id=${id}) not found.`);
@@ -393,31 +389,12 @@ export default async function volunteerRoutes(
         request.authUser?.personId !== undefined &&
         request.authUser?.personId !== null &&
         request.authUser.personId === volunteer.personId;
-      const [groupScope, need4deedAgentId] = await Promise.all([
-        resolveGroupCoordinatorScope(request),
-        role === UserRole.AGENT ? getNeed4deedAgentId(request) : null,
-      ]);
-      const canEditAsGroup =
-        groupScope !== null &&
-        isAgentInGroup(groupScope, volunteer.ownerAgentId);
-      const volunteerOwnerId = ngoOwnerId(
-        volunteer.ownerAgentId,
-        need4deedAgentId,
-      );
-      const canEditAsOwner =
+      const canManageAsAgent =
         role === UserRole.AGENT &&
-        volunteerOwnerId !== null &&
-        (await getCallerAgentIds(request, request.authUser?.personId)).includes(
-          volunteerOwnerId,
-        );
-      if (!isStaffRole(role) && !canEditAsGroup && !canEditAsOwner && !isSelf) {
+        (await resolveAgentVolunteerAccess(request, id, volunteer))
+          .canManageVolunteer;
+      if (!isStaffRole(role) && !canManageAsAgent && !isSelf) {
         throw new UnauthorizedError();
-      }
-      if (
-        (canEditAsGroup || canEditAsOwner) &&
-        isInactive(volunteer.ownerAgent)
-      ) {
-        throw new UnauthorizedError("This NGO is inactive.");
       }
       await assertVolunteerNotErased(volunteerRepository.manager, id);
       const { leadFromChanges } = request.body;

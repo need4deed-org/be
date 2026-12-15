@@ -5,8 +5,7 @@ import ActivityLog from "../../data/entity/m2m/activity-log.entity";
 import { dtoActivityLogEntry } from "../../services/dto/dto-activity-log";
 import { idParamSchema } from "../schema";
 import { ParamsId } from "../types";
-import { isInactive } from "../utils/data/assert-agent-can-create-match";
-import { agentOwnsOpportunity } from "../utils/data/assert-agent-owns-opportunity";
+import { assertAgentCanManageMatchHours } from "../utils/data/agent-volunteer-access";
 import { isStaffRole } from "../utils/data/is-staff-role";
 import { validateActivityLogEntry } from "../utils/data/validate-activity-log-entry";
 import { assertVolunteerVisible } from "../utils/pii/volunteer-visibility";
@@ -35,17 +34,11 @@ async function loadAccessibleActivityLog(
     await assertVolunteerVisible(request, log.opportunityVolunteer.volunteerId);
     return log;
   }
-  if (
-    !(await agentOwnsOpportunity(
-      request,
-      log.opportunityVolunteer.opportunity?.agentId,
-    ))
-  ) {
-    throw notFound;
-  }
-  if (isInactive(log.opportunityVolunteer.opportunity?.agent)) {
-    throw new UnauthorizedError("This NGO is inactive.");
-  }
+  await assertAgentCanManageMatchHours(
+    request,
+    log.opportunityVolunteer,
+    notFound,
+  );
   return log;
 }
 
