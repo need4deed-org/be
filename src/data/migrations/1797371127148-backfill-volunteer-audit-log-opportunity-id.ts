@@ -44,15 +44,6 @@ export class BackfillVolunteerAuditLogOpportunityId1797371127148
          ) matched
         WHERE val.id = matched.log_id`,
     );
-    await queryRunner.query(
-      `UPDATE "volunteer_audit_log" val
-          SET "opportunity_id" = o.id
-         FROM "opportunity" o
-        WHERE val.type = 'opportunity_status_changed'
-          AND val.opportunity_id IS NULL
-          AND val.detail ~* 'opportunity "#[0-9]+"'
-          AND o.id = substring(val.detail FROM '(?i)opportunity "#([0-9]+)"(?: as | \\(was | \\(imported\\)| status changed|\\.)')::integer`,
-    );
   }
 
   public async down(_queryRunner: QueryRunner): Promise<void> {}
