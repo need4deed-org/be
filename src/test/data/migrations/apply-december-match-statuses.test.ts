@@ -3,7 +3,7 @@ import {
   UserRole,
   VolunteerStateEngagementType,
 } from "need4deed-sdk";
-import { QueryRunner } from "typeorm";
+import { In, QueryRunner } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { dataSource } from "../../../data/data-source";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
@@ -40,7 +40,9 @@ describe("applyDatedMatchChanges", () => {
   let alreadyActive: Opportunity;
   let awayActive: Opportunity;
   let erasedNew: Opportunity;
-  let auditLogsBefore: number;
+  let erasedOld: Opportunity;
+  let matchLogsBefore: number;
+  let engagementLogsBefore: number;
   let result: { created: number; changed: number; skipped: string[] };
 
   const link = (v: Volunteer, opportunity: Opportunity) =>
@@ -49,9 +51,10 @@ describe("applyDatedMatchChanges", () => {
       opportunityId: opportunity.id,
     });
   const day = (date: Date) => date.toISOString().slice(0, 10);
-  const countAuditLogs = () =>
+  const countAuditLogs = (type: VolunteerAuditLog["type"]) =>
     queryRunner.manager.countBy(VolunteerAuditLog, {
-      volunteerId: volunteer.id,
+      volunteerId: In([volunteer.id, returning.id, leaving.id]),
+      type,
     });
 
   beforeAll(async () => {
@@ -70,6 +73,17 @@ describe("applyDatedMatchChanges", () => {
     leaving = await createVolunteer(manager);
     away = await createVolunteer(manager);
     erased = await createVolunteer(manager);
+    erasedOld = await createOpportunity(
+      manager,
+      `December erased old ${suffix}`,
+    );
+    await manager.save(
+      new OpportunityVolunteer({
+        volunteerId: erased.id,
+        opportunityId: erasedOld.id,
+        status: MATCHED,
+      }),
+    );
     await manager.save(
       new User({
         email: `december-erased-${suffix}@example.org`,
@@ -117,7 +131,8 @@ describe("applyDatedMatchChanges", () => {
     await manager.update(Volunteer, away.id, {
       statusEngagement: VolunteerStateEngagementType.TEMP_UNAVAILABLE,
     });
-    auditLogsBefore = await countAuditLogs();
+    matchLogsBefore = await countAuditLogs("opportunity_status_changed");
+    engagementLogsBefore = await countAuditLogs("availability_changed");
 
     const changes: DatedMatchChange[] = [
       [volunteer.id, toPast.id, PENDING, PAST, "2025-08-12", "2025-08-14"],
@@ -132,6 +147,7 @@ describe("applyDatedMatchChanges", () => {
       [volunteer.id, alreadyActive.id, null, MATCHED, "2025-03-18", null],
       [away.id, awayActive.id, ACTIVE, ACTIVE, null, "2025-06-01"],
       [erased.id, erasedNew.id, null, MATCHED, "2026-09-18", null],
+      [erased.id, erasedOld.id, MATCHED, PAST, null, "2026-09-29"],
     ];
     result = await applyDatedMatchChanges(queryRunner, changes);
   });
@@ -177,7 +193,7 @@ describe("applyDatedMatchChanges", () => {
 
   it("skips rows whose status doesn't match, and missing rows", async () => {
     expect((await link(volunteer, mismatched)).status).toBe(MATCHED);
-    expect(result.changed).toBe(7);
+    expect(result.changed).toBe(8);
     expect(result.skipped).toEqual(
       expect.arrayContaining([
         `${volunteer.id}/${mismatched.id}:${MATCHED}`,
@@ -201,6 +217,10 @@ describe("applyDatedMatchChanges", () => {
         opportunityId: erasedNew.id,
       }),
     ).toBeNull();
+  });
+
+  it("still closes a deactivated volunteer's open match", async () => {
+    expect((await link(erased, erasedOld)).status).toBe(PAST);
   });
 
   it("keeps a hand-set engagement when the row only fixes a date", async () => {
@@ -228,8 +248,16 @@ describe("applyDatedMatchChanges", () => {
     );
   });
 
-  it("writes no activity-log entries", async () => {
-    expect(await countAuditLogs()).toBe(auditLogsBefore);
+  it("writes no match activity-log entries", async () => {
+    expect(await countAuditLogs("opportunity_status_changed")).toBe(
+      matchLogsBefore,
+    );
+  });
+
+  it("logs the engagement changes it makes", async () => {
+    expect(await countAuditLogs("availability_changed")).toBe(
+      engagementLogsBefore + 2,
+    );
   });
 
   it("does not touch the database outside prod", async () => {

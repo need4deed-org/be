@@ -8,7 +8,7 @@ import {
 
 const { ACTIVE, MATCHED, PAST, PENDING } = OpportunityVolunteerStatusType;
 
-const DECEMBER_MATCH_CHANGES: DatedMatchChange[] = [
+const decemberMatchChanges: DatedMatchChange[] = [
   [506, 427, PENDING, PAST, "2025-08-12", "2025-08-14"],
   [83, 85, PENDING, PAST, null, "2024-07-01"],
   [83, 222, PENDING, MATCHED, "2025-01-23", null],
@@ -113,7 +113,7 @@ export class ApplyDecemberMatchStatuses1797415160234
     }
     const { created, changed, skipped } = await applyDatedMatchChanges(
       queryRunner,
-      DECEMBER_MATCH_CHANGES,
+      decemberMatchChanges,
     );
     queryRunner.connection.logger.log(
       "info",
@@ -121,6 +121,5 @@ export class ApplyDecemberMatchStatuses1797415160234
     );
   }
 
-  // Data correction: the overwritten statuses and timestamps aren't kept.
   public async down(): Promise<void> {}
 }

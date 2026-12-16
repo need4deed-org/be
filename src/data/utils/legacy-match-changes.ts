@@ -152,7 +152,7 @@ export type DatedMatchChange = [
   changedOn: string | null,
 ];
 
-const DATED_CHANGES_RECORDSET = `jsonb_to_recordset($1::jsonb) AS c(
+const datedChangesRecordset = `jsonb_to_recordset($1::jsonb) AS c(
   "volunteerId" int, "opportunityId" int, "from" text, "to" text,
   "matchedOn" date, "changedOn" date
 )`;
@@ -171,7 +171,10 @@ export async function applyDatedMatchChanges(
       deactivated.add(volunteerId);
     }
   }
-  const live = changes.filter(([volunteerId]) => !deactivated.has(volunteerId));
+  const opensLink = ([volunteerId, , from, to]: DatedMatchChange) =>
+    deactivated.has(volunteerId) &&
+    (from === null || to !== OpportunityVolunteerStatusType.PAST);
+  const live = changes.filter((change) => !opensLink(change));
 
   const recordset = JSON.stringify(
     live.map(
@@ -191,7 +194,7 @@ export async function applyDatedMatchChanges(
      SELECT c."volunteerId", c."opportunityId", c."to"::opportunity_volunteer_status_enum,
             COALESCE(c."matchedOn", c."changedOn") + time '12:00',
             COALESCE(c."changedOn", c."matchedOn") + time '12:00'
-       FROM ${DATED_CHANGES_RECORDSET}
+       FROM ${datedChangesRecordset}
        JOIN opportunity o ON o.id = c."opportunityId"
        JOIN volunteer v ON v.id = c."volunteerId"
       WHERE c."from" IS NULL
@@ -208,7 +211,7 @@ export async function applyDatedMatchChanges(
               c."matchedOn" + time '12:00' AS matched_on,
               COALESCE(COALESCE(c."changedOn", c."matchedOn") + time '12:00',
                        GREATEST(o.created_at, v.created_at)) AS changed_on
-         FROM ${DATED_CHANGES_RECORDSET}
+         FROM ${datedChangesRecordset}
          JOIN opportunity_volunteer ov
            ON ov.volunteer_id = c."volunteerId" AND ov.opportunity_id = c."opportunityId"
           AND ov.status::text = COALESCE(c."from", $3)
@@ -242,7 +245,7 @@ export async function applyDatedMatchChanges(
   );
   const skippedRows: SkippedRow[] = await queryRunner.query(
     `SELECT c."volunteerId", c."opportunityId", ov.status::text AS status, c."to"
-       FROM ${DATED_CHANGES_RECORDSET}
+       FROM ${datedChangesRecordset}
        LEFT JOIN opportunity_volunteer ov
          ON ov.volunteer_id = c."volunteerId" AND ov.opportunity_id = c."opportunityId"
       WHERE NOT (c."volunteerId" || '/' || c."opportunityId" = ANY($2))`,
@@ -255,7 +258,7 @@ export async function applyDatedMatchChanges(
     touched.map(({ opportunityId }) => opportunityId),
   );
 
-  const ACTIVE = OpportunityVolunteerStatusType.ACTIVE;
+  const { ACTIVE } = OpportunityVolunteerStatusType;
   const transitions = [
     ...inserted.map((row) => ({ ...row, previous: null })),
     ...updated,
@@ -275,7 +278,7 @@ export async function applyDatedMatchChanges(
         .map(({ volunteerId }) => volunteerId),
     );
     for (const volunteerId of ids) {
-      await syncVolunteerEngagement(manager, volunteerId, mode, { log: false });
+      await syncVolunteerEngagement(manager, volunteerId, mode);
     }
   }
 
@@ -283,9 +286,7 @@ export async function applyDatedMatchChanges(
     created: inserted.length,
     changed: updated.length,
     skipped: [
-      ...changes
-        .filter(([volunteerId]) => deactivated.has(volunteerId))
-        .map(([v, o]) => `${v}/${o}:deactivated`),
+      ...changes.filter(opensLink).map(([v, o]) => `${v}/${o}:deactivated`),
       ...skippedRows.map(
         ({ volunteerId, opportunityId, status, to }) =>
           `${volunteerId}/${opportunityId}:${status === null ? "missing" : status === to ? "already-done" : status}`,
