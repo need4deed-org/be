@@ -16,7 +16,7 @@ const decemberMatchChanges: DatedMatchChange[] = [
   [365, 460, PENDING, PAST, null, "2025-09-04"],
   [365, 282, MATCHED, PAST, null, "2025-03-19"],
   [449, 14, PENDING, PAST, "2025-06-25", "2025-12-09"],
-  [185, 14, PENDING, PAST, "2024-08-08", "2024-11-05"],
+  [185, 14, PAST, PAST, "2024-08-08", "2024-11-05"],
   [700, 656, PAST, PAST, null, "2026-07-28"],
   [750, 682, MATCHED, PAST, null, "2026-07-16"],
   [269, 14, MATCHED, PAST, "2024-10-18", "2024-12-31"],
