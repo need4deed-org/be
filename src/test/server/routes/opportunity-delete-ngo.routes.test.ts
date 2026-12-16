@@ -7,7 +7,15 @@ import {
   OpportunityVolunteerStatusType,
   UserRole,
 } from "need4deed-sdk";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  MockInstance,
+  vi,
+} from "vitest";
 import { accessCookieName } from "../../../config/constants";
 import Deal from "../../../data/entity/deal.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
@@ -46,6 +54,7 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
   let inactiveNgoCookie: string;
   let groupedMemberCookie: string;
   let groupManagerCookie: string;
+  let arrival: MockInstance;
   let matched: Volunteer;
   let pending: Volunteer;
   let past: Volunteer;
@@ -149,6 +158,7 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
   beforeAll(async () => {
     fastify = await createServer();
     await fastify.ready();
+    arrival = vi.spyOn(fastify.notify, "arrival").mockResolvedValue(undefined);
 
     agent = await createAgent("Test Agent (ngo delete)");
     inactiveAgent = await createAgent("Test Inactive Agent (ngo delete)", {
@@ -220,6 +230,11 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.json().data).toEqual({ outcome: "deleted" });
+    expect(arrival).toHaveBeenCalledWith(
+      expect.stringContaining(
+        `(id:${opportunity.id}) was deleted by NGO "${agent.title}"`,
+      ),
+    );
     expect(
       await fastify.db.opportunityRepository.findOneBy({ id: opportunity.id }),
     ).toBeNull();
@@ -241,6 +256,11 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.json().data).toEqual({ outcome: "closed" });
+    expect(arrival).toHaveBeenCalledWith(
+      expect.stringContaining(
+        `(id:${opportunity.id}) was closed by NGO "${agent.title}"`,
+      ),
+    );
     const closed = await fastify.db.opportunityRepository.findOneByOrFail({
       id: opportunity.id,
     });

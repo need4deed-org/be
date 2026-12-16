@@ -1,5 +1,5 @@
 import * as crypto from "node:crypto";
-import { Lang } from "need4deed-sdk";
+import { ApiOpportunityDeleteOutcome, Lang } from "need4deed-sdk";
 import { berlinDateTimeFormat, defaultPageSize } from "../../config";
 
 export function generateRandomString(length) {
@@ -127,6 +127,15 @@ export function getAgentOpportunityEditNotificationText(
   movedToAgent = false,
 ): string {
   return `Opportunity "${title}" (id:${id}) was ${movedToAgent ? "moved to" : "edited by"} NGO "${agentTitle}" at ${formatBerlinTimestamp()}`;
+}
+
+export function getAgentOpportunityRemovalNotificationText(
+  title: string,
+  id: number,
+  agentTitle: string,
+  outcome: ApiOpportunityDeleteOutcome,
+): string {
+  return `Opportunity "${title}" (id:${id}) was ${outcome} by NGO "${agentTitle}" at ${formatBerlinTimestamp()}`;
 }
 
 export function getMembershipRequestNotificationText(

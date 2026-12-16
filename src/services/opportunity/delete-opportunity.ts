@@ -68,7 +68,7 @@ export async function assertCanDeleteOpportunity(
       onetimerId: true,
       addressId: true,
       title: true,
-      agent: { id: true, engagementStatus: true },
+      agent: { id: true, title: true, engagementStatus: true },
     },
   });
 
@@ -131,7 +131,7 @@ export async function deleteOpportunity(
         ENGAGED_STATUSES.includes(status);
 
       let links = await readLinks();
-      if (closeIfEngaged && links.some(isEngaged)) {
+      if (closeIfEngaged) {
         await lockParents(
           { manager, queryRunner: manager.queryRunner! },
           {

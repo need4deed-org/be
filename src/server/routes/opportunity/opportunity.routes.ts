@@ -42,6 +42,7 @@ import {
 import {
   assertCommuteFilterAccess,
   assertRoleIn,
+  getAgentOpportunityRemovalNotificationText,
   getSkipTake,
 } from "../../utils";
 import { getOtherOpportunities } from "../../utils/data/get-other-opportunities";
@@ -245,6 +246,17 @@ export default async function opportunityRoutes(
       const { id } = request.params;
       const deletable = await assertCanDeleteOpportunity(fastify, request, id);
       const outcome = await deleteOpportunity(deletable, request.authUser?.id);
+      if (deletable.closeIfEngaged) {
+        const { title, agent, agentId } = deletable.opportunity;
+        fastify.notify.arrival(
+          getAgentOpportunityRemovalNotificationText(
+            title,
+            id,
+            agent?.title ?? `id:${agentId}`,
+            outcome,
+          ),
+        );
+      }
       return reply.status(200).send({
         message: `Opportunity (id:${id}) ${outcome}.`,
         data: { outcome },

@@ -11,13 +11,14 @@ export async function setOpportunityStatus(
   to: OpportunityStatusType,
   actorUserId?: number,
 ): Promise<void> {
-  await manager.update(Opportunity, { id: opportunityId }, { status: to });
-  if (from !== to) {
-    await logOpportunityChanges(
-      manager,
-      opportunityId,
-      [{ type: "status-changed", detail: engagementChangeDetail(from, to) }],
-      actorUserId,
-    );
+  if (from === to) {
+    return;
   }
+  await manager.update(Opportunity, { id: opportunityId }, { status: to });
+  await logOpportunityChanges(
+    manager,
+    opportunityId,
+    [{ type: "status-changed", detail: engagementChangeDetail(from, to) }],
+    actorUserId,
+  );
 }
