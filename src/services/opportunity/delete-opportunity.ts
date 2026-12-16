@@ -121,11 +121,13 @@ export async function deleteOpportunity(
   const deletion = await dataSource.manager.transaction(
     async (manager): Promise<OpportunityDeletion> => {
       const locked = await manager.findOne(Opportunity, {
-        select: { id: true, status: true, addressId: true },
+        select: { id: true, status: true, addressId: true, agentId: true },
         where: { id },
         lock: { mode: "pessimistic_write" },
       });
-      if (!locked) {
+      const movedAway =
+        closeIfEngaged && locked?.agentId !== opportunity.agentId;
+      if (!locked || movedAway) {
         throw new NotFoundError(`Opportunity (id:${id}) not found.`);
       }
       const readLinks = () =>
@@ -136,28 +138,27 @@ export async function deleteOpportunity(
       const isEngaged = ({ status }: OpportunityVolunteer) =>
         ENGAGED_STATUSES.includes(status);
 
-      let links = await readLinks();
-      if (closeIfEngaged) {
-        await lockParents(
-          { manager, queryRunner: manager.queryRunner! },
-          {
-            opportunityIds: [],
-            volunteerIds: [
-              ...new Set(links.map(({ volunteerId }) => volunteerId)),
-            ],
-          },
+      await lockParents(
+        { manager, queryRunner: manager.queryRunner! },
+        {
+          opportunityIds: [],
+          volunteerIds: [
+            ...new Set(
+              (await readLinks()).map(({ volunteerId }) => volunteerId),
+            ),
+          ],
+        },
+      );
+      const links = await readLinks();
+      if (closeIfEngaged && links.some(isEngaged)) {
+        const closing = await closeOpportunity(
+          manager,
+          locked,
+          links,
+          actorUserId,
         );
-        links = await readLinks();
-        if (links.some(isEngaged)) {
-          const closing = await closeOpportunity(
-            manager,
-            locked,
-            links,
-            actorUserId,
-          );
-          unlinkedVolunteerIds = closing.removedVolunteerIds;
-          return { outcome: "closed", changed: closing.changed };
-        }
+        unlinkedVolunteerIds = closing.removedVolunteerIds;
+        return { outcome: "closed", changed: closing.changed };
       }
 
       await manager.delete(Comment, {
