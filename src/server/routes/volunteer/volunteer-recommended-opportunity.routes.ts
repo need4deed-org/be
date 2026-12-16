@@ -50,7 +50,6 @@ export default function volunteerRecommendedOpportunityRoutes(
   }>(
     "/",
     {
-      config: { allowPastMatchVisibility: true },
       schema: {
         params: idParamSchema,
         querystring: recommendedOpportunitiesQuerySchema,
@@ -138,7 +137,7 @@ export default function volunteerRecommendedOpportunityRoutes(
             }
             allowedOpportunityAgentIds = [...scoped];
           } else {
-            allowedOpportunityAgentIds = access.directAgentIds;
+            allowedOpportunityAgentIds = access.matchedOpportunityAgentIds;
           }
         } else if (volunteerGroupAgentIds !== null) {
           throw new UnauthorizedError("This NGO is inactive.");

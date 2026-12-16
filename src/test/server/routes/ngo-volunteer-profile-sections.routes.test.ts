@@ -2029,6 +2029,59 @@ describe("NGO volunteer profile sections", () => {
       expect(ids).toContain(opportunities.homeSearching.id);
       expect(ids).toContain(opportunities.otherSearching.id);
     });
+
+    it("scopes non-owned matched recommendations to only the matched NGO for a multi-NGO caller without a group", async () => {
+      const multiPerson = await fastify.db.personRepository.save(
+        new Person({
+          firstName: "MultiNoGroup",
+          lastName: `Rec${suffix}`,
+          email: `multi-no-group-rec-${suffix}@test.need4deed.org`,
+        }),
+      );
+      await fastify.db.agentPersonRepository.save([
+        new AgentPerson({
+          agentId: agents.home.id,
+          personId: multiPerson.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+        new AgentPerson({
+          agentId: agents.other.id,
+          personId: multiPerson.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+      ]);
+      const multiUser = await fastify.db.userRepository.save(
+        new User({
+          email: `multi-no-group-rec-${suffix}@test.need4deed.org`,
+          password: await hashPassword(PASSWORD),
+          role: UserRole.AGENT,
+          isActive: true,
+          personId: multiPerson.id,
+        }),
+      );
+      try {
+        const multiCookie = await login(multiUser.email);
+        const res = await fastify.inject({
+          method: "GET",
+          url: `/volunteer/${volunteers.matched.id}/recommended-opportunities?limit=${RECOMMENDED_MATCHES_MAX_LIMIT}`,
+          cookies: { [accessCookieName]: multiCookie },
+        });
+        expect(res.statusCode, res.body).toBe(200);
+        const ids = (res.json().data as { id: number | string }[]).map((o) =>
+          Number(o.id),
+        );
+        expect(ids).toContain(opportunities.homeSearching.id);
+        expect(ids).not.toContain(opportunities.otherSearching.id);
+      } finally {
+        await fastify.db.agentPersonRepository.delete({
+          personId: multiPerson.id,
+        });
+        await fastify.db.userRepository.delete({ id: multiUser.id });
+        await fastify.db.personRepository.delete({ id: multiPerson.id });
+      }
+    });
   });
 
   describe("Träger and mixed NGO + Träger callers", () => {
@@ -2750,12 +2803,20 @@ describe("NGO volunteer profile sections", () => {
             )
           ).statusCode,
         ).toBe(404);
+        expect(
+          (
+            await inject(
+              "GET",
+              `/volunteer/${volunteers.otherOwned.id}/recommended-opportunities`,
+              "home",
+            )
+          ).statusCode,
+        ).toBe(404);
 
         const sectionPaths = [
           "doc",
           "communication",
           "activity-log",
-          "recommended-opportunities",
           "appreciation",
         ];
         for (const path of sectionPaths) {
