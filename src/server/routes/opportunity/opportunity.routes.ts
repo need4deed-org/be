@@ -245,8 +245,11 @@ export default async function opportunityRoutes(
     async (request, reply) => {
       const { id } = request.params;
       const deletable = await assertCanDeleteOpportunity(fastify, request, id);
-      const outcome = await deleteOpportunity(deletable, request.authUser?.id);
-      if (deletable.closeIfEngaged) {
+      const { outcome, changed } = await deleteOpportunity(
+        deletable,
+        request.authUser?.id,
+      );
+      if (deletable.closeIfEngaged && changed) {
         const { title, agent, agentId } = deletable.opportunity;
         fastify.notify.arrival(
           getAgentOpportunityRemovalNotificationText(
@@ -254,6 +257,7 @@ export default async function opportunityRoutes(
             id,
             agent?.title ?? `id:${agentId}`,
             outcome,
+            request.authUser?.id,
           ),
         );
       }

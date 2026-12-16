@@ -134,8 +134,9 @@ export function getAgentOpportunityRemovalNotificationText(
   id: number,
   agentTitle: string,
   outcome: ApiOpportunityDeleteOutcome,
+  actorUserId: number | undefined,
 ): string {
-  return `Opportunity "${title}" (id:${id}) was ${outcome} by NGO "${agentTitle}" at ${formatBerlinTimestamp()}`;
+  return `Opportunity "${title}" (id:${id}) of NGO "${agentTitle}" was ${outcome} by NGO user id:${actorUserId} at ${formatBerlinTimestamp()}`;
 }
 
 export function getMembershipRequestNotificationText(

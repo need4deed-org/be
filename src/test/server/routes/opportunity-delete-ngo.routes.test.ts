@@ -55,6 +55,7 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
   let groupedMemberCookie: string;
   let groupManagerCookie: string;
   let arrival: MockInstance;
+  let passwordHash: string;
   let matched: Volunteer;
   let pending: Volunteer;
   let past: Volunteer;
@@ -129,7 +130,7 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
     await fastify.db.userRepository.save(
       new User({
         email,
-        password: await hashPassword(PASSWORD),
+        password: passwordHash,
         role: UserRole.AGENT,
         isActive: true,
         personId: person.id,
@@ -159,6 +160,7 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
     fastify = await createServer();
     await fastify.ready();
     arrival = vi.spyOn(fastify.notify, "arrival").mockResolvedValue(undefined);
+    passwordHash = await hashPassword(PASSWORD);
 
     agent = await createAgent("Test Agent (ngo delete)");
     inactiveAgent = await createAgent("Test Inactive Agent (ngo delete)", {
@@ -232,7 +234,7 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
     expect(res.json().data).toEqual({ outcome: "deleted" });
     expect(arrival).toHaveBeenCalledWith(
       expect.stringContaining(
-        `(id:${opportunity.id}) was deleted by NGO "${agent.title}"`,
+        `(id:${opportunity.id}) of NGO "${agent.title}" was deleted by NGO user id:`,
       ),
     );
     expect(
@@ -258,7 +260,7 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
     expect(res.json().data).toEqual({ outcome: "closed" });
     expect(arrival).toHaveBeenCalledWith(
       expect.stringContaining(
-        `(id:${opportunity.id}) was closed by NGO "${agent.title}"`,
+        `(id:${opportunity.id}) of NGO "${agent.title}" was closed by NGO user id:`,
       ),
     );
     const closed = await fastify.db.opportunityRepository.findOneByOrFail({
@@ -300,11 +302,13 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
       [matched, OpportunityVolunteerStatusType.MATCHED],
     ]);
     await deleteAs(ngoCookie, opportunity.id);
+    arrival.mockClear();
 
     const res = await deleteAs(ngoCookie, opportunity.id);
 
     expect(res.statusCode).toBe(200);
     expect(res.json().data).toEqual({ outcome: "closed" });
+    expect(arrival).not.toHaveBeenCalled();
     const links = await fastify.db.opportunityVolunteerRepository.findBy({
       opportunityId: opportunity.id,
     });
@@ -375,6 +379,27 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
         })
       ).status,
     ).toBe(OpportunityStatusType.PAST);
+  });
+
+  it("keeps an inactive opportunity's status when closing it", async () => {
+    const opportunity = await createOpportunity(agent, [
+      [past, OpportunityVolunteerStatusType.PAST],
+    ]);
+    await fastify.db.opportunityRepository.update(
+      { id: opportunity.id },
+      { status: OpportunityStatusType.INACTIVE },
+    );
+
+    const res = await deleteAs(ngoCookie, opportunity.id);
+
+    expect(res.json().data).toEqual({ outcome: "closed" });
+    expect(
+      (
+        await fastify.db.opportunityRepository.findOneByOrFail({
+          id: opportunity.id,
+        })
+      ).status,
+    ).toBe(OpportunityStatusType.INACTIVE);
   });
 
   it("403s an inactive NGO deleting its own opportunity", async () => {

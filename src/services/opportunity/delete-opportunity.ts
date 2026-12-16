@@ -30,6 +30,7 @@ import {
   isStaffRole,
   resolveGroupCoordinatorScope,
 } from "../../server/utils";
+import { ONETIMER_TERMINAL_OPPORTUNITY_STATUSES } from "../../server/utils/data/onetimer-statuses";
 import { setOpportunityStatus } from "../../server/utils/data/set-opportunity-status";
 import {
   deleteMatch,
@@ -105,15 +106,20 @@ async function assertNgoCanDeleteOpportunity(
   }
 }
 
+export type OpportunityDeletion = {
+  outcome: ApiOpportunityDeleteOutcome;
+  changed: boolean;
+};
+
 export async function deleteOpportunity(
   { opportunity, closeIfEngaged }: DeletableOpportunity,
   actorUserId: number | undefined,
-): Promise<ApiOpportunityDeleteOutcome> {
+): Promise<OpportunityDeletion> {
   const { id, dealId, accompanyingId, onetimerId } = opportunity;
   let unlinkedVolunteerIds: number[] = [];
 
-  const outcome = await dataSource.manager.transaction(
-    async (manager): Promise<ApiOpportunityDeleteOutcome> => {
+  const deletion = await dataSource.manager.transaction(
+    async (manager): Promise<OpportunityDeletion> => {
       const locked = await manager.findOne(Opportunity, {
         select: { id: true, status: true, addressId: true },
         where: { id },
@@ -143,13 +149,14 @@ export async function deleteOpportunity(
         );
         links = await readLinks();
         if (links.some(isEngaged)) {
-          unlinkedVolunteerIds = await closeOpportunity(
+          const closing = await closeOpportunity(
             manager,
             locked,
             links,
             actorUserId,
           );
-          return "closed";
+          unlinkedVolunteerIds = closing.removedVolunteerIds;
+          return { outcome: "closed", changed: closing.changed };
         }
       }
 
@@ -188,7 +195,7 @@ export async function deleteOpportunity(
         });
       }
       unlinkedVolunteerIds = links.map(({ volunteerId }) => volunteerId);
-      return "deleted";
+      return { outcome: "deleted", changed: true };
     },
   );
 
@@ -197,10 +204,10 @@ export async function deleteOpportunity(
       updateVolunteerMatching(volunteerId),
     ),
   );
-  if (outcome === "closed") {
+  if (deletion.outcome === "closed" && deletion.changed) {
     await updateOpportunityMatching(id);
   }
-  return outcome;
+  return deletion;
 }
 
 async function closeOpportunity(
@@ -208,14 +215,22 @@ async function closeOpportunity(
   { id, status }: Pick<Opportunity, "id" | "status">,
   links: OpportunityVolunteer[],
   actorUserId: number | undefined,
-): Promise<number[]> {
-  await setOpportunityStatus(
-    manager,
-    id,
-    status,
-    OpportunityStatusType.PAST,
-    actorUserId,
+): Promise<{ removedVolunteerIds: number[]; changed: boolean }> {
+  const statusChanges =
+    !ONETIMER_TERMINAL_OPPORTUNITY_STATUSES.includes(status);
+  const linksChanged = links.some(
+    ({ status: linkStatus }) =>
+      linkStatus !== OpportunityVolunteerStatusType.PAST,
   );
+  if (statusChanges) {
+    await setOpportunityStatus(
+      manager,
+      id,
+      status,
+      OpportunityStatusType.PAST,
+      actorUserId,
+    );
+  }
 
   const removedVolunteerIds: number[] = [];
   for (const link of links) {
@@ -229,5 +244,5 @@ async function closeOpportunity(
       );
     }
   }
-  return removedVolunteerIds;
+  return { removedVolunteerIds, changed: statusChanges || linksChanged };
 }
