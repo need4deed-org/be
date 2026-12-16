@@ -28,7 +28,6 @@ import {
   isAgentInGroup,
   isInactive,
   isStaffRole,
-  lockOwnerAddressId,
   resolveGroupCoordinatorScope,
 } from "../../server/utils";
 import { setOpportunityStatus } from "../../server/utils/data/set-opportunity-status";
@@ -115,26 +114,43 @@ export async function deleteOpportunity(
 
   const outcome = await dataSource.manager.transaction(
     async (manager): Promise<ApiOpportunityDeleteOutcome> => {
-      const addressId = await lockOwnerAddressId(
-        { entity: Opportunity, id },
-        manager,
-      );
-      const links = await manager.find(OpportunityVolunteer, {
-        where: { opportunityId: id },
-        order: { volunteerId: "ASC", id: "ASC" },
+      const locked = await manager.findOne(Opportunity, {
+        select: { id: true, status: true, addressId: true },
+        where: { id },
+        lock: { mode: "pessimistic_write" },
       });
+      if (!locked) {
+        throw new NotFoundError(`Opportunity (id:${id}) not found.`);
+      }
+      const readLinks = () =>
+        manager.find(OpportunityVolunteer, {
+          where: { opportunityId: id },
+          order: { volunteerId: "ASC", id: "ASC" },
+        });
+      const isEngaged = ({ status }: OpportunityVolunteer) =>
+        ENGAGED_STATUSES.includes(status);
 
-      if (
-        closeIfEngaged &&
-        links.some(({ status }) => ENGAGED_STATUSES.includes(status))
-      ) {
-        unlinkedVolunteerIds = await closeOpportunity(
-          manager,
-          id,
-          links,
-          actorUserId,
+      let links = await readLinks();
+      if (closeIfEngaged && links.some(isEngaged)) {
+        await lockParents(
+          { manager, queryRunner: manager.queryRunner! },
+          {
+            opportunityIds: [],
+            volunteerIds: [
+              ...new Set(links.map(({ volunteerId }) => volunteerId)),
+            ],
+          },
         );
-        return "closed";
+        links = await readLinks();
+        if (links.some(isEngaged)) {
+          unlinkedVolunteerIds = await closeOpportunity(
+            manager,
+            locked,
+            links,
+            actorUserId,
+          );
+          return "closed";
+        }
       }
 
       await manager.delete(Comment, {
@@ -151,8 +167,8 @@ export async function deleteOpportunity(
       if (onetimerId) {
         await manager.delete(Onetimer, { id: onetimerId });
       }
-      if (addressId) {
-        await deleteAddressIfUnshared(addressId, manager);
+      if (locked.addressId) {
+        await deleteAddressIfUnshared(locked.addressId, manager);
       }
       // the cascade bypasses OpportunityVolunteerSubscriber
       for (const link of links) {
@@ -189,22 +205,17 @@ export async function deleteOpportunity(
 
 async function closeOpportunity(
   manager: EntityManager,
-  id: number,
+  { id, status }: Pick<Opportunity, "id" | "status">,
   links: OpportunityVolunteer[],
   actorUserId: number | undefined,
 ): Promise<number[]> {
-  await lockParents(
-    { manager, queryRunner: manager.queryRunner! },
-    {
-      opportunityIds: [],
-      volunteerIds: [...new Set(links.map(({ volunteerId }) => volunteerId))],
-    },
+  await setOpportunityStatus(
+    manager,
+    id,
+    status,
+    OpportunityStatusType.PAST,
+    actorUserId,
   );
-  const { status } = await manager.findOneOrFail(Opportunity, {
-    select: { id: true, status: true },
-    where: { id },
-  });
-  await setOpportunityStatus(manager, id, status, OpportunityStatusType.PAST);
 
   const removedVolunteerIds: number[] = [];
   for (const link of links) {

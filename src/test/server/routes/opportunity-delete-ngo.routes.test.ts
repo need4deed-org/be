@@ -255,6 +255,15 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
       { volunteerId: matched.id, status: OpportunityVolunteerStatusType.PAST },
       { volunteerId: past.id, status: OpportunityVolunteerStatusType.PAST },
     ]);
+    const ngoUser = await fastify.db.userRepository.findOneByOrFail({
+      email: `agent-ngo-del-own-${suffix}@test.need4deed.org`,
+    });
+    const statusChanges = await fastify.db.opportunityAuditLogRepository.findBy(
+      { opportunityId: opportunity.id, type: "status-changed" },
+    );
+    expect(statusChanges.map(({ actorUserId }) => actorUserId)).toEqual([
+      ngoUser.id,
+    ]);
     const removal = await fastify.db.volunteerAuditLogRepository.findBy({
       volunteerId: pending.id,
       type: "opportunity_status_changed",
