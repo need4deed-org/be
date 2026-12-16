@@ -77,6 +77,7 @@ export default async function volunteerDocRoutes(
   fastify.get<{ Params: { id: number } }>(
     "/",
     {
+      config: { allowPastMatchVisibility: true },
       schema: {
         params: idParamSchema,
         response: {
@@ -189,6 +190,7 @@ export default async function volunteerDocRoutes(
   fastify.get<{ Params: { id: number } }>(
     "/download",
     {
+      config: { allowPastMatchVisibility: true },
       schema: {
         params: idParamSchema,
       },

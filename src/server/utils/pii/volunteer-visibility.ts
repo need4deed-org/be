@@ -1,19 +1,6 @@
 import { FastifyRequest } from "fastify";
-import {
-  AgentEngagementStatusType,
-  AgentMembershipStatus,
-  OpportunityVolunteerStatusType,
-  UserRole,
-} from "need4deed-sdk";
-import {
-  And,
-  EntityManager,
-  Equal,
-  FindOptionsWhere,
-  In,
-  Not,
-  Raw,
-} from "typeorm";
+import { AgentMembershipStatus, UserRole } from "need4deed-sdk";
+import { And, EntityManager, Equal, FindOptionsWhere, In, Raw } from "typeorm";
 import { NotFoundError } from "../../../config";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import Person from "../../../data/entity/person.entity";
@@ -218,29 +205,9 @@ export async function isVolunteerVisibleToCaller(
   if (!volunteer) {
     return false;
   }
-  if (staffScope) {
-    return !isHiddenFromStaff(volunteer, staffScope);
-  }
-  if (isVolunteerVisible(volunteer, visibility)) {
-    return true;
-  }
-  if (
-    visibility &&
-    visibility.role === UserRole.AGENT &&
-    visibility.agentIds.size > 0
-  ) {
-    return request.server.db.opportunityVolunteerRepository.exists({
-      where: {
-        volunteerId,
-        status: OpportunityVolunteerStatusType.PAST,
-        opportunity: {
-          agentId: In([...visibility.agentIds]),
-          agent: { engagementStatus: Not(AgentEngagementStatusType.INACTIVE) },
-        },
-      },
-    });
-  }
-  return false;
+  return staffScope
+    ? !isHiddenFromStaff(volunteer, staffScope)
+    : isVolunteerVisible(volunteer, visibility);
 }
 
 export async function assertVolunteerVisible(

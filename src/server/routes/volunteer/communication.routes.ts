@@ -17,6 +17,7 @@ export default function volunteerCommunicationRoutes(
   fastify.get<{ Params: { id: string } }>(
     "/",
     {
+      config: { allowPastMatchVisibility: true },
       schema: {
         params: idParamSchema,
         response: {

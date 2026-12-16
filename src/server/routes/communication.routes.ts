@@ -105,20 +105,21 @@ export default async function communicationRoutes(
         "update",
       );
 
-      const updatedCommunication = communication.volunteerId
-        ? await fastify.db.communicationRepository.manager.transaction(
-            async (manager) => {
-              await lockLiveVolunteer(manager, communication.volunteerId!);
-              return manager.getRepository(Communication).save({
-                ...communication,
-                ...request.body,
-              });
-            },
-          )
-        : await fastify.db.communicationRepository.save({
-            ...communication,
-            ...request.body,
-          });
+      const updatedCommunication =
+        communication.volunteerId && !isStaffRole(request.authUser?.role)
+          ? await fastify.db.communicationRepository.manager.transaction(
+              async (manager) => {
+                await lockLiveVolunteer(manager, communication.volunteerId!);
+                return manager.getRepository(Communication).save({
+                  ...communication,
+                  ...request.body,
+                });
+              },
+            )
+          : await fastify.db.communicationRepository.save({
+              ...communication,
+              ...request.body,
+            });
       await markVolunteerBriefed(fastify, updatedCommunication);
 
       return reply.status(200).send({
@@ -153,7 +154,7 @@ export default async function communicationRoutes(
         "delete",
       );
 
-      if (communication.volunteerId) {
+      if (communication.volunteerId && !isStaffRole(request.authUser?.role)) {
         await fastify.db.communicationRepository.manager.transaction(
           async (manager) => {
             await lockLiveVolunteer(manager, communication.volunteerId!);

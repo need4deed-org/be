@@ -13,6 +13,7 @@ export default function volunteerAuditLogRoutes(
   fastify.get<{ Params: { id: number } }>(
     "/",
     {
+      config: { allowPastMatchVisibility: true },
       schema: {
         params: idParamSchema,
         response: {

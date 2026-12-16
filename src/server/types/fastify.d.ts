@@ -98,6 +98,9 @@ declare module "fastify" {
     ownedVolunteerScope?: OwnedVolunteerScope | null;
     groupCoordinatorScope?: GroupCoordinatorScope | null;
   }
+  interface FastifyContextConfig {
+    allowPastMatchVisibility?: boolean;
+  }
 }
 
 declare module "@fastify/jwt" {

@@ -72,7 +72,10 @@ import {
   updateOptionList,
   volunteerCommuteIdWhere,
 } from "../../utils";
-import { resolveAgentVolunteerAccess } from "../../utils/data/agent-volunteer-access";
+import {
+  hasActivePastMatch,
+  resolveAgentVolunteerAccess,
+} from "../../utils/data/agent-volunteer-access";
 import { resolveCommentReadScope } from "../../utils/data/comment-read-scope";
 import { deleteVolunteerNotes } from "../../utils/data/delete-volunteer-notes";
 import { engagementChangeDetail } from "../../utils/data/engagement-change-detail";
@@ -88,9 +91,9 @@ import {
 } from "../../utils/pii/pre-serialization";
 import {
   applyStaffVolunteerScope,
-  assertVolunteerVisible,
   isHiddenFromStaff,
   isNgoOwnedVolunteer,
+  isVolunteerVisibleToCaller,
   resolveStaffVolunteerScope,
   resolveVolunteerVisibility,
 } from "../../utils/pii/volunteer-visibility";
@@ -121,6 +124,10 @@ function isAdminOwnerChange(request: FastifyRequest): boolean {
   );
 }
 
+function allowsPastMatchVisibility(request: FastifyRequest): boolean {
+  return Boolean(request.routeOptions.config?.allowPastMatchVisibility);
+}
+
 export default async function volunteerRoutes(
   fastify: FastifyInstance,
   _options: FastifyPluginOptions,
@@ -145,7 +152,16 @@ export default async function volunteerRoutes(
       Number.isInteger(Number(id)) &&
       !isAdminOwnerChange(request)
     ) {
-      await assertVolunteerVisible(request, Number(id));
+      const volunteerId = Number(id);
+      if (
+        !(await isVolunteerVisibleToCaller(request, volunteerId)) &&
+        !(
+          allowsPastMatchVisibility(request) &&
+          (await hasActivePastMatch(request, volunteerId))
+        )
+      ) {
+        throw new NotFoundError(`Volunteer (id:${volunteerId}) not found.`);
+      }
     }
   });
 

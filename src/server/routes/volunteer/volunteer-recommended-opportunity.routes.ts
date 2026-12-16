@@ -50,6 +50,7 @@ export default function volunteerRecommendedOpportunityRoutes(
   }>(
     "/",
     {
+      config: { allowPastMatchVisibility: true },
       schema: {
         params: idParamSchema,
         querystring: recommendedOpportunitiesQuerySchema,
@@ -88,19 +89,38 @@ export default function volunteerRecommendedOpportunityRoutes(
           groupScope !== null
             ? getGroupAgentIdsForAgent(groupScope, volunteer.ownerAgentId)
             : null;
-        if (volunteerGroupAgentIds !== null) {
-          if (
-            volunteer.ownerAgentId !== null &&
-            !activeAgentIdSet.has(volunteer.ownerAgentId)
-          ) {
-            throw new UnauthorizedError("This NGO is inactive.");
-          }
-          allowedOpportunityAgentIds = volunteerGroupAgentIds.filter(
-            (agentId) => activeAgentIdSet.has(agentId),
-          );
+        const ownerInGroupAndActive =
+          volunteerGroupAgentIds !== null &&
+          volunteer.ownerAgentId !== null &&
+          activeAgentIdSet.has(volunteer.ownerAgentId);
+        if (ownerInGroupAndActive) {
+          const groupMemberAgentIds = new Set(groupScope!.groupAgentIds);
+          const outsideDirectAgentIds = access.ownsDirectly
+            ? access.directAgentIds.filter(
+                (agentId) => !groupMemberAgentIds.has(agentId),
+              )
+            : [];
+          allowedOpportunityAgentIds = [
+            ...new Set([
+              ...volunteerGroupAgentIds.filter((agentId) =>
+                activeAgentIdSet.has(agentId),
+              ),
+              ...outsideDirectAgentIds,
+              ...access.matchedOpportunityAgentIds.filter((agentId) =>
+                activeAgentIdSet.has(agentId),
+              ),
+            ]),
+          ];
         } else if (access.ownsVolunteer || access.isMatched) {
           if (access.ownsDirectly) {
-            allowedOpportunityAgentIds = access.directAgentIds;
+            allowedOpportunityAgentIds = [
+              ...new Set([
+                ...access.directAgentIds,
+                ...access.matchedOpportunityAgentIds.filter((agentId) =>
+                  activeAgentIdSet.has(agentId),
+                ),
+              ]),
+            ];
           } else if (groupScope !== null) {
             const scoped = new Set<number>();
             for (const matchedAgentId of access.matchedOpportunityAgentIds) {
@@ -120,6 +140,8 @@ export default function volunteerRecommendedOpportunityRoutes(
           } else {
             allowedOpportunityAgentIds = access.directAgentIds;
           }
+        } else if (volunteerGroupAgentIds !== null) {
+          throw new UnauthorizedError("This NGO is inactive.");
         } else {
           throw new UnauthorizedError("Permission denied");
         }

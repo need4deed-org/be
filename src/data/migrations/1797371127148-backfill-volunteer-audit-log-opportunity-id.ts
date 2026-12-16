@@ -33,12 +33,14 @@ export class BackfillVolunteerAuditLogOpportunityId1797371127148
                ON ov.volunteer_id = val_inner.volunteer_id
              JOIN "opportunity" o
                ON o.id = ov.opportunity_id
+              AND o.created_at <= val_inner.occurred_at
               AND (
                 substring(val_inner.detail FROM '(?i)opportunity "(.+)"(?: as | \\(was | \\(imported\\)| status changed|\\.)') = o.title
                 OR substring(val_inner.detail FROM '(?i)opportunity "#([0-9]+)"(?: as | \\(was | \\(imported\\)| status changed|\\.)') = o.id::text
               )
             WHERE val_inner.type = 'opportunity_status_changed'
               AND val_inner.opportunity_id IS NULL
+              AND val_inner.detail NOT LIKE 'Removed from opportunity %'
             GROUP BY val_inner.id
            HAVING COUNT(DISTINCT o.id) = 1
          ) matched

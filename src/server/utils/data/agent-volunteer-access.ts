@@ -8,6 +8,7 @@ import { In, Not } from "typeorm";
 import { NotFoundError, UnauthorizedError } from "../../../config";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
+import { resolveVolunteerVisibility } from "../pii/volunteer-visibility";
 import { isInactive } from "./assert-agent-can-create-match";
 import { getActiveAgentMemberships } from "./get-agent-memberships";
 import { getCallerAgentIds } from "./get-caller-agent-ids";
@@ -257,4 +258,27 @@ export async function assertAgentCanManageMatchHours(
   if (!MATCHED_VOLUNTEER_STATUSES.includes(match.status)) {
     throw new UnauthorizedError();
   }
+}
+
+export async function hasActivePastMatch(
+  request: FastifyRequest,
+  volunteerId: number,
+): Promise<boolean> {
+  if (request.authUser?.role !== UserRole.AGENT) {
+    return false;
+  }
+  const visibility = await resolveVolunteerVisibility(request);
+  if (!visibility || visibility.agentIds.size === 0) {
+    return false;
+  }
+  return request.server.db.opportunityVolunteerRepository.exists({
+    where: {
+      volunteerId,
+      status: OpportunityVolunteerStatusType.PAST,
+      opportunity: {
+        agentId: In([...visibility.agentIds]),
+        agent: { engagementStatus: Not(AgentEngagementStatusType.INACTIVE) },
+      },
+    },
+  });
 }

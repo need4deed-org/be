@@ -1405,6 +1405,73 @@ describe("NGO volunteer profile sections", () => {
         await fastify.db.personRepository.delete({ id: erasedPerson.id });
       }
     });
+
+    it("allows staff to PATCH and DELETE communications on an erased platform volunteer", async () => {
+      const postcode = await firstSeeded(fastify.db.postcodeRepository);
+      const erasedPerson = await fastify.db.personRepository.save(
+        new Person({ firstName: "[deleted]", lastName: null }),
+      );
+      const erasedDeal = await fastify.db.dealRepository.save(
+        new Deal({ type: DealType.VOLUNTEER, postcodeId: postcode.id }),
+      );
+      const erasedVolunteer = await fastify.db.volunteerRepository.save(
+        new Volunteer({
+          personId: erasedPerson.id,
+          dealId: erasedDeal.id,
+        }),
+      );
+      const erasedUser = await fastify.db.userRepository.save(
+        new User({
+          email: `erased-staff-temp-${suffix}@test.need4deed.org`,
+          password: await hashPassword(PASSWORD),
+          role: UserRole.VOLUNTEER,
+          isActive: false,
+          personId: erasedPerson.id,
+        }),
+      );
+      await fastify.db.userRepository.update(
+        { id: erasedUser.id },
+        { email: erasedEmailFor(erasedUser.id) },
+      );
+      const staffComm = await fastify.db.communicationRepository.save(
+        new Communication({
+          volunteerId: erasedVolunteer.id,
+          userId: userIds.coordinator,
+          contactType: ContactType.CALL,
+          contactMethod: ContactMethodType.PHONE,
+          communicationType: CommunicationType.STATUS_UPDATE,
+        }),
+      );
+      try {
+        expect(
+          (
+            await inject(
+              "PATCH",
+              `/communication/${staffComm.id}`,
+              "coordinator",
+              { contactMethod: ContactMethodType.EMAIL },
+            )
+          ).statusCode,
+        ).toBe(200);
+        expect(
+          (
+            await inject(
+              "DELETE",
+              `/communication/${staffComm.id}`,
+              "coordinator",
+            )
+          ).statusCode,
+        ).toBe(200);
+      } finally {
+        await fastify.db.communicationRepository.delete({
+          volunteerId: erasedVolunteer.id,
+        });
+        await fastify.db.volunteerRepository.delete({ id: erasedVolunteer.id });
+        await fastify.db.dealRepository.delete({ id: erasedDeal.id });
+        await fastify.db.userRepository.delete({ id: erasedUser.id });
+        await fastify.db.personRepository.delete({ id: erasedPerson.id });
+      }
+    });
   });
 
   describe("volunteer activity log", () => {
@@ -2483,10 +2550,154 @@ describe("NGO volunteer profile sections", () => {
         });
       }
     });
+
+    it("falls through to matched recommendations when a group-sibling owner is inactive and includes outside direct NGOs for active group owners", async () => {
+      const postcode = await firstSeeded(fastify.db.postcodeRepository);
+      const outsideAgent = await fastify.db.agentRepository.save(
+        new Agent({
+          title: `Outside Active NGO ${suffix}`,
+          engagementStatus: AgentEngagementStatusType.ACTIVE,
+        }),
+      );
+      const outsideDeal = await fastify.db.dealRepository.save(
+        new Deal({ type: DealType.OPPORTUNITY, postcodeId: postcode.id }),
+      );
+      const outsideOpp = await fastify.db.opportunityRepository.save(
+        new Opportunity({
+          title: `Outside Searching ${suffix}`,
+          type: OpportunityType.REGULAR,
+          status: OpportunityStatusType.SEARCHING,
+          agentId: outsideAgent.id,
+          dealId: outsideDeal.id,
+        }),
+      );
+      const dualPerson = await fastify.db.personRepository.save(
+        new Person({
+          firstName: "GroupOutside",
+          lastName: `Rec${suffix}`,
+          email: `group-outside-rec-${suffix}@test.need4deed.org`,
+        }),
+      );
+      await fastify.db.agentPersonRepository.save([
+        new AgentPerson({
+          agentId: agents.home.id,
+          personId: dualPerson.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+        new AgentPerson({
+          agentId: outsideAgent.id,
+          personId: dualPerson.id,
+          role: AgentRoleType.VOLUNTEER_COORDINATOR,
+          status: AgentMembershipStatus.ACTIVE,
+        }),
+      ]);
+      const dualUser = await fastify.db.userRepository.save(
+        new User({
+          email: `group-outside-rec-${suffix}@test.need4deed.org`,
+          password: await hashPassword(PASSWORD),
+          role: UserRole.AGENT,
+          isActive: true,
+          personId: dualPerson.id,
+        }),
+      );
+      const dualLogin = await fastify.inject({
+        method: "POST",
+        url: "/auth/login",
+        payload: { email: dualUser.email, password: PASSWORD },
+      });
+      const dualCookie = dualLogin.cookies.find(
+        (c) => c.name === accessCookieName,
+      )!.value;
+
+      await fastify.db.agentRepository.update(
+        { id: agents.dormant.id },
+        { organizationId: groupOrg!.id },
+      );
+      await fastify.db.volunteerRepository.update(
+        { id: In([volunteers.dormantOwned.id, volunteers.otherOwned.id]) },
+        { statusEngagement: VolunteerStateEngagementType.AVAILABLE },
+      );
+
+      let matchedDormant: OpportunityVolunteer | undefined;
+      try {
+        expect(
+          (
+            await inject(
+              "GET",
+              `/volunteer/${volunteers.dormantOwned.id}/recommended-opportunities?limit=10`,
+              "home",
+            )
+          ).statusCode,
+        ).toBe(403);
+
+        matchedDormant = await fastify.db.opportunityVolunteerRepository.save(
+          new OpportunityVolunteer({
+            volunteerId: volunteers.dormantOwned.id,
+            opportunityId: opportunities.homeMatch.id,
+            status: OpportunityVolunteerStatusType.MATCHED,
+          }),
+        );
+        const matchedRecRes = await inject(
+          "GET",
+          `/volunteer/${volunteers.dormantOwned.id}/recommended-opportunities?limit=${RECOMMENDED_MATCHES_MAX_LIMIT}`,
+          "home",
+        );
+        expect(matchedRecRes.statusCode, matchedRecRes.body).toBe(200);
+        const matchedRecIds = (
+          matchedRecRes.json().data as { id: number | string }[]
+        ).map((o) => Number(o.id));
+        expect(matchedRecIds).toContain(opportunities.homeSearching.id);
+
+        const directOwnerRecRes = await injectCookie(
+          "GET",
+          `/volunteer/${volunteers.owned.id}/recommended-opportunities?limit=${RECOMMENDED_MATCHES_MAX_LIMIT}`,
+          dualCookie,
+        );
+        expect(directOwnerRecRes.statusCode, directOwnerRecRes.body).toBe(200);
+        const directOwnerRecIds = (
+          directOwnerRecRes.json().data as { id: number | string }[]
+        ).map((o) => Number(o.id));
+        expect(directOwnerRecIds).toContain(opportunities.homeSearching.id);
+        expect(directOwnerRecIds).toContain(outsideOpp.id);
+
+        const siblingOwnerRecRes = await injectCookie(
+          "GET",
+          `/volunteer/${volunteers.otherOwned.id}/recommended-opportunities?limit=${RECOMMENDED_MATCHES_MAX_LIMIT}`,
+          dualCookie,
+        );
+        expect(siblingOwnerRecRes.statusCode, siblingOwnerRecRes.body).toBe(
+          200,
+        );
+        const siblingOwnerRecIds = (
+          siblingOwnerRecRes.json().data as { id: number | string }[]
+        ).map((o) => Number(o.id));
+        expect(siblingOwnerRecIds).toContain(opportunities.homeSearching.id);
+        expect(siblingOwnerRecIds).not.toContain(outsideOpp.id);
+      } finally {
+        if (matchedDormant) {
+          await fastify.db.opportunityVolunteerRepository.delete({
+            id: matchedDormant.id,
+          });
+        }
+        await fastify.db.agentRepository.update(
+          { id: agents.dormant.id },
+          { organizationId: null },
+        );
+        await fastify.db.agentPersonRepository.delete({
+          personId: dualPerson.id,
+        });
+        await fastify.db.userRepository.delete({ id: dualUser.id });
+        await fastify.db.personRepository.delete({ id: dualPerson.id });
+        await fastify.db.opportunityRepository.delete({ id: outsideOpp.id });
+        await fastify.db.dealRepository.delete({ id: outsideDeal.id });
+        await fastify.db.agentRepository.delete({ id: outsideAgent.id });
+      }
+    });
   });
 
   describe("PAST match on another NGO's owned volunteer", () => {
-    it("allows masked profile and read-only section access while blocking writes and inactive NGOs", async () => {
+    it("allows read-only section access while keeping profile, opportunity-linked, writes, and other callers at 404", async () => {
       const pastOnOtherOwned =
         await fastify.db.opportunityVolunteerRepository.save(
           new OpportunityVolunteer({
@@ -2503,27 +2714,51 @@ describe("NGO volunteer profile sections", () => {
             status: OpportunityVolunteerStatusType.PAST,
           }),
         );
+      const otherOwnedMatch =
+        await fastify.db.opportunityVolunteerRepository.save(
+          new OpportunityVolunteer({
+            volunteerId: volunteers.otherOwned.id,
+            opportunityId: opportunities.otherSearching.id,
+            status: OpportunityVolunteerStatusType.MATCHED,
+          }),
+        );
       try {
-        const profileRes = await inject(
-          "GET",
-          `/volunteer/${volunteers.otherOwned.id}`,
-          "home",
-        );
-        expect(profileRes.statusCode, profileRes.body).toBe(200);
-        expect(profileRes.json().data.person.firstName).toMatch(
-          /^[a-z]\*\*\*$/,
-        );
-        expect(profileRes.json().data.person.email).not.toBe(
-          volunteerPersons.otherOwned.email,
-        );
+        expect(
+          (
+            await inject(
+              "GET",
+              `/volunteer/${volunteers.otherOwned.id}`,
+              "home",
+            )
+          ).statusCode,
+        ).toBe(404);
+        expect(
+          (
+            await inject(
+              "GET",
+              `/volunteer/${volunteers.otherOwned.id}/opportunity-linked`,
+              "home",
+            )
+          ).statusCode,
+        ).toBe(404);
+        expect(
+          (
+            await inject(
+              "GET",
+              `/volunteer/${volunteers.otherOwned.id}/commute?opportunity=${opportunities.homeMatch.id}`,
+              "home",
+            )
+          ).statusCode,
+        ).toBe(404);
 
-        for (const path of [
+        const sectionPaths = [
           "doc",
           "communication",
           "activity-log",
           "recommended-opportunities",
           "appreciation",
-        ]) {
+        ];
+        for (const path of sectionPaths) {
           const res = await inject(
             "GET",
             `/volunteer/${volunteers.otherOwned.id}/${path}`,
@@ -2541,7 +2776,7 @@ describe("NGO volunteer profile sections", () => {
               { infoAbout: "blocked" },
             )
           ).statusCode,
-        ).toBe(403);
+        ).toBe(404);
         expect(
           (
             await inject(
@@ -2555,7 +2790,16 @@ describe("NGO volunteer profile sections", () => {
               },
             )
           ).statusCode,
-        ).toBe(403);
+        ).toBe(404);
+        expect(
+          (
+            await inject(
+              "DELETE",
+              `/volunteer/${volunteers.otherOwned.id}/doc`,
+              "home",
+            )
+          ).statusCode,
+        ).toBe(404);
 
         expect(
           (
@@ -2566,18 +2810,67 @@ describe("NGO volunteer profile sections", () => {
             )
           ).statusCode,
         ).toBe(404);
-        expect(
-          (
-            await inject(
-              "GET",
-              `/volunteer/${volunteers.otherOwned.id}/doc`,
-              "dormant",
-            )
-          ).statusCode,
-        ).toBe(404);
+        for (const path of sectionPaths) {
+          expect(
+            (
+              await inject(
+                "GET",
+                `/volunteer/${volunteers.otherOwned.id}/${path}`,
+                "dormant",
+              )
+            ).statusCode,
+            `dormant ${path}`,
+          ).toBe(404);
+          expect(
+            (
+              await inject(
+                "GET",
+                `/volunteer/${volunteers.otherOwned.id}/${path}`,
+                "coordinator",
+              )
+            ).statusCode,
+            `coordinator hidden ${path}`,
+          ).toBe(404);
+          expect(
+            (await inject("GET", `/volunteer/999999999/${path}`, "coordinator"))
+              .statusCode,
+            `coordinator missing ${path}`,
+          ).toBe(404);
+          expect(
+            (
+              await inject(
+                "GET",
+                `/volunteer/${volunteers.owned.id}/${path}`,
+                "other",
+              )
+            ).statusCode,
+            `unmatched ngo ${path}`,
+          ).toBe(404);
+        }
+        for (const path of [
+          "doc",
+          "communication",
+          "activity-log",
+          "appreciation",
+        ]) {
+          expect(
+            (
+              await inject(
+                "GET",
+                `/volunteer/${volunteers.otherOwned.id}/${path}`,
+                "volunteerOther",
+              )
+            ).statusCode,
+            `other volunteer ${path}`,
+          ).toBe(404);
+        }
       } finally {
         await fastify.db.opportunityVolunteerRepository.delete({
-          id: In([pastOnOtherOwned.id, dormantPastOnOtherOwned.id]),
+          id: In([
+            pastOnOtherOwned.id,
+            dormantPastOnOtherOwned.id,
+            otherOwnedMatch.id,
+          ]),
         });
       }
     });
