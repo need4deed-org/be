@@ -1,5 +1,6 @@
 import {
   OpportunityVolunteerStatusType,
+  UserRole,
   VolunteerStateEngagementType,
 } from "need4deed-sdk";
 import { QueryRunner } from "typeorm";
@@ -7,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { dataSource } from "../../../data/data-source";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
+import User from "../../../data/entity/user.entity";
 import VolunteerAuditLog from "../../../data/entity/volunteer/volunteer-audit-log.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { ApplyDecemberMatchStatuses1797415160234 } from "../../../data/migrations/1797415160234-apply-december-match-statuses";
@@ -25,6 +27,8 @@ describe("applyDatedMatchChanges", () => {
   let volunteer: Volunteer;
   let returning: Volunteer;
   let leaving: Volunteer;
+  let away: Volunteer;
+  let erased: Volunteer;
   let toPast: Opportunity;
   let toMatched: Opportunity;
   let newLink: Opportunity;
@@ -33,6 +37,9 @@ describe("applyDatedMatchChanges", () => {
   let mismatched: Opportunity;
   let backToActive: Opportunity;
   let activeToPast: Opportunity;
+  let alreadyActive: Opportunity;
+  let awayActive: Opportunity;
+  let erasedNew: Opportunity;
   let auditLogsBefore: number;
   let result: { created: number; changed: number; skipped: string[] };
 
@@ -61,6 +68,18 @@ describe("applyDatedMatchChanges", () => {
       statusEngagement: VolunteerStateEngagementType.AVAILABLE,
     });
     leaving = await createVolunteer(manager);
+    away = await createVolunteer(manager);
+    erased = await createVolunteer(manager);
+    await manager.save(
+      new User({
+        email: `december-erased-${suffix}@example.org`,
+        password: "x",
+        role: UserRole.VOLUNTEER,
+        personId: erased.personId,
+        isActive: false,
+        deactivatedAt: new Date(),
+      }),
+    );
     const opportunity = (name: string) =>
       createOpportunity(manager, `December ${name} ${suffix}`);
     toPast = await opportunity("past");
@@ -71,6 +90,9 @@ describe("applyDatedMatchChanges", () => {
     mismatched = await opportunity("mismatch");
     backToActive = await opportunity("back to active");
     activeToPast = await opportunity("active to past");
+    alreadyActive = await opportunity("already active");
+    awayActive = await opportunity("away active");
+    erasedNew = await opportunity("erased new");
 
     const links: [Volunteer, Opportunity, OpportunityVolunteerStatusType][] = [
       [volunteer, toPast, PENDING],
@@ -80,6 +102,8 @@ describe("applyDatedMatchChanges", () => {
       [volunteer, mismatched, MATCHED],
       [returning, backToActive, PAST],
       [leaving, activeToPast, ACTIVE],
+      [volunteer, alreadyActive, ACTIVE],
+      [away, awayActive, ACTIVE],
     ];
     for (const [v, o, status] of links) {
       await manager.save(
@@ -90,6 +114,9 @@ describe("applyDatedMatchChanges", () => {
         }),
       );
     }
+    await manager.update(Volunteer, away.id, {
+      statusEngagement: VolunteerStateEngagementType.TEMP_UNAVAILABLE,
+    });
     auditLogsBefore = await countAuditLogs();
 
     const changes: DatedMatchChange[] = [
@@ -102,6 +129,9 @@ describe("applyDatedMatchChanges", () => {
       [volunteer.id, 0, PENDING, PAST, null, "2025-01-01"],
       [returning.id, backToActive.id, PAST, ACTIVE, null, "2025-01-21"],
       [leaving.id, activeToPast.id, ACTIVE, PAST, null, "2026-08-10"],
+      [volunteer.id, alreadyActive.id, null, MATCHED, "2025-03-18", null],
+      [away.id, awayActive.id, ACTIVE, ACTIVE, null, "2025-06-01"],
+      [erased.id, erasedNew.id, null, MATCHED, "2026-09-18", null],
     ];
     result = await applyDatedMatchChanges(queryRunner, changes);
   });
@@ -147,14 +177,39 @@ describe("applyDatedMatchChanges", () => {
 
   it("skips rows whose status doesn't match, and missing rows", async () => {
     expect((await link(volunteer, mismatched)).status).toBe(MATCHED);
-    expect(result.changed).toBe(6);
+    expect(result.changed).toBe(7);
     expect(result.skipped).toEqual(
       expect.arrayContaining([
         `${volunteer.id}/${mismatched.id}:${MATCHED}`,
         `${volunteer.id}/0:missing`,
+        `${volunteer.id}/${alreadyActive.id}:${ACTIVE}`,
+        `${erased.id}/${erasedNew.id}:deactivated`,
       ]),
     );
-    expect(result.skipped).toHaveLength(2);
+    expect(result.skipped).toHaveLength(4);
+  });
+
+  it("leaves a link that moved on since the list was made", async () => {
+    const row = await link(volunteer, alreadyActive);
+    expect(row.status).toBe(ACTIVE);
+  });
+
+  it("does not create links for deactivated volunteers", async () => {
+    expect(
+      await queryRunner.manager.findOneBy(OpportunityVolunteer, {
+        volunteerId: erased.id,
+        opportunityId: erasedNew.id,
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps a hand-set engagement when the row only fixes a date", async () => {
+    const updated = await queryRunner.manager.findOneByOrFail(Volunteer, {
+      id: away.id,
+    });
+    expect(updated.statusEngagement).toBe(
+      VolunteerStateEngagementType.TEMP_UNAVAILABLE,
+    );
   });
 
   it("makes a volunteer with a new active match Active", async () => {

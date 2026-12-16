@@ -15,6 +15,7 @@ export async function syncVolunteerEngagement(
   manager: EntityManager,
   volunteerId: number,
   mode: "follow" | "release" = "follow",
+  { log = true }: { log?: boolean } = {},
 ): Promise<void> {
   const hasActiveMatch = await manager.exists(OpportunityVolunteer, {
     where: { volunteerId, status: OpportunityVolunteerStatusType.ACTIVE },
@@ -40,6 +41,7 @@ export async function syncVolunteerEngagement(
       },
     );
     if (
+      log &&
       previous &&
       previous.statusEngagement !== VolunteerStateEngagementType.ACTIVE
     ) {
@@ -62,7 +64,7 @@ export async function syncVolunteerEngagement(
     { id: volunteerId, statusEngagement: VolunteerStateEngagementType.ACTIVE },
     { statusEngagement: VolunteerStateEngagementType.AVAILABLE },
   );
-  if (affected) {
+  if (log && affected) {
     await logEngagementChange(
       manager,
       volunteerId,

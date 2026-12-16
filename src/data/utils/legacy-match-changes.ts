@@ -1,10 +1,7 @@
-import {
-  OpportunityVolunteerStatusType,
-  VolunteerStateEngagementType,
-} from "need4deed-sdk";
+import { OpportunityVolunteerStatusType } from "need4deed-sdk";
 import { QueryRunner } from "typeorm";
 import { isVolunteerDeactivated } from "../../server/utils/data/is-volunteer-deactivated";
-import { hasRecentOnetimerMatch } from "../../server/utils/data/onetimer-active-period";
+import { syncVolunteerEngagement } from "../../server/utils/data/sync-volunteer-engagement";
 
 export type LegacyMatchChange = [
   volunteerId: number,
@@ -164,8 +161,20 @@ export async function applyDatedMatchChanges(
   queryRunner: QueryRunner,
   changes: DatedMatchChange[],
 ): Promise<{ created: number; changed: number; skipped: string[] }> {
+  const { manager } = queryRunner;
+  const volunteerIds = [
+    ...new Set(changes.map(([volunteerId]) => volunteerId)),
+  ];
+  const deactivated = new Set<number>();
+  for (const volunteerId of volunteerIds) {
+    if (await isVolunteerDeactivated(manager, volunteerId)) {
+      deactivated.add(volunteerId);
+    }
+  }
+  const live = changes.filter(([volunteerId]) => !deactivated.has(volunteerId));
+
   const recordset = JSON.stringify(
-    changes.map(
+    live.map(
       ([volunteerId, opportunityId, from, to, matchedOn, changedOn]) => ({
         volunteerId,
         opportunityId,
@@ -192,30 +201,42 @@ export async function applyDatedMatchChanges(
     [recordset],
   );
 
-  const [updated]: [ChangedRow[], number] = await queryRunner.query(
-    `WITH target AS (
-       SELECT ov.id, c."to", c."matchedOn" + time '12:00' AS matched_on,
+  const updated: (ChangedRow & { previous: string })[] =
+    await queryRunner.query(
+      `WITH target AS (
+       SELECT ov.id, ov.status::text AS previous, c."to",
+              c."matchedOn" + time '12:00' AS matched_on,
               COALESCE(COALESCE(c."changedOn", c."matchedOn") + time '12:00',
                        GREATEST(o.created_at, v.created_at)) AS changed_on
          FROM ${DATED_CHANGES_RECORDSET}
          JOIN opportunity_volunteer ov
            ON ov.volunteer_id = c."volunteerId" AND ov.opportunity_id = c."opportunityId"
-          AND (c."from" IS NULL OR ov.status::text = c."from")
+          AND ov.status::text = COALESCE(c."from", $3)
          JOIN opportunity o ON o.id = ov.opportunity_id
          JOIN volunteer v ON v.id = ov.volunteer_id
         WHERE NOT (ov.id = ANY($2::int[]))
+     ),
+     changed AS (
+       UPDATE opportunity_volunteer ov
+          SET status = target."to"::opportunity_volunteer_status_enum,
+              created_at = COALESCE(target.matched_on, LEAST(ov.created_at, target.changed_on)),
+              updated_at = target.changed_on
+         FROM target
+        WHERE ov.id = target.id
+    RETURNING ov.id
      )
-     UPDATE opportunity_volunteer ov
-        SET status = target."to"::opportunity_volunteer_status_enum,
-            created_at = COALESCE(target.matched_on, LEAST(ov.created_at, target.changed_on)),
-            updated_at = target.changed_on
-       FROM target
-      WHERE ov.id = target.id
-  RETURNING ov.volunteer_id AS "volunteerId", ov.opportunity_id AS "opportunityId"`,
-    [recordset, inserted.map(({ id }) => id)],
-  );
+     SELECT ov.volunteer_id AS "volunteerId", ov.opportunity_id AS "opportunityId", target.previous
+       FROM changed
+       JOIN target ON target.id = changed.id
+       JOIN opportunity_volunteer ov ON ov.id = changed.id`,
+      [
+        recordset,
+        inserted.map(({ id }) => id),
+        OpportunityVolunteerStatusType.PENDING,
+      ],
+    );
 
-  const touched = [...inserted, ...updated];
+  const touched: ChangedRow[] = [...inserted, ...updated];
   const touchedPairs = touched.map(
     ({ volunteerId, opportunityId }) => `${volunteerId}/${opportunityId}`,
   );
@@ -234,60 +255,41 @@ export async function applyDatedMatchChanges(
     touched.map(({ opportunityId }) => opportunityId),
   );
 
-  const touchedSet = new Set(touchedPairs);
   const ACTIVE = OpportunityVolunteerStatusType.ACTIVE;
-  await syncEngagementWithoutLog(queryRunner, [
-    ...new Set(
-      changes
-        .filter(
-          ([volunteerId, opportunityId, from, to]) =>
-            touchedSet.has(`${volunteerId}/${opportunityId}`) &&
-            (from === ACTIVE || to === ACTIVE),
+  const transitions = [
+    ...inserted.map((row) => ({ ...row, previous: null })),
+    ...updated,
+  ].map(({ volunteerId, opportunityId, previous }) => ({
+    volunteerId,
+    previous,
+    next: live.find(([v, o]) => v === volunteerId && o === opportunityId)?.[3],
+  }));
+  for (const mode of ["follow", "release"] as const) {
+    const ids = new Set(
+      transitions
+        .filter(({ previous, next }) =>
+          mode === "follow"
+            ? next === ACTIVE && previous !== ACTIVE
+            : previous === ACTIVE && next !== ACTIVE,
         )
-        .map(([volunteerId]) => volunteerId),
-    ),
-  ]);
+        .map(({ volunteerId }) => volunteerId),
+    );
+    for (const volunteerId of ids) {
+      await syncVolunteerEngagement(manager, volunteerId, mode, { log: false });
+    }
+  }
 
   return {
     created: inserted.length,
     changed: updated.length,
-    skipped: skippedRows.map(
-      ({ volunteerId, opportunityId, status }) =>
-        `${volunteerId}/${opportunityId}:${status ?? "missing"}`,
-    ),
+    skipped: [
+      ...changes
+        .filter(([volunteerId]) => deactivated.has(volunteerId))
+        .map(([v, o]) => `${v}/${o}:deactivated`),
+      ...skippedRows.map(
+        ({ volunteerId, opportunityId, status, to }) =>
+          `${volunteerId}/${opportunityId}:${status === null ? "missing" : status === to ? "already-done" : status}`,
+      ),
+    ],
   };
-}
-
-// Same outcome as syncVolunteerEngagement, without the activity-log entry.
-async function syncEngagementWithoutLog(
-  queryRunner: QueryRunner,
-  volunteerIds: number[],
-): Promise<void> {
-  const { manager } = queryRunner;
-  for (const volunteerId of volunteerIds) {
-    const [{ hasActive }]: { hasActive: boolean }[] = await queryRunner.query(
-      `SELECT EXISTS (
-         SELECT 1 FROM opportunity_volunteer
-          WHERE volunteer_id = $1 AND status = $2
-       ) AS "hasActive"`,
-      [volunteerId, OpportunityVolunteerStatusType.ACTIVE],
-    );
-    if (hasActive) {
-      if (!(await isVolunteerDeactivated(manager, volunteerId))) {
-        await queryRunner.query(
-          `UPDATE volunteer SET status_engagement = $2, date_return = NULL WHERE id = $1`,
-          [volunteerId, VolunteerStateEngagementType.ACTIVE],
-        );
-      }
-    } else if (!(await hasRecentOnetimerMatch(manager, volunteerId))) {
-      await queryRunner.query(
-        `UPDATE volunteer SET status_engagement = $3 WHERE id = $1 AND status_engagement = $2`,
-        [
-          volunteerId,
-          VolunteerStateEngagementType.ACTIVE,
-          VolunteerStateEngagementType.AVAILABLE,
-        ],
-      );
-    }
-  }
 }
