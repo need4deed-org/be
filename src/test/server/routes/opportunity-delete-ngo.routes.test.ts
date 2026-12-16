@@ -1,6 +1,7 @@
 import { FastifyInstance } from "fastify";
 import {
   AgentEngagementStatusType,
+  AgentRoleType,
   OpportunityStatusType,
   OpportunityType,
   OpportunityVolunteerStatusType,
@@ -13,12 +14,14 @@ import AgentPerson from "../../../data/entity/m2m/agent-person";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
+import Organization from "../../../data/entity/organization.entity";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
 import { hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
+import { createVolunteerGroup } from "../../../server/utils/data/volunteer-group";
 import { randomNumericSuffix } from "../../random";
 import { firstSeeded } from "../../seeded";
 
@@ -33,20 +36,30 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
   const volunteerIds: number[] = [];
   const opportunityIds: number[] = [];
 
+  let organization: Organization;
+  let groupId: number;
   let agent: Agent;
   let inactiveAgent: Agent;
+  let groupedAgent: Agent;
+  let peerAgent: Agent;
   let ngoCookie: string;
   let inactiveNgoCookie: string;
+  let groupedMemberCookie: string;
+  let groupManagerCookie: string;
   let matched: Volunteer;
   let pending: Volunteer;
   let past: Volunteer;
 
   const createAgent = async (
     title: string,
-    engagementStatus?: AgentEngagementStatusType,
+    { engagementStatus, organizationId }: Partial<Agent> = {},
   ) => {
     const saved = await fastify.db.agentRepository.save(
-      new Agent({ title: `${title} ${suffix}`, engagementStatus }),
+      new Agent({
+        title: `${title} ${suffix}`,
+        engagementStatus,
+        organizationId,
+      }),
     );
     agentIds.push(saved.id);
     return saved;
@@ -94,7 +107,11 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
     return saved;
   };
 
-  const createNgoLogin = async (owner: Agent, label: string) => {
+  const createNgoLogin = async (
+    owner: Agent,
+    label: string,
+    role?: AgentRoleType,
+  ) => {
     const person = await fastify.db.personRepository.save(
       new Person({ firstName: "Test", lastName: "Agent" }),
     );
@@ -110,7 +127,7 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
       }),
     );
     await fastify.db.agentPersonRepository.save(
-      new AgentPerson({ agentId: owner.id, personId: person.id }),
+      new AgentPerson({ agentId: owner.id, personId: person.id, role }),
     );
     const res = await fastify.inject({
       method: "POST",
@@ -134,12 +151,33 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
     await fastify.ready();
 
     agent = await createAgent("Test Agent (ngo delete)");
-    inactiveAgent = await createAgent(
-      "Test Inactive Agent (ngo delete)",
-      AgentEngagementStatusType.INACTIVE,
+    inactiveAgent = await createAgent("Test Inactive Agent (ngo delete)", {
+      engagementStatus: AgentEngagementStatusType.INACTIVE,
+    });
+    organization = await fastify.db.organizationRepository.save(
+      new Organization({ title: `Test Träger (ngo delete) ${suffix}` }),
     );
+    groupedAgent = await createAgent("Test Grouped Agent (ngo delete)", {
+      organizationId: organization.id,
+    });
+    peerAgent = await createAgent("Test Peer Agent (ngo delete)", {
+      organizationId: organization.id,
+    });
+    ({ id: groupId } = await createVolunteerGroup(
+      fastify.db.volunteerGroupRepository.manager,
+      {
+        title: `Test Group (ngo delete) ${suffix}`,
+        organizationId: organization.id,
+      },
+    ));
     ngoCookie = await createNgoLogin(agent, "own");
     inactiveNgoCookie = await createNgoLogin(inactiveAgent, "inactive");
+    groupedMemberCookie = await createNgoLogin(groupedAgent, "grouped");
+    groupManagerCookie = await createNgoLogin(
+      groupedAgent,
+      "manager",
+      AgentRoleType.MANAGER,
+    );
     matched = await createVolunteer();
     pending = await createVolunteer();
     past = await createVolunteer();
@@ -165,9 +203,11 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
       await fastify.db.userRepository.delete({ personId: id });
       await fastify.db.personRepository.delete({ id });
     }
+    await fastify.db.volunteerGroupRepository.delete({ id: groupId });
     for (const id of agentIds) {
       await fastify.db.agentRepository.delete({ id });
     }
+    await fastify.db.organizationRepository.delete({ id: organization.id });
     await fastify.close();
   });
 
@@ -215,6 +255,79 @@ describe("DELETE /opportunity/:id by an NGO member", () => {
       { volunteerId: matched.id, status: OpportunityVolunteerStatusType.PAST },
       { volunteerId: past.id, status: OpportunityVolunteerStatusType.PAST },
     ]);
+    const removal = await fastify.db.volunteerAuditLogRepository.findBy({
+      volunteerId: pending.id,
+      type: "opportunity_status_changed",
+    });
+    expect(
+      removal.some(({ detail }) =>
+        detail.startsWith(`Removed from opportunity "${opportunity.title}"`),
+      ),
+    ).toBe(true);
+  });
+
+  it("answers closed again for an already closed opportunity and changes nothing", async () => {
+    const opportunity = await createOpportunity(agent, [
+      [matched, OpportunityVolunteerStatusType.MATCHED],
+    ]);
+    await deleteAs(ngoCookie, opportunity.id);
+
+    const res = await deleteAs(ngoCookie, opportunity.id);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data).toEqual({ outcome: "closed" });
+    const links = await fastify.db.opportunityVolunteerRepository.findBy({
+      opportunityId: opportunity.id,
+    });
+    expect(links.map(({ status }) => status)).toEqual([
+      OpportunityVolunteerStatusType.PAST,
+    ]);
+  });
+
+  it("lets a plain member of a grouped NGO close its own opportunity", async () => {
+    const opportunity = await createOpportunity(groupedAgent, [
+      [matched, OpportunityVolunteerStatusType.ACTIVE],
+    ]);
+
+    const res = await deleteAs(groupedMemberCookie, opportunity.id);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data).toEqual({ outcome: "closed" });
+  });
+
+  it("403s a plain member of a grouped NGO on a peer NGO's opportunity", async () => {
+    const opportunity = await createOpportunity(peerAgent);
+
+    const res = await deleteAs(groupedMemberCookie, opportunity.id);
+
+    expect(res.statusCode).toBe(403);
+  });
+
+  it("closes, not deletes, a matched opportunity of an NGO a group manager manages", async () => {
+    const opportunity = await createOpportunity(peerAgent, [
+      [matched, OpportunityVolunteerStatusType.MATCHED],
+    ]);
+
+    const res = await deleteAs(groupManagerCookie, opportunity.id);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data).toEqual({ outcome: "closed" });
+    expect(
+      (
+        await fastify.db.opportunityRepository.findOneByOrFail({
+          id: opportunity.id,
+        })
+      ).status,
+    ).toBe(OpportunityStatusType.PAST);
+  });
+
+  it("lets a group manager delete an unmatched opportunity of a managed NGO", async () => {
+    const opportunity = await createOpportunity(peerAgent);
+
+    const res = await deleteAs(groupManagerCookie, opportunity.id);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data).toEqual({ outcome: "deleted" });
   });
 
   it("closes its own opportunity whose volunteers are all past", async () => {

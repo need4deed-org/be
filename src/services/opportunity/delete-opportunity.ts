@@ -18,11 +18,12 @@ import Opportunity from "../../data/entity/opportunity/opportunity.entity";
 import { lockParents } from "../../data/subscribers/opportunity-volunteer.subscriber";
 import {
   logMatchChangeSafely,
+  updateOpportunityMatching,
   updateVolunteerMatching,
 } from "../../data/utils";
 import {
-  assertAgentOwnsOpportunity,
   deleteAddressIfUnshared,
+  getCallerAgentIds,
   isAgentAdminInGroupScope,
   isAgentInGroup,
   isInactive,
@@ -31,7 +32,10 @@ import {
   resolveGroupCoordinatorScope,
 } from "../../server/utils";
 import { setOpportunityStatus } from "../../server/utils/data/set-opportunity-status";
-import { syncEngagementForMatchChange } from "../../server/utils/data/sync-volunteer-engagement";
+import {
+  deleteMatch,
+  syncEngagementForMatchChange,
+} from "../../server/utils/data/sync-volunteer-engagement";
 
 const ENGAGED_STATUSES = [
   OpportunityVolunteerStatusType.MATCHED,
@@ -50,14 +54,7 @@ export async function assertCanDeleteOpportunity(
   id: number,
 ): Promise<DeletableOpportunity> {
   const isStaff = isStaffRole(request.authUser?.role);
-  const groupScope = isStaff
-    ? null
-    : await resolveGroupCoordinatorScope(request);
-  const isNgoMember =
-    !isStaff &&
-    groupScope === null &&
-    request.authUser?.role === UserRole.AGENT;
-  if (!isStaff && groupScope === null && !isNgoMember) {
+  if (!isStaff && request.authUser?.role !== UserRole.AGENT) {
     throw new UnauthorizedError("Permission denied");
   }
 
@@ -79,29 +76,34 @@ export async function assertCanDeleteOpportunity(
   if (!opportunity) {
     throw new NotFoundError(`Opportunity (id:${id}) not found.`);
   }
-  if (groupScope !== null) {
-    if (!isAgentInGroup(groupScope, opportunity.agentId)) {
-      if (
-        opportunity.agentId !== null &&
-        opportunity.agentId !== undefined &&
-        groupScope.ownAgentIds.includes(opportunity.agentId)
-      ) {
-        throw new UnauthorizedError("Permission denied");
-      }
-      throw new NotFoundError(`Opportunity (id:${id}) not found.`);
-    }
-    if (!isAgentAdminInGroupScope(groupScope, opportunity.agentId)) {
-      throw new UnauthorizedError("Permission denied");
-    }
-  }
-  if (isNgoMember) {
-    await assertAgentOwnsOpportunity(request, id, opportunity.agentId);
-  }
-  if (!isStaff && isInactive(opportunity.agent)) {
-    throw new UnauthorizedError("This NGO is inactive.");
+  if (!isStaff) {
+    await assertNgoCanDeleteOpportunity(request, opportunity);
   }
 
-  return { opportunity, closeIfEngaged: isNgoMember };
+  return { opportunity, closeIfEngaged: !isStaff };
+}
+
+async function assertNgoCanDeleteOpportunity(
+  request: FastifyRequest,
+  { id, agentId, agent }: Opportunity,
+): Promise<void> {
+  const groupScope = await resolveGroupCoordinatorScope(request);
+  const ownAgentIds =
+    groupScope?.ownAgentIds ??
+    (await getCallerAgentIds(request, request.authUser?.personId));
+  const isOwn = !!agentId && ownAgentIds.includes(agentId);
+  const isManaged =
+    groupScope !== null && isAgentAdminInGroupScope(groupScope, agentId);
+
+  if (!isOwn && !isManaged) {
+    if (groupScope !== null && isAgentInGroup(groupScope, agentId)) {
+      throw new UnauthorizedError("Permission denied");
+    }
+    throw new NotFoundError(`Opportunity (id:${id}) not found.`);
+  }
+  if (isInactive(agent)) {
+    throw new UnauthorizedError("This NGO is inactive.");
+  }
 }
 
 export async function deleteOpportunity(
@@ -109,7 +111,7 @@ export async function deleteOpportunity(
   actorUserId: number | undefined,
 ): Promise<ApiOpportunityDeleteOutcome> {
   const { id, dealId, accompanyingId, onetimerId } = opportunity;
-  let deletedLinks: OpportunityVolunteer[] = [];
+  let unlinkedVolunteerIds: number[] = [];
 
   const outcome = await dataSource.manager.transaction(
     async (manager): Promise<ApiOpportunityDeleteOutcome> => {
@@ -126,7 +128,12 @@ export async function deleteOpportunity(
         closeIfEngaged &&
         links.some(({ status }) => ENGAGED_STATUSES.includes(status))
       ) {
-        await closeOpportunity(manager, id, links, actorUserId);
+        unlinkedVolunteerIds = await closeOpportunity(
+          manager,
+          id,
+          links,
+          actorUserId,
+        );
         return "closed";
       }
 
@@ -164,14 +171,19 @@ export async function deleteOpportunity(
           skipOpportunityLog: true,
         });
       }
-      deletedLinks = links;
+      unlinkedVolunteerIds = links.map(({ volunteerId }) => volunteerId);
       return "deleted";
     },
   );
 
   await Promise.all(
-    deletedLinks.map(({ volunteerId }) => updateVolunteerMatching(volunteerId)),
+    unlinkedVolunteerIds.map((volunteerId) =>
+      updateVolunteerMatching(volunteerId),
+    ),
   );
+  if (outcome === "closed") {
+    await updateOpportunityMatching(id);
+  }
   return outcome;
 }
 
@@ -180,7 +192,7 @@ async function closeOpportunity(
   id: number,
   links: OpportunityVolunteer[],
   actorUserId: number | undefined,
-): Promise<void> {
+): Promise<number[]> {
   await lockParents(
     { manager, queryRunner: manager.queryRunner! },
     {
@@ -194,15 +206,17 @@ async function closeOpportunity(
   });
   await setOpportunityStatus(manager, id, status, OpportunityStatusType.PAST);
 
-  const options = { data: { actorUserId } };
+  const removedVolunteerIds: number[] = [];
   for (const link of links) {
     if (link.status === OpportunityVolunteerStatusType.PENDING) {
-      await manager.remove(link, options);
+      await deleteMatch(manager, link, actorUserId);
+      removedVolunteerIds.push(link.volunteerId);
     } else if (link.status !== OpportunityVolunteerStatusType.PAST) {
       await manager.save(
         Object.assign(link, { status: OpportunityVolunteerStatusType.PAST }),
-        options,
+        { data: { actorUserId } },
       );
     }
   }
+  return removedVolunteerIds;
 }
