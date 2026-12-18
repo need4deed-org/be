@@ -767,6 +767,7 @@ describe("DELETE /opportunity/:id", () => {
   let fastify: FastifyInstance;
 
   let agent: Agent;
+  let otherAgent: Agent;
   let volunteer: Volunteer;
   let opportunity: Opportunity;
   let deal: Deal;
@@ -776,8 +777,10 @@ describe("DELETE /opportunity/:id", () => {
   let comment: Comment;
   let agentPerson: Person;
   let coordinatorPerson: Person;
+  let volunteerLoginPerson: Person;
   let agentCookie: string;
   let coordinatorCookie: string;
+  let volunteerCookie: string;
 
   beforeAll(async () => {
     fastify = await createServer();
@@ -788,6 +791,9 @@ describe("DELETE /opportunity/:id", () => {
 
     agent = await fastify.db.agentRepository.save(
       new Agent({ title: `Test Agent (delete) ${suffix}` }),
+    );
+    otherAgent = await fastify.db.agentRepository.save(
+      new Agent({ title: `Test Other Agent (delete) ${suffix}` }),
     );
     deal = await fastify.db.dealRepository.save(
       new Deal({ type: DealType.OPPORTUNITY, postcodeId: postcode.id }),
@@ -874,7 +880,19 @@ describe("DELETE /opportunity/:id", () => {
       }),
     );
     await fastify.db.agentPersonRepository.save(
-      new AgentPerson({ agentId: agent.id, personId: agentPerson.id }),
+      new AgentPerson({ agentId: otherAgent.id, personId: agentPerson.id }),
+    );
+    volunteerLoginPerson = await fastify.db.personRepository.save(
+      new Person({ firstName: "Test", lastName: "Volunteer Login" }),
+    );
+    await fastify.db.userRepository.save(
+      new User({
+        email: `volunteer-del-${suffix}@test.need4deed.org`,
+        password: pwHash,
+        role: UserRole.VOLUNTEER,
+        isActive: true,
+        personId: volunteerLoginPerson.id,
+      }),
     );
 
     const login = async (email: string): Promise<string> => {
@@ -890,18 +908,24 @@ describe("DELETE /opportunity/:id", () => {
     coordinatorCookie = await login(
       `coordinator-del-${suffix}@test.need4deed.org`,
     );
+    volunteerCookie = await login(`volunteer-del-${suffix}@test.need4deed.org`);
   });
 
   afterAll(async () => {
     await fastify.db.agentPersonRepository.delete({
-      agentId: agent.id,
+      agentId: otherAgent.id,
       personId: agentPerson.id,
     });
     await fastify.db.userRepository.delete({ personId: agentPerson.id });
     await fastify.db.userRepository.delete({ personId: coordinatorPerson.id });
     await fastify.db.personRepository.delete({ id: agentPerson.id });
     await fastify.db.personRepository.delete({ id: coordinatorPerson.id });
+    await fastify.db.userRepository.delete({
+      personId: volunteerLoginPerson.id,
+    });
+    await fastify.db.personRepository.delete({ id: volunteerLoginPerson.id });
     await fastify.db.agentRepository.delete({ id: agent.id });
+    await fastify.db.agentRepository.delete({ id: otherAgent.id });
     // opportunity/deal/accompanying/comment/opportunityVolunteer/volunteer are
     // deleted by the DELETE /opportunity/:id call itself in the tests below;
     // these are best-effort in case a test fails before reaching that point.
@@ -917,11 +941,23 @@ describe("DELETE /opportunity/:id", () => {
     await fastify.close();
   });
 
-  it("403s when a non-coordinator tries to delete an opportunity", async () => {
+  it("403s when an NGO user deletes another NGO's opportunity", async () => {
     const res = await fastify.inject({
       method: "DELETE",
       url: `/opportunity/${opportunity.id}`,
       cookies: { [accessCookieName]: agentCookie },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(
+      await fastify.db.opportunityRepository.findOneBy({ id: opportunity.id }),
+    ).not.toBeNull();
+  });
+
+  it("403s a volunteer login", async () => {
+    const res = await fastify.inject({
+      method: "DELETE",
+      url: `/opportunity/${opportunity.id}`,
+      cookies: { [accessCookieName]: volunteerCookie },
     });
     expect(res.statusCode).toBe(403);
   });
@@ -942,6 +978,7 @@ describe("DELETE /opportunity/:id", () => {
       cookies: { [accessCookieName]: coordinatorCookie },
     });
     expect(res.statusCode).toBe(200);
+    expect(res.json().data).toEqual({ outcome: "deleted" });
 
     expect(
       await fastify.db.opportunityRepository.findOneBy({ id: opportunity.id }),

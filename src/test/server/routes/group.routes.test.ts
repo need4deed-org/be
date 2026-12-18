@@ -1124,17 +1124,13 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
           })
         ).statusCode,
       ).toBe(403);
-      // Cannot PATCH independent agent B's volunteer or DELETE B's opportunity via group powers
+      // Cannot PATCH independent agent B's volunteer via group powers
       expect(
         (
           await inject("PATCH", `/volunteer/${outsideVol.id}`, dualCookie, {
             infoAbout: "Should not edit independent NGO volunteer",
           })
         ).statusCode,
-      ).toBe(403);
-      expect(
-        (await inject("DELETE", `/opportunity/${outsideOpp.id}`, dualCookie))
-          .statusCode,
       ).toBe(403);
       // Cannot move a group opportunity out to independent agent B
       expect(
