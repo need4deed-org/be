@@ -941,13 +941,13 @@ describe("DELETE /opportunity/:id", () => {
     await fastify.close();
   });
 
-  it("404s when an NGO user deletes another NGO's opportunity", async () => {
+  it("403s when an NGO user deletes another NGO's opportunity", async () => {
     const res = await fastify.inject({
       method: "DELETE",
       url: `/opportunity/${opportunity.id}`,
       cookies: { [accessCookieName]: agentCookie },
     });
-    expect(res.statusCode).toBe(404);
+    expect(res.statusCode).toBe(403);
     expect(
       await fastify.db.opportunityRepository.findOneBy({ id: opportunity.id }),
     ).not.toBeNull();

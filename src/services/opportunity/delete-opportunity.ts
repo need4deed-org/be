@@ -25,7 +25,6 @@ import {
   deleteAddressIfUnshared,
   getCallerAgentIds,
   isAgentAdminInGroupScope,
-  isAgentInGroup,
   isInactive,
   isStaffRole,
   resolveGroupCoordinatorScope,
@@ -85,7 +84,7 @@ export async function assertCanDeleteOpportunity(
 
 async function assertNgoCanDeleteOpportunity(
   request: FastifyRequest,
-  { id, agentId, agent }: Opportunity,
+  { agentId, agent }: Opportunity,
 ): Promise<void> {
   const groupScope = await resolveGroupCoordinatorScope(request);
   const ownAgentIds =
@@ -96,10 +95,7 @@ async function assertNgoCanDeleteOpportunity(
     groupScope !== null && isAgentAdminInGroupScope(groupScope, agentId);
 
   if (!isOwn && !isManaged) {
-    if (groupScope !== null && isAgentInGroup(groupScope, agentId)) {
-      throw new UnauthorizedError("Permission denied");
-    }
-    throw new NotFoundError(`Opportunity (id:${id}) not found.`);
+    throw new UnauthorizedError("Permission denied");
   }
   if (isInactive(agent)) {
     throw new UnauthorizedError("This NGO is inactive.");
@@ -125,10 +121,11 @@ export async function deleteOpportunity(
         where: { id },
         lock: { mode: "pessimistic_write" },
       });
-      const movedAway =
-        closeIfEngaged && locked?.agentId !== opportunity.agentId;
-      if (!locked || movedAway) {
+      if (!locked) {
         throw new NotFoundError(`Opportunity (id:${id}) not found.`);
+      }
+      if (closeIfEngaged && locked.agentId !== opportunity.agentId) {
+        throw new UnauthorizedError("Permission denied");
       }
       const readLinks = () =>
         manager.find(OpportunityVolunteer, {
