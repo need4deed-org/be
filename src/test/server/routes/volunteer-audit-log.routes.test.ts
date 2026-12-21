@@ -1,5 +1,6 @@
 import { FastifyInstance } from "fastify";
 import {
+  ApiVolunteerAuditLogGet,
   OpportunityStatusType,
   OpportunityType,
   OpportunityVolunteerStatusType,
@@ -325,6 +326,46 @@ describe("volunteer activity audit log (be#919)", () => {
       );
       expect(changes[0].detail).toContain(opportunity.title);
       expect(changes[0].actorUserId).toBeTruthy();
+    });
+
+    it("returns the structured match on match entries only", async () => {
+      const res = await fastify.inject({
+        method: "GET",
+        url: `/volunteer/${volunteer.id}/activity-log`,
+        cookies: { [accessCookieName]: coordinatorCookie },
+      });
+      expect(res.statusCode).toBe(200);
+      const entries: ApiVolunteerAuditLogGet[] = res.json().data;
+
+      expect(
+        entries
+          .filter(({ type }) => type === "opportunity_status_changed")
+          .map(({ match }) => match),
+      ).toEqual(
+        expect.arrayContaining([
+          {
+            kind: "linked",
+            opportunityId: opportunity.id,
+            opportunityTitle: opportunity.title,
+            to: OpportunityVolunteerStatusType.PENDING,
+            imported: false,
+          },
+          {
+            kind: "status-changed",
+            opportunityId: opportunity.id,
+            opportunityTitle: opportunity.title,
+            from: OpportunityVolunteerStatusType.PENDING,
+            to: OpportunityVolunteerStatusType.MATCHED,
+          },
+        ]),
+      );
+      const others = entries.filter(
+        ({ type }) => type !== "opportunity_status_changed",
+      );
+      expect(others.length).toBeGreaterThan(0);
+      for (const entry of others) {
+        expect(entry).not.toHaveProperty("match");
+      }
     });
   });
 });
