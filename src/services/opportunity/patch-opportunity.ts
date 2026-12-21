@@ -373,7 +373,13 @@ async function writeOpportunityFields(
           : opportunity.info,
     });
     if (
-      await promoteEditOverGuessedOriginal(manager, id, effectiveType, editLang)
+      written > 0 &&
+      (await promoteEditOverGuessedOriginal(
+        manager,
+        id,
+        effectiveType,
+        editLang,
+      ))
     ) {
       ({
         title: opportunity.title,

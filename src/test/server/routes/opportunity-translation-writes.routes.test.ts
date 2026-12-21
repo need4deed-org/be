@@ -473,6 +473,26 @@ describe("opportunity writes queue translations", () => {
         ]);
       });
 
+      it("keeps the original on a save that edits no text", async () => {
+        const opportunity = await saved({});
+        await dataSource.manager.update(
+          FieldTranslation,
+          { opportunityId: opportunity.id },
+          {
+            origin: TranslationOrigin.HUMAN,
+            status: TranslationStatus.DONE,
+            translation: "Done",
+          },
+        );
+
+        await patch(opportunity.id, { numberVolunteers: 7 }, Lang.EN);
+
+        expect(await stored(opportunity.id)).toMatchObject({
+          title: opportunity.title,
+          originalLanguageId: ids[Lang.DE],
+        });
+      });
+
       it("keeps a detected original on a full rewrite in another language", async () => {
         const info =
           "Wir suchen eine ehrenamtliche Person, die mit den Kindern am Nachmittag die Hausaufgaben in unserem Raum macht.";
