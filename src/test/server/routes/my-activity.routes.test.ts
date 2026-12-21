@@ -1,9 +1,11 @@
 import { FastifyInstance } from "fastify";
 import {
   ApiMyActivityItem,
+  ApiVolunteerAuditLogMatch,
   EntityTableName,
   MyActivityKind,
   OpportunityType,
+  OpportunityVolunteerStatusType,
   UserRole,
   VolunteerAuditLogType,
 } from "need4deed-sdk";
@@ -262,6 +264,37 @@ describe("GET /user/me/activity", () => {
       entityTitle: `Mira Lea Feed-${suffix}`,
       text: "Mine on a volunteer",
     });
+  });
+
+  it("returns the structured match on match change entries only", async () => {
+    const match: ApiVolunteerAuditLogMatch = {
+      kind: "status-changed",
+      opportunityId: opportunity.id,
+      opportunityTitle: opportunity.title,
+      from: OpportunityVolunteerStatusType.PENDING,
+      to: OpportunityVolunteerStatusType.MATCHED,
+    };
+    const entry = await dataSource.getRepository(VolunteerAuditLog).save(
+      new VolunteerAuditLog({
+        volunteerId: volunteer.id,
+        type: VolunteerAuditLogType.OPPORTUNITY_STATUS_CHANGED,
+        detail: `Opportunity "${opportunity.title}" status changed from opp-pending to opp-matched.`,
+        match,
+        actorUserId: coordinator.id,
+        occurredAt: new Date("2026-11-16T08:00:00Z"),
+      }),
+    );
+
+    const activity = await getActivity();
+
+    expect(
+      activity.find(({ id }) => id === `change-${entry.id}`)?.match,
+    ).toEqual(match);
+    for (const item of activity.filter(
+      ({ id }) => id !== `change-${entry.id}`,
+    )) {
+      expect(item).not.toHaveProperty("match");
+    }
   });
 
   it("is open to admins", async () => {
