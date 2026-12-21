@@ -166,7 +166,7 @@ export async function setOriginalLanguage(
   entityId: number,
   lang: Lang,
 ): Promise<void> {
-  const fieldNames = [...getTranslatedEntity(entityType).fields];
+  const fieldNames: string[] = [...getTranslatedEntity(entityType).fields];
   const { entry, entity } = await loadEntity(
     manager,
     entityType,
@@ -178,21 +178,43 @@ export async function setOriginalLanguage(
     return;
   }
 
+  const repository = manager.getRepository(FieldTranslation);
+  const humanRows = await repository.findBy(
+    rowsOf(entry.fk, entityId, {
+      languageId: idOf[lang],
+      origin: TranslationOrigin.HUMAN,
+      status: TranslationStatus.DONE,
+    }),
+  );
+  const promoted = Object.fromEntries(
+    humanRows
+      .filter(
+        (row) =>
+          fieldNames.includes(row.fieldName) &&
+          row.translation &&
+          row.sourceHash === sourceHashOf(sourceTextOf(entity[row.fieldName])),
+      )
+      .map((row) => [row.fieldName, row.translation]),
+  );
+
   await manager.update(
     entry.entity,
     { id: entityId },
-    { originalLanguageId: idOf[lang] },
+    { ...promoted, originalLanguageId: idOf[lang] },
   );
-  await manager
-    .getRepository(FieldTranslation)
-    .delete(rowsOf(entry.fk, entityId, { languageId: idOf[lang] }));
+  await repository.delete(
+    rowsOf(entry.fk, entityId, { languageId: idOf[lang] }),
+  );
 
   await enqueue(
     manager,
     entityType,
     { id: entityId, originalLanguageId: idOf[lang] },
     Object.fromEntries(
-      fieldNames.map((field) => [field, entity[field] as string | null]),
+      fieldNames.map((field) => [
+        field,
+        (promoted[field] ?? entity[field]) as string | null,
+      ]),
     ),
   );
 }

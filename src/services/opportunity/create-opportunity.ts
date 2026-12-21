@@ -22,7 +22,6 @@ import {
   resolveGroupCoordinatorScope,
   writeOpportunityLegacy,
 } from "../../server/utils";
-import { requestLanguage } from "../../server/utils/data/request-language";
 import {
   accompanyingParserOpportunity,
   parseBerlinDatetime,
@@ -122,7 +121,7 @@ export async function createOpportunity(
   const { addDistrictToOpportunity } = getDistrictToOpportunityHandler();
   Object.assign(opportunity, await addDistrictToOpportunity(opportunity));
 
-  const id = await writeOpportunityLegacy(opportunity, requestLanguage(body));
+  const id = await writeOpportunityLegacy(opportunity);
 
   fastify.notify.arrival(getOpportunityNotificationText(opportunity.title));
   notifyNewOpportunity(fastify, id, body.opportunity_type);
