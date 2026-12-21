@@ -1,5 +1,6 @@
 import {
   ApiMyActivityItem,
+  ApiVolunteerAuditLogMatch,
   MyActivityEntityType,
   MyActivityKind,
   VolunteerAuditLogType,
@@ -13,6 +14,7 @@ export type MyActivityRow = {
   entityId: number;
   text: string;
   changeType: VolunteerAuditLogType | null;
+  match: ApiVolunteerAuditLogMatch | null;
 };
 
 export const myActivityTitleKey = (
@@ -35,5 +37,6 @@ export function dtoMyActivityItem(
       `#${row.entityId}`,
     text: row.text,
     ...(row.changeType ? { changeType: row.changeType } : {}),
+    ...(row.match ? { match: row.match } : {}),
   };
 }

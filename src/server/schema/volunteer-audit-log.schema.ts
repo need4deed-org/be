@@ -8,7 +8,7 @@ const matchStatus = {
   enum: Object.values(OpportunityVolunteerStatusType),
 };
 
-const matchSchema = {
+export const volunteerAuditLogMatchSchema = {
   type: "object",
   properties: {
     kind: { type: "string", enum: ["linked", "removed", "status-changed"] },
@@ -36,7 +36,7 @@ export const volunteerAuditLogSchemaGet200 = {
           detail: { type: "string" },
           actorUserId: { type: ["number", "null"], minimum: 1 },
           occurredAt: { type: "string", format: "date-time" },
-          match: matchSchema,
+          match: volunteerAuditLogMatchSchema,
         },
         required: ["id", "volunteerId", "type", "detail", "occurredAt"],
       },

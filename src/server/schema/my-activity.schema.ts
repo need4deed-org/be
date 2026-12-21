@@ -5,6 +5,7 @@ import {
   VolunteerAuditLogType,
 } from "need4deed-sdk";
 import { responseErrors } from "./responseErrors";
+import { volunteerAuditLogMatchSchema } from "./volunteer-audit-log.schema";
 
 export const MY_ACTIVITY_DEFAULT_LIMIT = 50;
 const MY_ACTIVITY_MAX_LIMIT = 200;
@@ -36,6 +37,7 @@ const myActivityItemSchema = {
     entityTitle: { type: "string" },
     text: { type: "string" },
     changeType: { type: "string", enum: Object.values(VolunteerAuditLogType) },
+    match: volunteerAuditLogMatchSchema,
   },
 };
 
