@@ -1,5 +1,9 @@
 import { FastifyRequest } from "fastify";
-import { AgentMembershipStatus, UserRole } from "need4deed-sdk";
+import {
+  AgentMembershipStatus,
+  ApiOpportunityAuditLogMatch,
+  UserRole,
+} from "need4deed-sdk";
 import { And, EntityManager, Equal, FindOptionsWhere, In, Raw } from "typeorm";
 import { NotFoundError } from "../../../config";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
@@ -298,11 +302,12 @@ const VOLUNTEER_LABEL = /^Volunteer #(\d+)/g;
 
 export async function anonymizeHiddenVolunteerLabels(
   request: FastifyRequest,
-  entries: { detail: string }[],
+  entries: { detail: string; match?: ApiOpportunityAuditLogMatch | null }[],
 ): Promise<void> {
-  const ids = entries.flatMap(({ detail }) =>
-    [...detail.matchAll(VOLUNTEER_LABEL)].map(([, id]) => Number(id)),
-  );
+  const ids = entries.flatMap(({ detail, match }) => [
+    ...[...detail.matchAll(VOLUNTEER_LABEL)].map(([, id]) => Number(id)),
+    ...(match?.volunteerId === undefined ? [] : [match.volunteerId]),
+  ]);
   const hidden = await findHiddenFromStaff(request, [...new Set(ids)]);
   if (hidden.size === 0) {
     return;
@@ -311,5 +316,12 @@ export async function anonymizeHiddenVolunteerLabels(
     entry.detail = entry.detail.replace(VOLUNTEER_LABEL, (label, id) =>
       hidden.has(Number(id)) ? "A volunteer of another NGO" : label,
     );
+    if (
+      entry.match?.volunteerId !== undefined &&
+      hidden.has(entry.match.volunteerId)
+    ) {
+      const { volunteerId: _hidden, ...anonymous } = entry.match;
+      entry.match = anonymous;
+    }
   }
 }

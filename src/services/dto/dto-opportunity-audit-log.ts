@@ -14,5 +14,6 @@ export function dtoOpportunityAuditLog(
     detail: entry.detail,
     actorUserId: entry.actorUserId ?? null,
     occurredAt: entry.occurredAt,
+    ...(entry.match ? { match: entry.match } : {}),
   };
 }

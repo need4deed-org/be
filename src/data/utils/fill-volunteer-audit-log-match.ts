@@ -1,9 +1,9 @@
 import { QueryRunner } from "typeorm";
 
-const STATUS = "(opp-[a-z-]+)";
-const LINKED = `^Linked to opportunity "(.*)"(?: as ${STATUS})?( \\(imported\\))?\\.$`;
-const REMOVED = `^Removed from opportunity "(.*)" \\(was ${STATUS}\\)\\.$`;
-const STATUS_CHANGED = `^Opportunity "(.*)" status changed(?: from ${STATUS})? to ${STATUS}\\.$`;
+export const MATCH_STATUS_PATTERN = "(opp-[a-z-]+)";
+const LINKED = `^Linked to opportunity "(.*)"(?: as ${MATCH_STATUS_PATTERN})?( \\(imported\\))?\\.$`;
+const REMOVED = `^Removed from opportunity "(.*)" \\(was ${MATCH_STATUS_PATTERN}\\)\\.$`;
+const STATUS_CHANGED = `^Opportunity "(.*)" status changed(?: from ${MATCH_STATUS_PATTERN})? to ${MATCH_STATUS_PATTERN}\\.$`;
 const UNTITLED = "^#([0-9]{1,9})$";
 
 export async function fillVolunteerAuditLogMatch(
