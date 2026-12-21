@@ -10,15 +10,7 @@ import {
   OpportunityType,
   UserRole,
 } from "need4deed-sdk";
-import {
-  And,
-  Equal,
-  FindOperator,
-  FindOptionsWhere,
-  In,
-  IsNull,
-  Not,
-} from "typeorm";
+import { FindOptionsWhere, In, Raw } from "typeorm";
 import Opportunity from "../../data/entity/opportunity/opportunity.entity";
 import { getDistrictCentroids } from "../../data/utils/get-district";
 import { getDistrictLocationBucket } from "../../server/utils/data/district-map";
@@ -27,7 +19,10 @@ import { getCallerReadableAgentIds } from "../../server/utils/data/get-caller-or
 import { getOpportunityWhere } from "../../server/utils/data/get-opportunity-where";
 import { resolveGroupCoordinatorScope } from "../../server/utils/data/group-scope";
 import { isStaffRole } from "../../server/utils/data/is-staff-role";
-import { mergeIntoWhere } from "../../server/utils/data/merge-into-where";
+import {
+  andIntoWhere,
+  mergeIntoWhere,
+} from "../../server/utils/data/merge-into-where";
 import { applyVolunteerOpportunityScope } from "../../server/utils/data/owned-volunteer-scope";
 import { translateOpportunities } from "../../server/utils/data/translate-opportunities";
 import { isOwnAddressVisible } from "../../server/utils/pii/own-address";
@@ -40,7 +35,6 @@ import { getAvailability, getLanguages } from "../dto/utils";
 import {
   addToAggregate,
   createDistrictAggregate,
-  firstDistrictPostcodeIdWhere,
   groupMarkers,
   isInDistrict,
   listDistricts,
@@ -137,84 +131,36 @@ async function getCallerOpportunityWhereOrNone(
   return where;
 }
 
+const firstDistrictOfPostcodeSql = (postcodeId: string) =>
+  `(SELECT dp.district_id FROM district_postcode dp
+     WHERE dp.postcode_id = ${postcodeId} ORDER BY dp.id LIMIT 1)`;
+
+const inDistrictSql = (column: string) => `${column} IN (
+  SELECT o.id FROM opportunity o
+  LEFT JOIN address ad ON ad.id = o.address_id
+  LEFT JOIN accompanying ac ON ac.id = o.accompanying_id
+  LEFT JOIN deal d ON d.id = o.deal_id
+  CROSS JOIN LATERAL (
+    SELECT CASE WHEN o.type = '${OpportunityType.ACCOMPANYING}'
+      THEN ac.postcode_id ELSE ad.postcode_id END AS postcode_id
+  ) own
+  WHERE COALESCE(
+    ${firstDistrictOfPostcodeSql("own.postcode_id")},
+    o.district_id,
+    CASE WHEN own.postcode_id IS NULL
+      THEN ${firstDistrictOfPostcodeSql("d.postcode_id")} END
+  ) = :districtId
+)`;
+
 function getOpportunityDistrictWhere(
   baseWhere: OpportunityWhere,
   districtId: number,
 ): FindOptionsWhere<Opportunity>[] {
-  const branches = Array.isArray(baseWhere) ? baseWhere : [baseWhere];
-  const locations: FindOptionsWhere<Opportunity>[] = [
-    { districtId },
-    {
-      districtId: IsNull(),
-      type: Not(OpportunityType.ACCOMPANYING),
-      address: { postcode: { id: firstDistrictPostcodeIdWhere(districtId) } },
-    },
-    {
-      districtId: IsNull(),
-      type: Not(OpportunityType.ACCOMPANYING),
-      addressId: IsNull(),
-      deal: { postcode: { id: firstDistrictPostcodeIdWhere(districtId) } },
-    },
-    {
-      districtId: IsNull(),
-      type: OpportunityType.ACCOMPANYING,
-      accompanying: {
-        postcode: { id: firstDistrictPostcodeIdWhere(districtId) },
-      },
-    },
-    {
-      districtId: IsNull(),
-      type: Not(OpportunityType.ACCOMPANYING),
-      addressId: IsNull(),
-      agent: { districtId },
-    },
-    {
-      districtId: IsNull(),
-      type: Not(OpportunityType.ACCOMPANYING),
-      addressId: IsNull(),
-      agent: {
-        districtId: IsNull(),
-        address: { postcode: { id: firstDistrictPostcodeIdWhere(districtId) } },
-      },
-    },
-    {
-      districtId: IsNull(),
-      type: OpportunityType.ACCOMPANYING,
-      accompanying: { postcode: IsNull() },
-      agent: { districtId },
-    },
-    {
-      districtId: IsNull(),
-      type: OpportunityType.ACCOMPANYING,
-      accompanying: { postcode: IsNull() },
-      agent: {
-        districtId: IsNull(),
-        address: { postcode: { id: firstDistrictPostcodeIdWhere(districtId) } },
-      },
-    },
-  ];
-  return branches.flatMap((branch) =>
-    locations.map((location) => {
-      const merged: FindOptionsWhere<Opportunity> = { ...branch };
-      const conditions: FindOptionsWhere<Opportunity> = { ...location };
-      const type = conditions.type;
-      delete conditions.type;
-      mergeIntoWhere(merged, conditions);
-      if (type !== undefined) {
-        const existingType = branch.type;
-        merged.type =
-          existingType === undefined
-            ? type
-            : And(
-                existingType instanceof FindOperator
-                  ? existingType
-                  : Equal(existingType),
-                type instanceof FindOperator ? type : Equal(type),
-              );
-      }
-      return merged;
-    }),
+  const branches = (Array.isArray(baseWhere) ? baseWhere : [baseWhere]).map(
+    (branch) => ({ ...branch }),
   );
+  andIntoWhere(branches, "id", Raw(inDistrictSql, { districtId }));
+  return branches;
 }
 
 function getOpportunityPhysicalLocation(opportunity: Opportunity) {
