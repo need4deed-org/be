@@ -20,6 +20,7 @@ import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import Person from "../../../data/entity/person.entity";
 import StatisticsEvent, {
   LEAD_FROM_METRIC,
+  MATCH_METRIC,
 } from "../../../data/entity/statistics-event.entity";
 import User from "../../../data/entity/user.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
@@ -146,6 +147,13 @@ describe("GET /statistics/:metric", () => {
       }),
     );
     await backdate("opportunity_volunteer", match.id, instant);
+    const events: { id: number }[] = await dataSource.query(
+      `UPDATE statistics_event SET occurred_at = $1::timestamptz
+       WHERE metric = $2 AND value_key = $3 RETURNING id`,
+      [instant, MATCH_METRIC, `${opportunity.id}#${volunteer.id}`],
+    );
+    createdIds.events.push(...events.map(({ id }) => id));
+    return match;
   }
 
   async function createEvent(
@@ -510,6 +518,38 @@ describe("GET /statistics/:metric", () => {
       },
       total: 2,
     });
+  });
+
+  it("counts a match in the month it was confirmed, even after it is deleted", async () => {
+    const volunteer = await createVolunteer("1988-01-01T12:00:00Z", null, []);
+    const opportunity = await createOpportunity(
+      OpportunityType.REGULAR,
+      "1988-01-05T12:00:00Z",
+    );
+    const match = await createMatch(
+      opportunity,
+      volunteer,
+      OpportunityVolunteerStatusType.PENDING,
+      "1988-01-28T12:00:00Z",
+    );
+    match.status = OpportunityVolunteerStatusType.MATCHED;
+    await dataSource.getRepository(OpportunityVolunteer).save(match);
+    const [event]: { id: number }[] = await dataSource.query(
+      `UPDATE statistics_event SET occurred_at = '1988-02-03T12:00:00Z'
+       WHERE metric = $1 AND value_key = $2 RETURNING id`,
+      [MATCH_METRIC, `${opportunity.id}#${volunteer.id}`],
+    );
+    createdIds.events.push(event.id);
+    await dataSource.getRepository(OpportunityVolunteer).remove(match);
+
+    const query = "granularity=month&from=1988-01-01&to=1988-03-01";
+    const matched = await getData(`/statistics/matched-opportunities?${query}`);
+    const unmatched = await getData(
+      `/statistics/unmatched-opportunities?${query}`,
+    );
+
+    expect(matched.periods.map(({ total }) => total)).toEqual([0, 1]);
+    expect(unmatched.periods.map(({ total }) => total)).toEqual([1, 0]);
   });
 
   it("counts new opportunities like requests", async () => {

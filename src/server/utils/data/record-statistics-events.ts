@@ -5,6 +5,8 @@ import {
 } from "need4deed-sdk";
 import { EntityManager } from "typeorm";
 import { berlinTimeZone } from "../../../config";
+import { MATCH_METRIC } from "../../../data/entity/statistics-event.entity";
+import { MATCHED_VOLUNTEER_STATUSES } from "./no-match-found";
 import { legacyStatusTypeSql } from "./volunteer-types";
 
 export const OPPORTUNITY_STATUS_METRICS: {
@@ -76,6 +78,37 @@ export async function recordOpportunityStatusEvents(
     recorded[metric] = rows.length;
   }
   return recorded;
+}
+
+export const matchValueKeySql = (opportunityId: string, volunteerId: string) =>
+  `${opportunityId}::text || '${SNAPSHOT_KEY_SEPARATOR}' || ${volunteerId}::text`;
+
+export async function recordMatchEvents(
+  manager: EntityManager,
+  at: Date | null,
+  linkIds?: number[],
+): Promise<number> {
+  const rows: unknown[] = await manager.query(
+    `INSERT INTO statistics_event
+       (metric, occurred_at, value_key, district_id, opportunity_type)
+     SELECT $1::varchar, COALESCE($2::timestamptz, ov.created_at),
+       ${matchValueKeySql("ov.opportunity_id", "ov.volunteer_id")},
+       COALESCE(o.district_id, CASE WHEN o.address_id IS NULL THEN a.district_id END),
+       o.type::text
+     FROM opportunity_volunteer ov
+     JOIN opportunity o ON o.id = ov.opportunity_id
+     LEFT JOIN agent a ON a.id = o.agent_id
+     WHERE ov.status::text = ANY($3::text[])
+       AND ($4::int[] IS NULL OR ov.id = ANY($4))
+       AND NOT EXISTS (
+         SELECT 1 FROM statistics_event se
+         WHERE se.metric = $1
+           AND se.value_key = ${matchValueKeySql("ov.opportunity_id", "ov.volunteer_id")}
+       )
+     RETURNING id`,
+    [MATCH_METRIC, at, MATCHED_VOLUNTEER_STATUSES, linkIds ?? null],
+  );
+  return rows.length;
 }
 
 // Anonymous on purpose: no volunteer id, only a random number within the snapshot.
