@@ -3,19 +3,24 @@ import {
   VolunteerAuditLogType,
 } from "need4deed-sdk";
 
-const matchStatus = {
+export const matchStatusSchema = {
   type: "string",
   enum: Object.values(OpportunityVolunteerStatusType),
+};
+
+export const matchKindSchema = {
+  type: "string",
+  enum: ["linked", "removed", "status-changed"],
 };
 
 export const volunteerAuditLogMatchSchema = {
   type: "object",
   properties: {
-    kind: { type: "string", enum: ["linked", "removed", "status-changed"] },
+    kind: matchKindSchema,
     opportunityId: { type: "number", minimum: 1 },
     opportunityTitle: { type: "string" },
-    from: matchStatus,
-    to: matchStatus,
+    from: matchStatusSchema,
+    to: matchStatusSchema,
     imported: { type: "boolean" },
   },
   required: ["kind"],

@@ -1,4 +1,5 @@
 import {
+  ApiOpportunityAuditLogMatch,
   ApiVolunteerAuditLogMatch,
   OpportunityVolunteerStatusType,
 } from "need4deed-sdk";
@@ -103,14 +104,17 @@ export async function logMatchChange(
   let detail: string;
   let opportunityDetail: string;
   let match: ApiVolunteerAuditLogMatch;
+  let opportunityMatch: ApiOpportunityAuditLogMatch;
   if (from === undefined) {
     detail = matchDetail.linked(title, to);
     opportunityDetail = opportunityMatchDetail.linked(volunteerId, to);
     match = { ...opportunity, kind: "linked", to, imported: false };
+    opportunityMatch = { volunteerId, kind: "linked", to };
   } else if (to === undefined) {
     detail = matchDetail.removed(title, from);
     opportunityDetail = opportunityMatchDetail.removed(volunteerId, from);
     match = { ...opportunity, kind: "removed", from };
+    opportunityMatch = { volunteerId, kind: "removed", from };
   } else {
     detail = matchDetail.statusChanged(title, { from, to });
     opportunityDetail = opportunityMatchDetail.statusChanged(volunteerId, {
@@ -118,6 +122,7 @@ export async function logMatchChange(
       to,
     });
     match = { ...opportunity, kind: "status-changed", from, to };
+    opportunityMatch = { volunteerId, kind: "status-changed", from, to };
   }
   const occurredAt = new Date();
 
@@ -139,6 +144,7 @@ export async function logMatchChange(
         opportunityId,
         type: "match-changed",
         detail: opportunityDetail,
+        match: opportunityMatch,
         actorUserId,
         occurredAt,
       }),
