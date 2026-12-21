@@ -12,7 +12,7 @@ const opportunityAuditLogMatchSchema = {
     from: matchStatusSchema,
     to: matchStatusSchema,
   },
-  required: ["kind", "volunteerId"],
+  required: ["kind"],
 };
 
 export const opportunityAuditLogSchemaGet200 = {

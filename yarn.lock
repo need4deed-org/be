@@ -3270,10 +3270,10 @@ natural-compare@^1.4.0:
   resolved "https://registry.yarnpkg.com/natural-compare/-/natural-compare-1.4.0.tgz#4abebfeed7541f2c27acfb29bdbbd15c8d5ba4f7"
   integrity sha512-OWND8ei3VtNC9h7V60qff3SVobHr996CTwgxubgyQYEpg290h9J0buyECNNJexkFm5sOajh5G116RYA1c8ZMSw==
 
-need4deed-sdk@0.0.259:
-  version "0.0.259"
-  resolved "https://registry.yarnpkg.com/need4deed-sdk/-/need4deed-sdk-0.0.259.tgz#5e1cd8138305147f3b9adcf4899952daa3106b85"
-  integrity sha512-Uge6MSEQl+izw5vNaRsB67Zb7Wmz+7jBNDwvg/JXAAaIrgBYVxwIu9HRXuRgUbaebMn8npyAout4ldWwDlQmxA==
+need4deed-sdk@0.0.260:
+  version "0.0.260"
+  resolved "https://registry.yarnpkg.com/need4deed-sdk/-/need4deed-sdk-0.0.260.tgz#85da8462b36b164ec6828eb099e9418d574b872d"
+  integrity sha512-HBsuMitLcP1BDUvoTtIBwksqAHdJEjr2ZF3H8U3ZU/10yE5cPjP9+fExJJ/vWnfyvuqdY2cM5nebDdgLz4hagA==
   dependencies:
     "@types/geojson" "^7946.0.16"
 

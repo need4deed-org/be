@@ -2,6 +2,7 @@ import { FastifyInstance } from "fastify";
 import {
   AgentMembershipStatus,
   AgentRoleType,
+  ApiOpportunityAuditLogGet,
   OpportunityStatusType,
   OpportunityType,
   OpportunityVolunteerStatusType,
@@ -302,17 +303,21 @@ describe("NGO-owned volunteers hidden from staff in accounts and notifications (
   });
 
   describe("opportunity audit log", () => {
-    const details = async (caller: Caller) => {
+    const entries = async (caller: Caller) => {
       const res = await as(
         caller,
         "GET",
         `/opportunity/${opportunity.id}/audit-log`,
       );
       expect(res.statusCode).toBe(200);
-      return (res.json().data as { detail: string }[]).map(
-        ({ detail }) => detail,
-      );
+      return res.json().data as ApiOpportunityAuditLogGet[];
     };
+    const details = async (caller: Caller) =>
+      (await entries(caller)).map(({ detail }) => detail);
+    const matchVolunteerIds = async (caller: Caller) =>
+      (await entries(caller))
+        .filter(({ match }) => match)
+        .map(({ match }) => match?.volunteerId);
 
     it("replaces a hidden volunteer's id for staff, not for the NGO", async () => {
       const label = `Volunteer #${volunteers.hidden.id}`;
@@ -324,6 +329,13 @@ describe("NGO-owned volunteers hidden from staff in accounts and notifications (
       expect(
         (await details("member")).some((detail) => detail.includes(label)),
       ).toBe(true);
+    });
+
+    it("leaves a hidden volunteer's id out of the match for staff, not for the NGO", async () => {
+      const staff = await matchVolunteerIds("coordinator");
+      expect(staff).not.toContain(volunteers.hidden.id);
+      expect(staff).toContain(undefined);
+      expect(await matchVolunteerIds("member")).toContain(volunteers.hidden.id);
     });
   });
 });
