@@ -323,7 +323,13 @@ describe("POST /volunteer/register", () => {
     });
 
     expect(res.statusCode).toBe(200);
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ id: user.id }));
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: user.id,
+        email: user.email,
+        role: UserRole.VOLUNTEER,
+      }),
+    );
     send.mockRestore();
   });
 
