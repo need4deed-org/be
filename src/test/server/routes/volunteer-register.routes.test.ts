@@ -301,6 +301,82 @@ describe("POST /volunteer/register", () => {
     expect(ownDetail.json().data.timelineLogs).toEqual([]);
   });
 
+  async function loginCookie(email: string) {
+    const login = await fastify.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email, password },
+    });
+    return login.cookies.find((c) => c.name === accessCookieName)!.value;
+  }
+
+  it("emails a signed-in volunteer without a volunteer profile a fresh setup link", async () => {
+    const { user } = await makeRegistrant();
+    const send = vi
+      .spyOn(fastify.notify, "emailVerification")
+      .mockResolvedValue(undefined);
+
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/volunteer/register/link",
+      cookies: { [accessCookieName]: await loginCookie(user.email) },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: user.id,
+        email: user.email,
+        role: UserRole.VOLUNTEER,
+      }),
+    );
+    send.mockRestore();
+  });
+
+  it("refuses a setup link once the volunteer profile exists, and to other roles", async () => {
+    const { user, token } = await makeRegistrant();
+    const created = await fastify.inject({
+      method: "POST",
+      url: `/volunteer/register?token=${token}`,
+      payload: {
+        addressPostcode: "10115",
+        locations: [],
+        languages: [],
+        availability: [],
+        activities: [],
+        skills: [],
+        leadFrom: [],
+        goodConductCertificate: "undefined",
+        measlesVaccination: "undefined",
+        comments: "",
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    createdVolunteerIds.push(created.json().data.id);
+    const volunteer = await fastify.db.volunteerRepository.findOneByOrFail({
+      id: created.json().data.id,
+    });
+    createdDealIds.push(volunteer.dealId);
+    const send = vi.spyOn(fastify.notify, "emailVerification");
+
+    const registered = await fastify.inject({
+      method: "POST",
+      url: "/volunteer/register/link",
+      cookies: { [accessCookieName]: await loginCookie(user.email) },
+    });
+    expect(registered.statusCode).toBe(409);
+
+    const { user: agent } = await makeRegistrant(UserRole.AGENT);
+    const wrongRole = await fastify.inject({
+      method: "POST",
+      url: "/volunteer/register/link",
+      cookies: { [accessCookieName]: await loginCookie(agent.email) },
+    });
+    expect(wrongRole.statusCode).toBe(403);
+    expect(send).not.toHaveBeenCalled();
+    send.mockRestore();
+  });
+
   it("400s a second submission once a Volunteer profile already exists", async () => {
     const { token } = await makeRegistrant();
 
