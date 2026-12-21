@@ -51,6 +51,7 @@ import {
 import { engagementChangeDetail } from "../../server/utils/data/engagement-change-detail";
 import {
   divertTranslatedEdits,
+  promoteEditOverGuessedOriginal,
   queueOpportunityTranslation,
 } from "../../server/utils/data/translate-opportunities";
 import { parseOpportunity } from "../dto";
@@ -371,6 +372,21 @@ async function writeOpportunityFields(
           ? opportunityObj.info
           : opportunity.info,
     });
+    if (
+      written > 0 &&
+      (await promoteEditOverGuessedOriginal(
+        manager,
+        id,
+        effectiveType,
+        editLang,
+      ))
+    ) {
+      ({
+        title: opportunity.title,
+        info: opportunity.info,
+        originalLanguageId: opportunity.originalLanguageId,
+      } = await manager.findOneByOrFail(Opportunity, { id }));
+    }
 
     if (
       ctx.effectiveAgentId &&

@@ -1,11 +1,25 @@
 import { FastifyInstance } from "fastify";
-import { EntityTableName, Lang, OpportunityType } from "need4deed-sdk";
-import { EntityManager } from "typeorm";
+import {
+  EntityTableName,
+  Lang,
+  OpportunityType,
+  TranslationOrigin,
+  TranslationStatus,
+} from "need4deed-sdk";
+import { EntityManager, In } from "typeorm";
 import { dataSource } from "../../../data/data-source";
+import FieldTranslation from "../../../data/entity/field_translation.entity";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
-import { enqueue } from "../../../services/translation/queue";
+import { languageHint } from "../../../services/translation/language-hint";
+import {
+  enqueue,
+  setOriginalLanguage,
+  sourceHashOf,
+  sourceTextOf,
+} from "../../../services/translation/queue";
 import { translatedEntities } from "../../../services/translation/registry";
 import { writeHumanTranslations } from "../../../services/translation/write";
+import { languageIdOf } from "./request-language";
 import {
   buildUntranslatedOpportunityQuery,
   TRANSLATED_INFO_TYPES,
@@ -56,6 +70,54 @@ export async function queueOpportunityTranslation(
     opportunity,
     translatedOpportunityFields(opportunity),
   );
+}
+
+export async function promoteEditOverGuessedOriginal(
+  manager: EntityManager,
+  opportunityId: number,
+  effectiveType: OpportunityType,
+  lang: Lang | null,
+): Promise<boolean> {
+  if (!lang) {
+    return false;
+  }
+  const current = await manager.findOneByOrFail(Opportunity, {
+    id: opportunityId,
+  });
+  const fields = translatedOpportunityFields({
+    ...current,
+    type: effectiveType,
+  });
+  if (languageHint([fields.title, fields.info].filter(Boolean).join("\n"))) {
+    return false;
+  }
+  const withText = Object.entries(fields).filter(([, text]) =>
+    sourceTextOf(text),
+  );
+  const humanRows = await manager.findBy(FieldTranslation, {
+    opportunityId,
+    languageId: await languageIdOf(manager, lang),
+    origin: TranslationOrigin.HUMAN,
+    status: TranslationStatus.DONE,
+    fieldName: In(withText.map(([fieldName]) => fieldName)),
+  });
+  const coversAllText = withText.every(([fieldName, text]) =>
+    humanRows.some(
+      (row) =>
+        row.fieldName === fieldName &&
+        row.sourceHash === sourceHashOf(sourceTextOf(text)),
+    ),
+  );
+  if (withText.length === 0 || !coversAllText) {
+    return false;
+  }
+  await setOriginalLanguage(
+    manager,
+    EntityTableName.OPPORTUNITY,
+    opportunityId,
+    lang,
+  );
+  return true;
 }
 
 export async function divertTranslatedEdits(
