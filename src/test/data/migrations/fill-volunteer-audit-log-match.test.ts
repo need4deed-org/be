@@ -16,6 +16,8 @@ describe("fillVolunteerAuditLogMatch", () => {
   let neighbour: Volunteer;
   let opportunity: Opportunity;
   let other: Opportunity;
+  let hashTitled: Opportunity;
+  let deletedId: number;
   let filled: number;
   const ids: Record<string, number> = {};
   let at = Date.UTC(2026, 9, 1);
@@ -70,6 +72,10 @@ describe("fillVolunteerAuditLogMatch", () => {
     neighbour = await createVolunteer(manager);
     opportunity = await createOpportunity(manager, `Fill match ${suffix}`);
     other = await createOpportunity(manager, `Fill match other ${suffix}`);
+    hashTitled = await createOpportunity(manager, `#9${suffix}`);
+    const deleted = await createOpportunity(manager, `Fill gone ${suffix}`);
+    deletedId = deleted.id;
+    await manager.delete(Opportunity, { id: deletedId });
     const title = opportunity.title;
 
     await insertEntry(
@@ -97,7 +103,7 @@ describe("fillVolunteerAuditLogMatch", () => {
     );
     await insertEntry(
       "changedFrom",
-      `Opportunity "${title}" status changed from opp-pending to opp-active.`,
+      `Opportunity "${other.title}" status changed from opp-pending to opp-active.`,
       { pairedWith: other },
     );
     await insertEntry(
@@ -106,8 +112,17 @@ describe("fillVolunteerAuditLogMatch", () => {
     );
     await insertEntry(
       "untitled",
+      `Removed from opportunity "#${deletedId}" (was opp-matched).`,
+    );
+    await insertEntry(
+      "hashOfTitledOpportunity",
       `Removed from opportunity "#${other.id}" (was opp-matched).`,
     );
+    await insertEntry(
+      "hashTitle",
+      `Linked to opportunity "${hashTitled.title}".`,
+    );
+    await insertEntry("hashTooLong", `Linked to opportunity "#12345678901".`);
     await insertEntry(
       "quotedTitle",
       `Opportunity "Say "hi" ${suffix}" status changed to opp-past.`,
@@ -137,7 +152,7 @@ describe("fillVolunteerAuditLogMatch", () => {
   });
 
   it("fills every parsable entry without a match", () => {
-    expect(filled).toBe(8);
+    expect(filled).toBe(11);
   });
 
   it("takes the opportunity id from the paired opportunity entry", async () => {
@@ -151,7 +166,7 @@ describe("fillVolunteerAuditLogMatch", () => {
     expect(await matchOf("changedFrom")).toEqual({
       kind: "status-changed",
       opportunityId: other.id,
-      opportunityTitle: opportunity.title,
+      opportunityTitle: other.title,
       from: "opp-pending",
       to: "opp-active",
     });
@@ -184,11 +199,29 @@ describe("fillVolunteerAuditLogMatch", () => {
     });
   });
 
-  it("reads the id from an untitled #<id> entry", async () => {
+  it("reads the id from a #<id> entry of a deleted opportunity", async () => {
     expect(await matchOf("untitled")).toEqual({
       kind: "removed",
-      opportunityId: other.id,
+      opportunityId: deletedId,
       from: "opp-matched",
+    });
+  });
+
+  it("keeps #<digits> as a title when it isn't an id fallback", async () => {
+    expect(await matchOf("hashOfTitledOpportunity")).toEqual({
+      kind: "removed",
+      opportunityTitle: `#${other.id}`,
+      from: "opp-matched",
+    });
+    expect(await matchOf("hashTitle")).toEqual({
+      kind: "linked",
+      opportunityTitle: hashTitled.title,
+      imported: false,
+    });
+    expect(await matchOf("hashTooLong")).toEqual({
+      kind: "linked",
+      opportunityTitle: "#12345678901",
+      imported: false,
     });
   });
 

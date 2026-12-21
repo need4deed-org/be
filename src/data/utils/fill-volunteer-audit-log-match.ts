@@ -4,7 +4,7 @@ const STATUS = "(opp-[a-z-]+)";
 const LINKED = `^Linked to opportunity "(.*)"(?: as ${STATUS})?( \\(imported\\))?\\.$`;
 const REMOVED = `^Removed from opportunity "(.*)" \\(was ${STATUS}\\)\\.$`;
 const STATUS_CHANGED = `^Opportunity "(.*)" status changed(?: from ${STATUS})? to ${STATUS}\\.$`;
-const UNTITLED = "^#([0-9]+)$";
+const UNTITLED = "^#([0-9]{1,9})$";
 
 export async function fillVolunteerAuditLogMatch(
   queryRunner: QueryRunner,
@@ -31,6 +31,15 @@ export async function fillVolunteerAuditLogMatch(
               l[3] IS NOT NULL AS imported
        FROM entry
        WHERE coalesce(l, r, s) IS NOT NULL
+     ), untitled AS (
+       SELECT p.*,
+              CASE WHEN NOT EXISTS (
+                     SELECT 1 FROM opportunity op
+                     WHERE op.title = p.title
+                        OR (op.id = u.id AND op.title IS NOT NULL))
+                   THEN u.id END AS untitled_id
+       FROM parsed p
+       CROSS JOIN LATERAL (SELECT (regexp_match(p.title, $4))[1]::int AS id) u
      ), resolved AS (
        SELECT p.*,
               coalesce(
@@ -40,15 +49,15 @@ export async function fillVolunteerAuditLogMatch(
                  WHERE o.occurred_at = p.occurred_at
                    AND o.type = 'match-changed'
                    AND o.detail LIKE 'Volunteer #' || p.volunteer_id || ' %'),
-                (regexp_match(p.title, $4))[1]::int
+                p.untitled_id
               ) AS opportunity_id
-       FROM parsed p
+       FROM untitled p
      )
      UPDATE volunteer_audit_log v
      SET match = jsonb_strip_nulls(jsonb_build_object(
        'kind', r.kind,
        'opportunityId', r.opportunity_id,
-       'opportunityTitle', CASE WHEN r.title !~ $4 THEN r.title END,
+       'opportunityTitle', CASE WHEN r.untitled_id IS NULL THEN r.title END,
        'from', r.from_status,
        'to', r.to_status,
        'imported', CASE WHEN r.kind = 'linked' THEN r.imported END

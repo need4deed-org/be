@@ -12,9 +12,6 @@ export class FillVolunteerAuditLogMatch1797893127921
     );
   }
 
-  public async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(
-      `UPDATE volunteer_audit_log SET match = NULL WHERE type = 'opportunity_status_changed'`,
-    );
-  }
+  // Entries written since carry ids a re-fill can't recover, so nothing is cleared.
+  public async down(): Promise<void> {}
 }

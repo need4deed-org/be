@@ -48,7 +48,10 @@ export const matchDetail = {
 export const matchOpportunity = (
   opportunityId: number,
   title: string | null | undefined,
-) => ({ opportunityId, ...(title ? { opportunityTitle: title } : {}) });
+) => ({
+  opportunityId,
+  ...(title === null || title === undefined ? {} : { opportunityTitle: title }),
+});
 
 const volunteerLabel = (volunteerId: number) => `Volunteer #${volunteerId}`;
 
