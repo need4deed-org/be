@@ -74,6 +74,7 @@ export class OpportunityVolunteerSubscriber
     await recompute(event.manager, parentIds(event.entity));
     await logChange(event, undefined, event.entity);
     await syncEngagement(event.manager, undefined, event.entity);
+    await recordMatch(event.manager, event.entity);
   }
 
   async afterUpdate(event: UpdateEvent<OpportunityVolunteer>) {
@@ -85,6 +86,7 @@ export class OpportunityVolunteerSubscriber
       const after = event.entity as Partial<OpportunityVolunteer> | undefined;
       await logChange(event, event.databaseEntity, after);
       await syncEngagement(event.manager, event.databaseEntity, after);
+      await recordMatch(event.manager, { ...event.databaseEntity, ...after });
     }
   }
 
@@ -253,6 +255,26 @@ async function logChange(
   if (after?.status !== undefined) {
     await entry({ ...before, ...after }, before?.status, after.status);
   }
+}
+
+async function recordMatch(
+  manager: EntityManager,
+  link: Partial<OpportunityVolunteer> | undefined,
+): Promise<void> {
+  const { MATCHED_VOLUNTEER_STATUSES } = await import(
+    "../../server/utils/data/no-match-found"
+  );
+  if (
+    !link?.id ||
+    !link.status ||
+    !MATCHED_VOLUNTEER_STATUSES.includes(link.status)
+  ) {
+    return;
+  }
+  const { recordMatchEvents } = await import(
+    "../../server/utils/data/record-statistics-events"
+  );
+  await recordMatchEvents(manager, new Date(), [link.id]);
 }
 
 async function syncEngagement(
