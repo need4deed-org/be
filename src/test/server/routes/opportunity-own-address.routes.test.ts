@@ -611,6 +611,113 @@ describe("opportunity own address (be#1291)", () => {
       await fastify.db.postcodeRepository.delete({ id: unlinkedPostcode.id });
     });
 
+    async function withOwnNgo(
+      run: (ngo: Agent) => Promise<void>,
+    ): Promise<void> {
+      const address = await addressRepository().save(
+        new Address({ postcodeId: ngoPostcode.id }),
+      );
+      const ngo = await fastify.db.agentRepository.save(
+        new Agent({ title: `${prefix} map NGO`, addressId: address.id }),
+      );
+      try {
+        await run(ngo);
+      } finally {
+        const opportunities = await fastify.db.opportunityRepository.find({
+          where: { agentId: ngo.id },
+        });
+        await fastify.db.opportunityRepository.delete({ agentId: ngo.id });
+        const ownAddressIds = opportunities
+          .map(({ addressId }) => addressId)
+          .filter((id): id is number => !!id);
+        if (ownAddressIds.length) {
+          await addressRepository().delete(ownAddressIds);
+        }
+        await fastify.db.agentRepository.delete({ id: ngo.id });
+        await addressRepository().delete({ id: address.id });
+      }
+    }
+
+    const mapOf = async (ngo: Agent, districtId: number) => {
+      const res = await fastify.inject({
+        method: "GET",
+        url: `/opportunity/map?districtId=${districtId}&language=de&filter[agentId]=${ngo.id}`,
+        cookies: { [accessCookieName]: cookie },
+      });
+      expect(res.statusCode).toBe(200);
+      const { markers, total } = res.json().data;
+      const ids = markers.flatMap(
+        ({ children }: { children: { id: number }[] }) =>
+          children.map(({ id }) => id),
+      );
+      return { ids, total };
+    };
+
+    const aggregateOf = async (ngo: Agent) => {
+      const res = await fastify.inject({
+        method: "GET",
+        url: `/opportunity/districts?filter[agentId]=${ngo.id}`,
+        cookies: { [accessCookieName]: cookie },
+      });
+      expect(res.statusCode).toBe(200);
+      const data = res.json().data;
+      const countIn = (districtId: number) =>
+        data.districts.find(
+          (district: { districtId: number }) =>
+            district.districtId === districtId,
+        )?.count ?? 0;
+      return { countIn };
+    };
+
+    it("places an opportunity with a saved district and an own postcode in the postcode's district", async () => {
+      await withOwnNgo(async (ngo) => {
+        const ownPlace = await addressRepository().save(
+          new Address({
+            street: "Weg 1",
+            city: "Berlin",
+            postcodeId: ownPostcode.id,
+          }),
+        );
+        const opportunity = await newOpportunity({
+          agentId: ngo.id,
+          districtId: otherDistrictId,
+          addressId: ownPlace.id,
+        });
+
+        const aggregate = await aggregateOf(ngo);
+        expect(aggregate.countIn(ownDistrictId)).toBe(1);
+        expect(aggregate.countIn(otherDistrictId)).toBe(0);
+        expect(await mapOf(ngo, ownDistrictId)).toEqual({
+          ids: [opportunity.id],
+          total: 1,
+        });
+        expect(await mapOf(ngo, otherDistrictId)).toEqual({
+          ids: [],
+          total: 0,
+        });
+      });
+    });
+
+    it("doesn't place an opportunity by its NGO's address when its own postcode has no district", async () => {
+      await withOwnNgo(async (ngo) => {
+        const deal = await fastify.db.dealRepository.save(
+          new Deal({
+            type: DealType.OPPORTUNITY,
+            postcodeId: unlinkedPostcode.id,
+          }),
+        );
+        deals.push(deal);
+        await newOpportunity({
+          agentId: ngo.id,
+          districtId: undefined,
+          dealId: deal.id,
+        });
+
+        expect((await aggregateOf(ngo)).countIn(ngoDistrictId)).toBe(0);
+        expect(await mapOf(ngo, ngoDistrictId)).toEqual({ ids: [], total: 0 });
+      });
+    });
+
     it("doesn't count an own address outside any district in the NGO's district", async () => {
       const atNgo = await newOpportunity({
         agentId: ngoWithoutDistrict.id,
