@@ -170,4 +170,21 @@ describe("sendCommunicationReminders", () => {
     ).toBeNull();
     opsAlert.mockRestore();
   });
+
+  it("doesn't count a sent reminder as unsent when marking it fails", async () => {
+    await planFor(today, planner.id);
+    const opsAlert = vi
+      .spyOn(fastify.notify, "opsAlert")
+      .mockResolvedValue(undefined);
+    const update = vi
+      .spyOn(fastify.db.communicationRepository, "update")
+      .mockRejectedValueOnce(new Error("db gone"));
+
+    expect(await run()).toBe(1);
+    expect(opsAlert).toHaveBeenCalledWith(
+      expect.stringContaining("sent but not marked sent"),
+    );
+    update.mockRestore();
+    opsAlert.mockRestore();
+  });
 });

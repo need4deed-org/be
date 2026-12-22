@@ -22,16 +22,22 @@ export function rejectAgentReminder(remindOn: BerlinDate | null | undefined) {
 
 export function applyRemindOnPatch(
   communication: Communication,
-  { remindOn }: ApiCommunicationPatch,
+  { remindOn, date }: ApiCommunicationPatch,
 ): Partial<Communication> {
-  if (remindOn === undefined) {
+  if (remindOn === undefined || remindOn === communication.remindOn) {
     return {};
   }
   if (!communication.volunteerId) {
     rejectAgentReminder(remindOn);
   }
+  if (remindOn === null) {
+    return { remindOn, ...(date === undefined ? { date: new Date() } : {}) };
+  }
+  if (!communication.remindOn) {
+    throw new BadRequestError(
+      "A logged contact can't be planned again; plan a new one.",
+    );
+  }
   assertRemindOnNotPast(remindOn);
-  return remindOn === communication.remindOn
-    ? {}
-    : { remindOn, ...(remindOn ? { reminderSentAt: null } : {}) };
+  return { remindOn, reminderSentAt: null };
 }

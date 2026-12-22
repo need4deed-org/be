@@ -39,6 +39,7 @@ export async function sendCommunicationReminders(
 
   let sent = 0;
   for (const communication of due) {
+    const item = `communication ${communication.id}`;
     try {
       await fastify.cronNotify.emailCommunicationReminder({
         recipient: recipientOf(communication),
@@ -46,18 +47,23 @@ export async function sendCommunicationReminders(
         volunteerName: communication.volunteer?.person?.name ?? "",
         contactType: communication.contactType,
       });
+    } catch (err) {
+      await reportCronFailure(fastify, JOB, item, err, "not sent");
+      continue;
+    }
+    sent++;
+    try {
       await repository.update(
         { id: communication.id, reminderSentAt: IsNull() },
         { reminderSentAt: now },
       );
-      sent++;
     } catch (err) {
       await reportCronFailure(
         fastify,
         JOB,
-        `communication ${communication.id}`,
+        item,
         err,
-        "not sent",
+        "sent but not marked sent, so it goes out again tomorrow",
       );
     }
   }

@@ -473,12 +473,54 @@ describe("communication routes", () => {
       expect((await patch(id, { remindOn: day(-1) })).statusCode).toBe(400);
     });
 
-    it("closes the plan when remindOn is cleared", async () => {
+    it("lets an overdue plan be edited without moving it", async () => {
       const { id } = (await plan(day(1))).json().data;
+      await fastify.db.communicationRepository.update(
+        { id },
+        { remindOn: day(-2) },
+      );
+      const res = await patch(id, {
+        remindOn: day(-2),
+        contactMethod: ContactMethodType.WHATSAPP,
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().data.contactMethod).toBe(ContactMethodType.WHATSAPP);
+    });
+
+    it("doesn't turn a logged contact back into a plan", async () => {
+      const logged = await fastify.inject({
+        method: "POST",
+        url: `/volunteer/${volunteer.id}/communication`,
+        payload: {
+          contactType: ContactType.CALL,
+          contactMethod: ContactMethodType.PHONE,
+          date: new Date().toISOString(),
+        },
+        cookies: { [accessCookieName]: cookie },
+      });
+      const res = await patch(logged.json().data.id, { remindOn: day(1) });
+      expect(res.statusCode).toBe(400);
+    });
+
+    it("closes the plan when remindOn is cleared, dated now unless a date is sent", async () => {
+      const { id } = (await plan(day(1))).json().data;
+      await fastify.db.communicationRepository.update(
+        { id },
+        { date: new Date("2026-01-01T10:00:00Z") },
+      );
+      const before = Date.now();
       const res = await patch(id, { remindOn: null });
       expect(res.statusCode, res.body).toBe(200);
       expect(res.json().data.remindOn).toBeNull();
       expect((await stored(id)).remindOn).toBeNull();
+      expect((await stored(id)).date.getTime()).toBeGreaterThanOrEqual(
+        before - 1000,
+      );
+
+      const other = (await plan(day(1))).json().data.id;
+      const date = "2026-12-01T09:30:00.000Z";
+      await patch(other, { remindOn: null, date });
+      expect((await stored(other)).date.toISOString()).toBe(date);
     });
 
     it("doesn't mark the volunteer briefed until a planned briefing is done", async () => {
