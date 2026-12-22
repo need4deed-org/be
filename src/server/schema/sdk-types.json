@@ -751,6 +751,10 @@
             "opportunityId": {
               "type": "integer",
               "minimum": 1
+            },
+            "remindOn": {
+              "type": ["string", "null"],
+              "format": "date"
             }
           }
         }
@@ -760,11 +764,27 @@
         { "required": ["volunteerId"] },
         { "required": ["opportunityId"] }
       ],
-      "required": ["id", "contactType", "contactMethod", "date", "userId"]
+      "required": [
+        "id",
+        "contactType",
+        "contactMethod",
+        "date",
+        "userId",
+        "remindOn"
+      ]
     },
     "ApiCommunicationPost": {
       "$id": "ApiCommunicationPost",
-      "$ref": "ApiCommunication#",
+      "type": "object",
+      "allOf": [
+        { "$ref": "ApiCommunication#" },
+        {
+          "type": "object",
+          "properties": {
+            "remindOn": { "type": "string", "format": "date" }
+          }
+        }
+      ],
       "required": ["contactType", "contactMethod", "date"]
     },
     "ApiCommunicationPatch": {
@@ -785,6 +805,9 @@
         },
         "date": {
           "$ref": "ApiCommunication#/properties/date"
+        },
+        "remindOn": {
+          "anyOf": [{ "const": null }, { "type": "string", "format": "date" }]
         }
       },
       "additionalProperties": false

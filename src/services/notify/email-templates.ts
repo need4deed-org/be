@@ -6,6 +6,7 @@ import {
   emailAccompanyNotFoundManifestUrl,
   emailAgentAccessManifestUrl,
   emailCgcApplicationManifestUrl,
+  emailCommunicationReminderManifestUrl,
   emailIntroductionManifestUrl,
   emailNewAccompanyingManifestUrl,
   emailNewRegularManifestUrl,
@@ -26,6 +27,7 @@ import {
   ACCOMPANY_NOT_FOUND_BUILTIN,
   AGENT_ACCESS_BUILTIN,
   CGC_APPLICATION_BUILTIN,
+  COMMUNICATION_REMINDER_BUILTIN,
   INTRODUCTION_BUILTIN,
   NEW_ACCOMPANYING_BUILTIN,
   NEW_REGULAR_BUILTIN,
@@ -156,6 +158,12 @@ const PLACEHOLDERS = {
     "opportunityTitle",
     "link",
   ],
+  [EmailTemplateName.COMMUNICATION_REMINDER]: [
+    "recipientName",
+    "volunteerName",
+    "contact",
+    "link",
+  ],
   [EmailTemplateName.TAGGED]: [
     "recipientName",
     "authorName",
@@ -191,6 +199,7 @@ const LOCALIZED = {
     "accompaniedpersonLanguage",
   ],
   [EmailTemplateName.SUGGESTION_REQUEST]: ["link"],
+  [EmailTemplateName.COMMUNICATION_REMINDER]: ["contact", "link"],
   [EmailTemplateName.TAGGED]: ["where", "link"],
   [EmailTemplateName.AGENT_ACCESS]: ["link"],
 } as const satisfies PlaceholderLists;
@@ -198,6 +207,7 @@ const LOCALIZED = {
 type SometimesLocalizedPlaceholders = {
   [EmailTemplateName.CGC_APPLICATION]: "volunteerName" | "signature";
   [EmailTemplateName.SUGGESTION_REQUEST]: "recipientName" | "requesterName";
+  [EmailTemplateName.COMMUNICATION_REMINDER]: "recipientName";
   [EmailTemplateName.TAGGED]: "recipientName" | "authorName";
   [EmailTemplateName.AGENT_ACCESS]: "recipientName";
 };
@@ -208,6 +218,7 @@ const KNOWS_RECIPIENT_LOCALE = new Set<EmailTemplateName>([
   EmailTemplateName.SUGGESTION_REQUEST,
   EmailTemplateName.TAGGED,
   EmailTemplateName.AGENT_ACCESS,
+  EmailTemplateName.COMMUNICATION_REMINDER,
 ]);
 
 type ListedIn<
@@ -273,6 +284,10 @@ const SOURCES: Record<
   [EmailTemplateName.CHECKUP]: {
     url: emailPostMatchCheckupManifestUrl,
     builtin: POST_MATCH_CHECKUP_BUILTIN,
+  },
+  [EmailTemplateName.COMMUNICATION_REMINDER]: {
+    url: emailCommunicationReminderManifestUrl,
+    builtin: COMMUNICATION_REMINDER_BUILTIN,
   },
   [EmailTemplateName.CONFIRMATION]: {
     url: emailNewRegularManifestUrl,

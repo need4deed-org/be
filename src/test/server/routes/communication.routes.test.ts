@@ -21,6 +21,7 @@ import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
 import { hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
+import { berlinDateOf } from "../../../services/jobs/berlin-dates";
 import { randomNumericSuffix } from "../../random";
 import { firstSeeded } from "../../seeded";
 
@@ -402,6 +403,161 @@ describe("communication routes", () => {
       });
       expect(res.statusCode, res.body).toBe(200);
       expect(await statusOf()).toBe(VolunteerStateCommunicationType.BRIEFED);
+    });
+  });
+
+  describe("planned communication", () => {
+    const day = (offset: number) =>
+      berlinDateOf(new Date(Date.now() + offset * 24 * 60 * 60 * 1000));
+
+    const plan = (remindOn: string, communicationType?: CommunicationType) =>
+      fastify.inject({
+        method: "POST",
+        url: `/volunteer/${volunteer.id}/communication`,
+        payload: {
+          contactType: ContactType.CALL,
+          contactMethod: ContactMethodType.PHONE,
+          ...(communicationType ? { communicationType } : {}),
+          date: new Date().toISOString(),
+          remindOn,
+        },
+        cookies: { [accessCookieName]: cookie },
+      });
+
+    const stored = (id: number) =>
+      fastify.db.communicationRepository.findOneByOrFail({ id });
+
+    it("stores a plan for today or later and returns its day", async () => {
+      for (const remindOn of [day(0), day(3)]) {
+        const res = await plan(remindOn);
+        expect(res.statusCode, res.body).toBe(201);
+        expect(res.json().data.remindOn).toBe(remindOn);
+      }
+    });
+
+    it("returns null for a logged contact", async () => {
+      const res = await fastify.inject({
+        method: "POST",
+        url: `/volunteer/${volunteer.id}/communication`,
+        payload: {
+          contactType: ContactType.CALL,
+          contactMethod: ContactMethodType.PHONE,
+          date: new Date().toISOString(),
+        },
+        cookies: { [accessCookieName]: cookie },
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      expect(res.json().data.remindOn).toBeNull();
+    });
+
+    it("rejects a plan for a past day", async () => {
+      const res = await plan(day(-1));
+      expect(res.statusCode).toBe(400);
+    });
+
+    it("re-arms the reminder when the plan moves to another day", async () => {
+      const { id } = (await plan(day(1))).json().data;
+      await fastify.db.communicationRepository.update(
+        { id },
+        { reminderSentAt: new Date() },
+      );
+
+      expect((await patch(id, { remindOn: day(1) })).statusCode).toBe(200);
+      expect((await stored(id)).reminderSentAt).not.toBeNull();
+
+      const moved = await patch(id, { remindOn: day(2) });
+      expect(moved.statusCode, moved.body).toBe(200);
+      expect(moved.json().data.remindOn).toBe(day(2));
+      expect((await stored(id)).reminderSentAt).toBeNull();
+
+      expect((await patch(id, { remindOn: day(-1) })).statusCode).toBe(400);
+    });
+
+    it("closes the plan when remindOn is cleared", async () => {
+      const { id } = (await plan(day(1))).json().data;
+      const res = await patch(id, { remindOn: null });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().data.remindOn).toBeNull();
+      expect((await stored(id)).remindOn).toBeNull();
+    });
+
+    it("doesn't mark the volunteer briefed until a planned briefing is done", async () => {
+      await fastify.db.volunteerRepository.update(
+        { id: volunteer.id },
+        { statusCommunication: VolunteerStateCommunicationType.CALLED },
+      );
+      const statusOf = async () =>
+        (
+          await fastify.db.volunteerRepository.findOneByOrFail({
+            id: volunteer.id,
+          })
+        ).statusCommunication;
+
+      const { id } = (await plan(day(1), CommunicationType.BRIEF)).json().data;
+      expect(await statusOf()).toBe(VolunteerStateCommunicationType.CALLED);
+
+      await patch(id, { remindOn: null });
+      expect(await statusOf()).toBe(VolunteerStateCommunicationType.BRIEFED);
+    });
+
+    it("rejects a plan on an agent communication", async () => {
+      const res = await fastify.inject({
+        method: "POST",
+        url: `/agent/${agent.id}/communication`,
+        payload: {
+          contactType: ContactType.CALL,
+          contactMethod: ContactMethodType.PHONE,
+          date: new Date().toISOString(),
+          remindOn: day(1),
+        },
+        cookies: { [accessCookieName]: cookie },
+      });
+      expect(res.statusCode).toBe(400);
+
+      const other = await createOther(user.id);
+      expect((await patch(other.id, { remindOn: day(1) })).statusCode).toBe(
+        400,
+      );
+    });
+
+    it("hides open plans from the volunteer, not from staff", async () => {
+      const { id } = (await plan(day(1))).json().data;
+      const email = `communication-self-${suffix}@test.need4deed.org`;
+      await fastify.db.userRepository.save(
+        new User({
+          email,
+          password: await hashPassword(PASSWORD),
+          role: UserRole.VOLUNTEER,
+          isActive: true,
+          personId: volunteer.personId,
+        }),
+      );
+      const login = await fastify.inject({
+        method: "POST",
+        url: "/auth/login",
+        payload: { email, password: PASSWORD },
+      });
+      const selfCookie = login.cookies.find((c) => c.name === accessCookieName)
+        ?.value as string;
+
+      const read = (as: string) =>
+        fastify.inject({
+          method: "GET",
+          url: `/volunteer/${volunteer.id}/communication`,
+          cookies: { [accessCookieName]: as },
+        });
+      const ids = async (as: string) =>
+        (await read(as)).json().data.map((c: { id: number }) => c.id);
+
+      expect(await ids(cookie)).toContain(id);
+      const own = await read(selfCookie);
+      expect(own.statusCode, own.body).toBe(200);
+      expect(await ids(selfCookie)).not.toContain(id);
+      expect(
+        own
+          .json()
+          .data.every((c: { remindOn: unknown }) => c.remindOn === null),
+      ).toBe(true);
     });
   });
 });

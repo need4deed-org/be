@@ -1,20 +1,18 @@
 import { BadRequestError } from "../../../config";
+import { berlinDateOf } from "../../../services/jobs/berlin-dates";
 
 export const MAX_HOURS_PER_ENTRY = 24;
-
-const berlinToday = (now: Date) =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(now);
 
 const dayOf = (date: Date | string) =>
   typeof date === "string" && date.length === 10
     ? date
-    : berlinToday(new Date(date));
+    : berlinDateOf(new Date(date));
 
 export function validateActivityLogEntry(
   { date, hours }: { date?: Date | string; hours?: number },
   now = new Date(),
 ): void {
-  if (date !== undefined && dayOf(date) > berlinToday(now)) {
+  if (date !== undefined && dayOf(date) > berlinDateOf(now)) {
     throw new BadRequestError("Hours can't be logged for a future date.");
   }
   if (hours !== undefined && Number(hours) > MAX_HOURS_PER_ENTRY) {
