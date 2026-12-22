@@ -17,7 +17,7 @@ async function readFromCdn(url: string): Promise<string | null> {
   }
   if (!response.ok) {
     throw new CdnUnavailableError(
-      `The CDN answered ${response.status} for ${url}.`,
+      `The CDN answered ${response.status} for this file.`,
     );
   }
   return response.text();
