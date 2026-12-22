@@ -34,6 +34,7 @@ export class SmtpEmailTransport implements EmailTransport {
       text: msg.text,
       html: msg.html,
       ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
+      ...(msg.messageId !== undefined ? { messageId: msg.messageId } : {}),
     });
   }
 }

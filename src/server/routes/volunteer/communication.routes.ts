@@ -1,6 +1,6 @@
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import { ApiVolunteerCommunicationPost, UserRole } from "need4deed-sdk";
-import { IsNull } from "typeorm";
+import { In, IsNull } from "typeorm";
 import { UnauthorizedError } from "../../../config";
 import Communication from "../../../data/entity/communication.entity";
 import { dtoCommunication } from "../../../services/dto/dto-communication";
@@ -52,6 +52,18 @@ export default function volunteerCommunicationRoutes(
       const communications = await fastify.db.communicationRepository.find({
         where: { volunteerId, ...(isSelf ? { remindOn: IsNull() } : {}) },
       });
+      if (!isSelf && communications.length > 0) {
+        const emails = await fastify.db.emailMessageRepository.find({
+          select: { communicationId: true, subject: true, direction: true },
+          where: { communicationId: In(communications.map(({ id }) => id)) },
+        });
+        const byCommunication = new Map(
+          emails.map((email) => [email.communicationId, email]),
+        );
+        communications.forEach((communication) => {
+          communication.email = byCommunication.get(communication.id);
+        });
+      }
 
       return reply.status(200).send({
         message: `List of communications for volunteer_id:${volunteerId}`,

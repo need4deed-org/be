@@ -14,6 +14,7 @@ export interface EmailMessage {
   from?: string;
   attachments?: EmailAttachment[];
   redactReport?: boolean;
+  messageId?: string;
 }
 
 export type SlackChannel = "ops" | "arrivals" | "activity";
