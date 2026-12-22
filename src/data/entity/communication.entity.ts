@@ -11,8 +11,10 @@ import {
   Entity,
   JoinColumn,
   ManyToOne,
+  OneToOne,
   PrimaryGeneratedColumn,
 } from "typeorm";
+import EmailMessage from "./email-message.entity";
 import Agent from "./opportunity/agent.entity";
 import Opportunity from "./opportunity/opportunity.entity";
 import User from "./user.entity";
@@ -91,4 +93,7 @@ export default class Communication {
 
   @Column({ nullable: true })
   userId?: number;
+
+  @OneToOne(() => EmailMessage, (email) => email.communication)
+  email?: EmailMessage;
 }

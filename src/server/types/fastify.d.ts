@@ -9,6 +9,7 @@ import Comment from "../../data/entity/comment.entity";
 import Communication from "../../data/entity/communication.entity";
 import Deal from "../../data/entity/deal.entity";
 import Document from "../../data/entity/document.entity";
+import EmailMessage from "../../data/entity/email-message.entity";
 import EventN4DRegistration from "../../data/entity/event/event-n4d-registration.entity";
 import EventN4D from "../../data/entity/event/event.entity";
 import FieldTranslation from "../../data/entity/field_translation.entity";
@@ -58,6 +59,7 @@ declare module "fastify" {
       eventRepository: Repository<EventN4D>;
       eventN4DRegistrationRepository: Repository<EventN4DRegistration>;
       communicationRepository: Repository<Communication>;
+      emailMessageRepository: Repository<EmailMessage>;
       activityLogRepository: Repository<ActivityLog>;
       appreciationRepository: Repository<Appreciation>;
       opportunityRepository: Repository<Opportunity>;

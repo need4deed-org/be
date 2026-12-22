@@ -755,6 +755,14 @@
             "remindOn": {
               "type": ["string", "null"],
               "format": "date"
+            },
+            "email": {
+              "type": "object",
+              "required": ["subject", "direction"],
+              "properties": {
+                "subject": { "type": "string" },
+                "direction": { "type": "string", "enum": ["sent", "received"] }
+              }
             }
           }
         }

@@ -7,6 +7,7 @@ import Comment from "../../data/entity/comment.entity";
 import Communication from "../../data/entity/communication.entity";
 import Deal from "../../data/entity/deal.entity";
 import Document from "../../data/entity/document.entity";
+import EmailMessage from "../../data/entity/email-message.entity";
 import EventN4DRegistration from "../../data/entity/event/event-n4d-registration.entity";
 import EventN4D from "../../data/entity/event/event.entity";
 import FieldTranslation from "../../data/entity/field_translation.entity";
@@ -60,6 +61,7 @@ const typeormPlugin: FastifyPluginAsync = async (fastify) => {
       eventN4DRegistrationRepository:
         dataSource.getRepository(EventN4DRegistration),
       communicationRepository: dataSource.getRepository(Communication),
+      emailMessageRepository: dataSource.getRepository(EmailMessage),
       activityLogRepository: dataSource.getRepository(ActivityLog),
       appreciationRepository: dataSource.getRepository(Appreciation),
       opportunityVolunteerRepository:

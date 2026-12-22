@@ -6,6 +6,7 @@ export const RoutePrefix = {
   AUDIT_LOG: "/audit-log",
   COMMENT: "/comment",
   COMMUNICATION: "/communication",
+  EMAIL: "/email",
   COMMUTE: "/commute",
   CONTACT: "/contact",
   DISTRICT_GEOMETRY: "/district-geometry",
