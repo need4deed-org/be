@@ -39,6 +39,7 @@ export const RoutePrefix = {
   REQUEST_RESET: "/request-reset",
   RESET_PASSWORD: "/password-reset",
   SEARCH: "/search",
+  SITE_PAGE: "/site-page",
   CHANGE_PASSWORD: "/password-change",
   REGISTER: "/register",
   SWAGGER: "/swagger",

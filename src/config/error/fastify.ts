@@ -1,7 +1,9 @@
 import {
   AdminUserActionErrorCode,
   ApiEmailTemplateSaveError,
+  ApiSitePageSaveError,
   EmailTemplateSaveErrorCode,
+  SitePageSaveErrorCode,
 } from "need4deed-sdk";
 import { BaseError } from "./base";
 
@@ -94,6 +96,20 @@ const EMAIL_TEMPLATE_SAVE_STATUS: Partial<
 export class EmailTemplateSaveError extends BaseError {
   constructor({ code, message, ...details }: ApiEmailTemplateSaveError) {
     super(message, EMAIL_TEMPLATE_SAVE_STATUS[code] ?? 400, true, {
+      code,
+      ...details,
+    });
+  }
+}
+
+const SITE_PAGE_SAVE_STATUS: Partial<Record<SitePageSaveErrorCode, number>> = {
+  not_editable: 403,
+  version_conflict: 409,
+};
+
+export class SitePageSaveError extends BaseError {
+  constructor({ code, message, ...details }: ApiSitePageSaveError) {
+    super(message, SITE_PAGE_SAVE_STATUS[code] ?? 400, true, {
       code,
       ...details,
     });
