@@ -272,3 +272,60 @@ describe("applyDatedMatchChanges", () => {
     expect(query).not.toHaveBeenCalled();
   });
 });
+
+describe("applyDatedMatchChanges on the schema of its migration", () => {
+  const suffix = randomNumericSuffix();
+  let queryRunner: QueryRunner;
+  let volunteer: Volunteer;
+  let opportunity: Opportunity;
+
+  beforeAll(async () => {
+    if (!dataSource.isInitialized) {
+      await dataSource.initialize();
+    }
+    queryRunner = dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+    const manager = queryRunner.manager;
+
+    volunteer = await createVolunteer(manager, {
+      statusEngagement: VolunteerStateEngagementType.AVAILABLE,
+    });
+    opportunity = await createOpportunity(
+      manager,
+      `December old schema ${suffix}`,
+    );
+    await manager.save(
+      new OpportunityVolunteer({
+        volunteerId: volunteer.id,
+        opportunityId: opportunity.id,
+        status: PENDING,
+      }),
+    );
+    await queryRunner.query(
+      `ALTER TABLE "volunteer_audit_log" DROP COLUMN "match"`,
+    );
+  });
+
+  afterAll(async () => {
+    await queryRunner?.rollbackTransaction();
+    await queryRunner?.release();
+  });
+
+  it("logs the engagement change without the later audit-log match column", async () => {
+    await applyDatedMatchChanges(queryRunner, [
+      [volunteer.id, opportunity.id, PENDING, ACTIVE, null, "2026-01-01"],
+    ]);
+
+    const rows: { detail: string }[] = await queryRunner.query(
+      `SELECT detail FROM "volunteer_audit_log"
+        WHERE volunteer_id = $1 AND type = 'availability_changed'`,
+      [volunteer.id],
+    );
+    expect(rows).toEqual([
+      {
+        detail: `Status changed from ${VolunteerStateEngagementType.AVAILABLE} to ${VolunteerStateEngagementType.ACTIVE}.`,
+      },
+    ]);
+  });
+});

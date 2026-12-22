@@ -25,7 +25,25 @@ const exists = vi.fn();
 const update = vi.fn();
 const findOne = vi.fn();
 const save = vi.fn();
-const manager = { exists, update, findOne, save } as unknown as EntityManager;
+const into = vi.fn();
+const createQueryBuilder = () => ({
+  insert: () => ({
+    into: (target: unknown, columns: string[]) => {
+      into(target, columns);
+      return {
+        values: (values: object) => ({
+          execute: () => save(target, values),
+        }),
+      };
+    },
+  }),
+});
+const manager = {
+  exists,
+  update,
+  findOne,
+  createQueryBuilder,
+} as unknown as EntityManager;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -86,6 +104,10 @@ describe("syncVolunteerEngagement", () => {
       },
     );
     expect(save).toHaveBeenCalledTimes(1);
+    expect(into).toHaveBeenCalledWith(
+      VolunteerAuditLog,
+      expect.not.arrayContaining(["match"]),
+    );
     expect(save).toHaveBeenCalledWith(
       VolunteerAuditLog,
       expect.objectContaining({
