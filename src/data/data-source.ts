@@ -33,6 +33,7 @@ import OpportunityVolunteer from "./entity/m2m/opportunity-volunteer";
 import OrganizationPerson from "./entity/m2m/organization-person";
 import PostBookmark from "./entity/m2m/post-bookmark";
 import PostReaction from "./entity/m2m/post-reaction";
+import MailboxSyncState from "./entity/mailbox-sync-state.entity";
 import NotionRelation from "./entity/notion-relation.entity";
 import Accompanying from "./entity/opportunity/accompanying.entity";
 import Agent from "./entity/opportunity/agent.entity";
@@ -96,6 +97,7 @@ export const dataSource = new DataSource({
     CommentPerson,
     Communication,
     EmailMessage,
+    MailboxSyncState,
     Config,
     Deal,
     DealActivity,

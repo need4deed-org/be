@@ -1,0 +1,250 @@
+import { createHash } from "node:crypto";
+import { FastifyInstance } from "fastify";
+import { AddressObject, ParsedMail, simpleParser } from "mailparser";
+import { ContactMethodType, ContactType } from "need4deed-sdk";
+import { In, QueryFailedError } from "typeorm";
+import { DeactivatedVolunteerError } from "../../config";
+import Communication from "../../data/entity/communication.entity";
+import EmailMessage from "../../data/entity/email-message.entity";
+import MailboxSyncState from "../../data/entity/mailbox-sync-state.entity";
+import { assertVolunteerNotErased } from "../../server/utils/data/is-volunteer-deactivated";
+import { resolveNeed4deedAgentId } from "../../server/utils/data/need4deed-agent";
+import { withoutQuotedHistory } from "./email-text";
+import { MailboxReader } from "./imap-reader";
+
+export interface MailboxSyncSummary {
+  read: number;
+  recorded: number;
+  duplicate: number;
+  noVolunteer: number;
+}
+
+export const emptySummary = (): MailboxSyncSummary => ({
+  read: 0,
+  recorded: 0,
+  duplicate: 0,
+  noVolunteer: 0,
+});
+
+type Outcome = "recorded" | "duplicate" | "noVolunteer";
+
+interface SyncContext {
+  mailbox: string;
+  ownAddresses: Set<string>;
+  volunteerByEmail: Map<string, number>;
+}
+
+const addressesOf = (field?: AddressObject | AddressObject[]): string[] =>
+  (Array.isArray(field) ? field : field ? [field] : [])
+    .flatMap(({ value }) => value)
+    .map(({ address }) => address?.trim().toLowerCase())
+    .filter((address): address is string => Boolean(address));
+
+const referencesOf = (parsed: ParsedMail): string[] => [
+  ...(parsed.inReplyTo ? [parsed.inReplyTo] : []),
+  ...(Array.isArray(parsed.references)
+    ? parsed.references
+    : parsed.references
+      ? [parsed.references]
+      : []),
+];
+
+function fallbackMessageId(
+  from: string,
+  to: string[],
+  cc: string[],
+  date: Date | undefined,
+  subject: string,
+): string {
+  const hash = createHash("sha256")
+    .update(
+      [
+        from,
+        to.join(","),
+        cc.join(","),
+        date?.toISOString() ?? "",
+        subject,
+      ].join("|"),
+    )
+    .digest("hex");
+  return `<generated-${hash}@need4deed.org>`;
+}
+
+export async function loadVolunteerEmails(
+  fastify: FastifyInstance,
+): Promise<Map<string, number>> {
+  const manager = fastify.db.volunteerRepository.manager;
+  const need4deedAgentId = await resolveNeed4deedAgentId(manager);
+  const rows: { id: number; email: string }[] = await manager.query(
+    `SELECT v.id, lower(trim(p.email)) AS email
+       FROM volunteer v JOIN person p ON p.id = v.person_id
+      WHERE p.email IS NOT NULL AND trim(p.email) <> ''
+        AND (v.owner_agent_id IS NULL OR v.owner_agent_id = $1)
+      ORDER BY v.id`,
+    [need4deedAgentId],
+  );
+  const byEmail = new Map<string, number>();
+  rows.forEach(({ id, email }) => {
+    if (!byEmail.has(email)) {
+      byEmail.set(email, Number(id));
+    }
+  });
+  return byEmail;
+}
+
+async function findTarget(
+  fastify: FastifyInstance,
+  parsed: ParsedMail,
+  {
+    from,
+    recipients,
+    isSent,
+  }: { from: string; recipients: string[]; isSent: boolean },
+  { volunteerByEmail }: SyncContext,
+): Promise<{ volunteerId: number; opportunityId?: number } | null> {
+  const references = referencesOf(parsed);
+  if (references.length > 0) {
+    const original = await fastify.db.emailMessageRepository.findOne({
+      where: { messageId: In(references) },
+      relations: { communication: true },
+    });
+    const volunteerId = original?.communication?.volunteerId;
+    if (volunteerId) {
+      return {
+        volunteerId,
+        opportunityId: original.communication?.opportunityId ?? undefined,
+      };
+    }
+  }
+  const addresses = isSent ? recipients : [from];
+  for (const address of addresses) {
+    const volunteerId = volunteerByEmail.get(address);
+    if (volunteerId) {
+      return { volunteerId };
+    }
+  }
+  return null;
+}
+
+const isUniqueViolation = (err: unknown) =>
+  err instanceof QueryFailedError &&
+  (err as QueryFailedError & { code?: string }).code === "23505";
+
+export async function recordEmail(
+  fastify: FastifyInstance,
+  source: Buffer,
+  context: SyncContext,
+): Promise<Outcome> {
+  const parsed = await simpleParser(source);
+  const from = addressesOf(parsed.from)[0] ?? "";
+  const to = addressesOf(parsed.to);
+  const cc = addressesOf(parsed.cc);
+  const subject = parsed.subject?.trim() ?? "";
+  const messageId =
+    parsed.messageId?.trim() ||
+    fallbackMessageId(from, to, cc, parsed.date, subject);
+
+  if (await fastify.db.emailMessageRepository.existsBy({ messageId })) {
+    return "duplicate";
+  }
+
+  const isSent = context.ownAddresses.has(from);
+  const target = await findTarget(
+    fastify,
+    parsed,
+    { from, recipients: [...to, ...cc], isSent },
+    context,
+  );
+  if (!target) {
+    return "noVolunteer";
+  }
+
+  const sentAt = parsed.date ?? new Date();
+  const rawText = parsed.text ?? "";
+  const text = referencesOf(parsed).length
+    ? withoutQuotedHistory(rawText)
+    : rawText.trim();
+  try {
+    await fastify.db.communicationRepository.manager.transaction(
+      async (manager) => {
+        await assertVolunteerNotErased(manager, target.volunteerId);
+        const communication = await manager.getRepository(Communication).save(
+          new Communication({
+            contactType: ContactType.TEXT_EMAIL,
+            contactMethod: ContactMethodType.EMAIL,
+            date: sentAt,
+            volunteerId: target.volunteerId,
+            opportunityId: target.opportunityId,
+          }),
+        );
+        await manager.getRepository(EmailMessage).save(
+          new EmailMessage({
+            communicationId: communication.id,
+            direction: isSent ? "sent" : "received",
+            messageId,
+            inReplyTo: parsed.inReplyTo ?? null,
+            subject,
+            text,
+            fromAddress: from,
+            toAddresses: to,
+            ccAddresses: cc,
+            mailbox: context.mailbox,
+            sentAt,
+          }),
+        );
+      },
+    );
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      return "duplicate";
+    }
+    if (err instanceof DeactivatedVolunteerError) {
+      return "noVolunteer";
+    }
+    throw err;
+  }
+  return "recorded";
+}
+
+export async function syncMailbox(
+  fastify: FastifyInstance,
+  reader: MailboxReader,
+  {
+    mailbox,
+    ownAddresses,
+    importOnly,
+  }: { mailbox: string; ownAddresses: Set<string>; importOnly: boolean },
+): Promise<MailboxSyncSummary> {
+  const summary = emptySummary();
+  const context: SyncContext = {
+    mailbox,
+    ownAddresses,
+    volunteerByEmail: await loadVolunteerEmails(fastify),
+  };
+  const states = fastify.db.mailboxSyncStateRepository;
+
+  for (const folder of await reader.folders()) {
+    const state = await states.findOneBy({ mailbox, folder });
+    if (importOnly && state) {
+      continue;
+    }
+    const { uidValidity } = await reader.open(folder);
+    let lastUid = state?.uidValidity === uidValidity ? state.lastUid : 0;
+    for await (const { uid, source } of reader.messagesAfter(lastUid)) {
+      summary.read += 1;
+      summary[await recordEmail(fastify, source, context)] += 1;
+      lastUid = Math.max(lastUid, uid);
+    }
+    await states.save(
+      new MailboxSyncState({
+        id: state?.id,
+        mailbox,
+        folder,
+        uidValidity,
+        lastUid,
+        syncedAt: new Date(),
+      }),
+    );
+  }
+  return summary;
+}
