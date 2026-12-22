@@ -37,7 +37,7 @@ const openFromEnv: OpenReader = ({ user, password }) =>
   });
 
 const describe = (mailbox: string, s: MailboxSyncSummary) =>
-  `${mailbox}: ${s.read} read, ${s.recorded} recorded, ${s.duplicate} already there, ${s.noVolunteer} without a volunteer`;
+  `${mailbox}: ${s.read} read, ${s.recorded} recorded, ${s.duplicate} already there, ${s.noVolunteer} without a volunteer, ${s.failed} failed`;
 
 export async function syncMailboxEmails(
   fastify: FastifyInstance,

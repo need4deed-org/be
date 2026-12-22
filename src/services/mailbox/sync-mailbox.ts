@@ -7,6 +7,7 @@ import { DeactivatedVolunteerError } from "../../config";
 import Communication from "../../data/entity/communication.entity";
 import EmailMessage from "../../data/entity/email-message.entity";
 import MailboxSyncState from "../../data/entity/mailbox-sync-state.entity";
+import logger from "../../logger";
 import { assertVolunteerNotErased } from "../../server/utils/data/is-volunteer-deactivated";
 import { resolveNeed4deedAgentId } from "../../server/utils/data/need4deed-agent";
 import { withoutQuotedHistory } from "./email-text";
@@ -17,6 +18,7 @@ export interface MailboxSyncSummary {
   recorded: number;
   duplicate: number;
   noVolunteer: number;
+  failed: number;
 }
 
 export const emptySummary = (): MailboxSyncSummary => ({
@@ -24,6 +26,7 @@ export const emptySummary = (): MailboxSyncSummary => ({
   recorded: 0,
   duplicate: 0,
   noVolunteer: 0,
+  failed: 0,
 });
 
 type Outcome = "recorded" | "duplicate" | "noVolunteer";
@@ -232,7 +235,14 @@ export async function syncMailbox(
     let lastUid = state?.uidValidity === uidValidity ? state.lastUid : 0;
     for await (const { uid, source } of reader.messagesAfter(lastUid)) {
       summary.read += 1;
-      summary[await recordEmail(fastify, source, context)] += 1;
+      try {
+        summary[await recordEmail(fastify, source, context)] += 1;
+      } catch (err) {
+        summary.failed += 1;
+        logger.error(
+          `mailbox sync: ${mailbox} ${folder} uid ${uid} not recorded: ${err instanceof Error ? err.name : "error"}`,
+        );
+      }
       lastUid = Math.max(lastUid, uid);
     }
     await states.save(

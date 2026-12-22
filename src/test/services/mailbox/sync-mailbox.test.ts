@@ -189,6 +189,7 @@ describe("mailbox sync", () => {
       recorded: 2,
       duplicate: 0,
       noVolunteer: 0,
+      failed: 0,
     });
     const emails = await emailsOf(volunteer.id);
     expect(
@@ -310,6 +311,7 @@ describe("mailbox sync", () => {
       recorded: 0,
       duplicate: 0,
       noVolunteer: 3,
+      failed: 0,
     });
   });
 
@@ -371,6 +373,34 @@ describe("mailbox sync", () => {
     );
     expect(imported).toMatchObject({ read: 1, recorded: 1 });
     expect(again).toMatchObject({ read: 0, recorded: 0 });
+  });
+
+  it("counts an email that can't be recorded and goes on with the next", async () => {
+    const original = fastify.db.emailMessageRepository.existsBy.bind(
+      fastify.db.emailMessageRepository,
+    );
+    let calls = 0;
+    fastify.db.emailMessageRepository.existsBy = async (where) => {
+      calls += 1;
+      if (calls === 1) {
+        throw new Error("db hiccup");
+      }
+      return original(where);
+    };
+    try {
+      const summary = await sync({
+        INBOX: {
+          uidValidity: "1",
+          messages: [
+            { uid: 1, source: raw({ from: volunteerEmail, to: coordinators }) },
+            { uid: 2, source: raw({ from: volunteerEmail, to: coordinators }) },
+          ],
+        },
+      });
+      expect(summary).toMatchObject({ read: 2, recorded: 1, failed: 1 });
+    } finally {
+      fastify.db.emailMessageRepository.existsBy = original;
+    }
   });
 
   it("starts a folder over when its UIDVALIDITY changed, without duplicates", async () => {
