@@ -238,6 +238,40 @@ describe("free-text emails from the volunteer tracker", () => {
     expect((await readEmail(id, UserRole.AGENT)).statusCode).toBe(403);
   });
 
+  it("doesn't show email subjects to the volunteer in their own tracker", async () => {
+    vi.spyOn(fastify.notify, "emailFreeText").mockResolvedValue();
+    await send(volunteer.id, { subject: "Nur intern", text: "Text" });
+    const email = `volunteer-self-${suffix}@test.need4deed.org`;
+    await fastify.db.userRepository.save(
+      new User({
+        email,
+        password: await hashPassword(PASSWORD),
+        role: UserRole.VOLUNTEER,
+        isActive: true,
+        personId: volunteer.personId,
+      }),
+    );
+    const login = await fastify.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email, password: PASSWORD },
+    });
+    const res = await fastify.inject({
+      method: "GET",
+      url: `/volunteer/${volunteer.id}/communication`,
+      cookies: {
+        [accessCookieName]: login.cookies.find(
+          (c) => c.name === accessCookieName,
+        )?.value as string,
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.length).toBeGreaterThan(0);
+    expect(
+      res.json().data.every((c: { email?: unknown }) => c.email === undefined),
+    ).toBe(true);
+  });
+
   it("answers 404 for a row without an email", async () => {
     const row = await fastify.db.communicationRepository.save({
       contactType: ContactType.CALL,
