@@ -302,26 +302,34 @@ describe("applyDatedMatchChanges on the schema of its migration", () => {
         status: PENDING,
       }),
     );
-    await queryRunner.query(
-      `ALTER TABLE "volunteer_audit_log" DROP COLUMN "match"`,
-    );
   });
 
   afterAll(async () => {
-    await queryRunner?.rollbackTransaction();
+    if (queryRunner?.isTransactionActive) {
+      await queryRunner.rollbackTransaction();
+    }
     await queryRunner?.release();
   });
 
   it("logs the engagement change without the later audit-log match column", async () => {
-    await applyDatedMatchChanges(queryRunner, [
-      [volunteer.id, opportunity.id, PENDING, ACTIVE, null, "2026-01-01"],
-    ]);
+    let rows: { detail: string }[];
+    // The dropped column locks the shared table, so roll back right away.
+    try {
+      await queryRunner.query(
+        `ALTER TABLE "volunteer_audit_log" DROP COLUMN "match"`,
+      );
+      await applyDatedMatchChanges(queryRunner, [
+        [volunteer.id, opportunity.id, PENDING, ACTIVE, null, "2026-01-01"],
+      ]);
+      rows = await queryRunner.query(
+        `SELECT detail FROM "volunteer_audit_log"
+          WHERE volunteer_id = $1 AND type = 'availability_changed'`,
+        [volunteer.id],
+      );
+    } finally {
+      await queryRunner.rollbackTransaction();
+    }
 
-    const rows: { detail: string }[] = await queryRunner.query(
-      `SELECT detail FROM "volunteer_audit_log"
-        WHERE volunteer_id = $1 AND type = 'availability_changed'`,
-      [volunteer.id],
-    );
     expect(rows).toEqual([
       {
         detail: `Status changed from ${VolunteerStateEngagementType.AVAILABLE} to ${VolunteerStateEngagementType.ACTIVE}.`,

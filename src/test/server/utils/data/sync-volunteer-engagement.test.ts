@@ -104,10 +104,13 @@ describe("syncVolunteerEngagement", () => {
       },
     );
     expect(save).toHaveBeenCalledTimes(1);
-    expect(into).toHaveBeenCalledWith(
-      VolunteerAuditLog,
-      expect.not.arrayContaining(["match"]),
-    );
+    expect(into).toHaveBeenCalledWith(VolunteerAuditLog, [
+      "volunteerId",
+      "type",
+      "detail",
+      "occurredAt",
+      "actorUserId",
+    ]);
     expect(save).toHaveBeenCalledWith(
       VolunteerAuditLog,
       expect.objectContaining({

@@ -72,15 +72,6 @@ export async function syncVolunteerEngagement(
   }
 }
 
-// Explicit columns: data migrations call this before later audit-log columns exist.
-const ENGAGEMENT_LOG_COLUMNS: (keyof VolunteerAuditLog)[] = [
-  "volunteerId",
-  "type",
-  "detail",
-  "occurredAt",
-  "actorUserId",
-];
-
 export async function logEngagementChange(
   manager: EntityManager,
   volunteerId: number,
@@ -88,17 +79,19 @@ export async function logEngagementChange(
   to: VolunteerStateEngagementType,
   actorUserId?: number,
 ): Promise<void> {
+  const values: Partial<VolunteerAuditLog> = {
+    volunteerId,
+    type: "availability_changed",
+    detail: engagementChangeDetail(from, to),
+    occurredAt: new Date(),
+    actorUserId,
+  };
+  // Explicit columns: data migrations call this before later audit-log columns exist.
   await manager
     .createQueryBuilder()
     .insert()
-    .into(VolunteerAuditLog, ENGAGEMENT_LOG_COLUMNS)
-    .values({
-      volunteerId,
-      type: "availability_changed",
-      detail: engagementChangeDetail(from, to),
-      occurredAt: new Date(),
-      actorUserId,
-    })
+    .into(VolunteerAuditLog, Object.keys(values))
+    .values(values)
     .execute();
 }
 
