@@ -52,6 +52,17 @@ describe("SmtpEmailTransport", () => {
     ]);
   });
 
+  it("passes our Message-ID through to nodemailer", async () => {
+    await transport.send({
+      to: "vera@example.com",
+      subject: "Hi",
+      text: "Hello",
+      messageId: "<abc@need4deed.org>",
+    });
+
+    expect(sendMail.mock.calls[0][0].messageId).toBe("<abc@need4deed.org>");
+  });
+
   it("sends no attachments key when there are none", async () => {
     await transport.send({
       to: "vera@example.com",
