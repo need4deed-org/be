@@ -315,6 +315,7 @@ describe("applyDatedMatchChanges on the schema of its migration", () => {
     let rows: { detail: string }[];
     // The dropped column locks the shared table, so roll back right away.
     try {
+      await queryRunner.query(`SET LOCAL lock_timeout = '2s'`);
       await queryRunner.query(
         `ALTER TABLE "volunteer_audit_log" DROP COLUMN "match"`,
       );
