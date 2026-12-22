@@ -25,3 +25,4 @@ export * from "./translation.schema";
 export * from "./postcode.schema";
 export * from "./search.schema";
 export * from "./email-template.schema";
+export * from "./site-page.schema";
