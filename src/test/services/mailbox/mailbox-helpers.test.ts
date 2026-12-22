@@ -1,5 +1,9 @@
+import { FastifyInstance } from "fastify";
 import { describe, expect, it } from "vitest";
-import { configuredMailboxes } from "../../../services/jobs/sync-mailbox-emails";
+import {
+  configuredMailboxes,
+  syncMailboxEmails,
+} from "../../../services/jobs/sync-mailbox-emails";
 import { withoutQuotedHistory } from "../../../services/mailbox/email-text";
 import { isReadFolder } from "../../../services/mailbox/imap-reader";
 
@@ -52,5 +56,37 @@ describe("configuredMailboxes", () => {
 
   it("skips a mailbox without credentials", () => {
     expect(configuredMailboxes({ IMAP_VOLUNTEER_USER: "v@x" })).toEqual([]);
+  });
+});
+
+describe("syncMailboxEmails", () => {
+  it("still reads the other mailbox when one can't log in", async () => {
+    const reports: string[] = [];
+    const fastify = {
+      notify: { activity: async (text: string) => void reports.push(text) },
+    } as unknown as FastifyInstance;
+    const opened: string[] = [];
+    await syncMailboxEmails(
+      fastify,
+      [
+        { user: "volunteer@x", password: "a", importOnly: true },
+        { user: "coordinators@x", password: "b", importOnly: false },
+      ],
+      async ({ user }) => {
+        opened.push(user);
+        if (user === "volunteer@x") {
+          throw new Error("auth failed");
+        }
+        return {
+          folders: async () => [],
+          open: async () => ({ uidValidity: "1" }),
+          messagesAfter: async function* () {},
+          close: async () => undefined,
+        };
+      },
+    );
+    expect(opened).toEqual(["volunteer@x", "coordinators@x"]);
+    expect(reports[0]).toContain("volunteer@x: failed");
+    expect(reports[0]).toContain("coordinators@x: 0 read");
   });
 });

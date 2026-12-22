@@ -55,6 +55,7 @@ export async function openImapReader({
     logger: false,
   });
   await client.connect();
+  let openedCount = 0;
 
   return {
     async folders() {
@@ -63,9 +64,13 @@ export async function openImapReader({
     },
     async open(folder) {
       const mailbox = await client.mailboxOpen(folder, { readOnly: true });
+      openedCount = mailbox.exists;
       return { uidValidity: String(mailbox.uidValidity) };
     },
     async *messagesAfter(lastUid) {
+      if (openedCount === 0) {
+        return;
+      }
       for await (const message of client.fetch(
         `${lastUid + 1}:*`,
         { uid: true, source: true },

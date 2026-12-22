@@ -57,16 +57,23 @@ export async function syncMailboxEmails(
   );
   const lines: string[] = [];
   for (const account of mailboxes) {
-    const reader = await openReader(account);
     try {
-      const summary = await syncMailbox(fastify, reader, {
-        mailbox: account.user.toLowerCase(),
-        ownAddresses,
-        importOnly: account.importOnly,
-      });
-      lines.push(describe(account.user, summary));
-    } finally {
-      await reader.close();
+      const reader = await openReader(account);
+      try {
+        const summary = await syncMailbox(fastify, reader, {
+          mailbox: account.user.toLowerCase(),
+          ownAddresses,
+          importOnly: account.importOnly,
+        });
+        lines.push(describe(account.user, summary));
+      } finally {
+        await reader.close();
+      }
+    } catch (err) {
+      logger.error(
+        `mailbox sync: ${account.user} failed: ${err instanceof Error ? err.message : "error"}`,
+      );
+      lines.push(`${account.user}: failed, see the logs`);
     }
   }
   const report = `Mailbox sync: ${lines.join("; ")}`;

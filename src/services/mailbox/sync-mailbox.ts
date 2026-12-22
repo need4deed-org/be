@@ -34,7 +34,7 @@ type Outcome = "recorded" | "duplicate" | "noVolunteer";
 interface SyncContext {
   mailbox: string;
   ownAddresses: Set<string>;
-  volunteerByEmail: Map<string, number>;
+  volunteerByEmail: () => Promise<Map<string, number>>;
 }
 
 const addressesOf = (field?: AddressObject | AddressObject[]): string[] =>
@@ -120,8 +120,9 @@ async function findTarget(
     }
   }
   const addresses = isSent ? recipients : [from];
+  const byEmail = await volunteerByEmail();
   for (const address of addresses) {
-    const volunteerId = volunteerByEmail.get(address);
+    const volunteerId = byEmail.get(address);
     if (volunteerId) {
       return { volunteerId };
     }
@@ -219,14 +220,14 @@ export async function syncMailbox(
   }: { mailbox: string; ownAddresses: Set<string>; importOnly: boolean },
 ): Promise<MailboxSyncSummary> {
   const summary = emptySummary();
+  let volunteers: Promise<Map<string, number>> | undefined;
   const context: SyncContext = {
     mailbox,
     ownAddresses,
-    volunteerByEmail: await loadVolunteerEmails(fastify),
+    volunteerByEmail: () => (volunteers ??= loadVolunteerEmails(fastify)),
   };
-  const states = fastify.db.mailboxSyncStateRepository;
-
   for (const folder of await reader.folders()) {
+    const states = fastify.db.mailboxSyncStateRepository;
     const state = await states.findOneBy({ mailbox, folder });
     if (importOnly && state) {
       continue;
