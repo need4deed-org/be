@@ -1,5 +1,8 @@
-import { addWorkingDays } from "need4deed-sdk";
+import { addWorkingDays, BerlinDate } from "need4deed-sdk";
 import { berlinTimeZone } from "../../config";
+
+export const berlinDateOf = (date: Date): BerlinDate =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: berlinTimeZone }).format(date);
 
 export function addDays(date: Date, n: number): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + n);

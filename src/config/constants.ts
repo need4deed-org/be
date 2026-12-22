@@ -137,6 +137,8 @@ export const emailNewAccompanyingManifestUrl =
   CDNBaseUrl + "/emails/confirmationaccompanying.json";
 
 export const emailTaggedManifestUrl = CDNBaseUrl + "/emails/tagged.json";
+export const emailCommunicationReminderManifestUrl =
+  CDNBaseUrl + "/emails/communication-reminder.json";
 export const emailAgentAccessManifestUrl =
   CDNBaseUrl + "/emails/agent-access.json";
 export const emailSuggestionRequestManifestUrl =

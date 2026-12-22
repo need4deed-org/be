@@ -1,4 +1,5 @@
 import {
+  BerlinDate,
   CommunicationType,
   ContactMethodType,
   ContactType,
@@ -44,6 +45,12 @@ export default class Communication {
 
   @CreateDateColumn({ type: "timestamptz" })
   date: Date;
+
+  @Column({ type: "date", nullable: true })
+  remindOn?: BerlinDate | null;
+
+  @Column({ type: "timestamptz", nullable: true })
+  reminderSentAt?: Date | null;
 
   @ManyToOne(() => Volunteer, {
     nullable: true,

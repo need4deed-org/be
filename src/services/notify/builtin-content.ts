@@ -179,3 +179,41 @@ export const CGC_APPLICATION_BUILTIN: Record<Lang, LocaleContent> = {
     text: `Hallo {{ volunteerName }},\n\nfür ein Ehrenamt in einer Unterkunft für Geflüchtete brauchst du ein erweitertes Führungszeugnis, das wir für dich beantragen können. Bitte fülle das angehängte Dokument „EFZ_Antrag_V“ aus und schicke es uns als Antwort auf diese E-Mail zusammen mit einer Kopie deines Reisepasses (ein Aufenthaltstitel ist hier kein gültiger Ausweis) oder deines deutschen Personalausweises. Unser Community-Team ({{ communityEmail }}) ist in Kopie.\n\nSo füllst du das Formular aus:\n1. Oben rechts neben „Berlin, der“ trägst du das heutige Datum ein.\n2. Links neben „hiermit beantrage ich,“ trägst du deinen Vor- und Nachnamen ein.\n3. „Geb. am“: dein Geburtsdatum (TT.MM.JJJJ) sowie Ort/Bundesland und Land deiner Geburt.\n4. „Wohnhaft“ ist deine aktuelle Berliner Meldeadresse (Anmeldung).\n5. Unter „Mit freundlichen Grüßen,“ schreibst du deinen Namen und unterschreibst zusätzlich.\n\nSobald du uns das unterschriebene Formular geschickt hast, reichen wir den Antrag beim Bezirksamt ein. Das Führungszeugnis kommt in 2–4 Wochen per Post zu dir. Bitte gib uns Bescheid, wenn du es erhalten hast.\n\nFür ein regelmäßiges Engagement in einer Unterkunft brauchst du außerdem einen Nachweis über deine Masernimpfung.\n\nHier findest du zur Info unsere Datenschutzerklärung und die Vereinbarung zur ehrenamtlichen Teilnahme:\n{{ dataPrivacyUrl }}\n{{ agreementUrl }}\n\nSobald wir deine Unterlagen haben, vermitteln wir dich an die Unterkunft und du kannst direkt loslegen.\n\nViele Grüße\n{{ signature }}`,
   },
 };
+
+export interface CommunicationReminderLabels {
+  noName: string;
+  called: string;
+  triedToCall: string;
+  textedOrEmailed: string;
+  other: string;
+}
+
+export const COMMUNICATION_REMINDER_BUILTIN: Record<
+  Lang,
+  LocaleContent & { labels: CommunicationReminderLabels }
+> = {
+  [Lang.EN]: {
+    subject:
+      "Reminder: {{ contact }} with {{ volunteerName }} today — Need4Deed",
+    text: `Hi {{ recipientName }},\n\nyou planned {{ contact }} with {{ volunteerName }} for today.\n\nVolunteer profile: {{ link }}\n\nOnce it's done, log the contact there to close the plan.\n\nThe Need4Deed Team`,
+    labels: {
+      noName: "there",
+      called: "a call",
+      triedToCall: "a call",
+      textedOrEmailed: "a message",
+      other: "a contact",
+    },
+  },
+  [Lang.DE]: {
+    subject:
+      "Erinnerung: {{ contact }} mit {{ volunteerName }} heute — Need4Deed",
+    text: `Hallo {{ recipientName }},\n\ndu hast für heute {{ contact }} mit {{ volunteerName }} geplant.\n\nProfil der*des Ehrenamtlichen: {{ link }}\n\nWenn es erledigt ist, trag den Kontakt dort ein, um die Planung abzuschließen.\n\nViele Grüße\nNeed4Deed`,
+    labels: {
+      noName: "zusammen",
+      called: "einen Anruf",
+      triedToCall: "einen Anruf",
+      textedOrEmailed: "eine Nachricht",
+      other: "einen Kontakt",
+    },
+  },
+};

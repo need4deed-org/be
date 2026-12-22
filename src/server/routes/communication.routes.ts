@@ -4,6 +4,7 @@ import { NotFoundError } from "../../config";
 import { dtoCommunication } from "../../services/dto/dto-communication";
 import { idParamSchema } from "../schema";
 import { assertCommunicationAuthor } from "../utils";
+import { applyRemindOnPatch } from "../utils/data/communication-reminder";
 import { markVolunteerBriefed } from "../utils/data/mark-volunteer-briefed";
 import { assertVolunteerVisible } from "../utils/pii/volunteer-visibility";
 
@@ -57,6 +58,7 @@ export default async function communicationRoutes(
       const updatedCommunication = await communicationRepository.save({
         ...communication,
         ...request.body,
+        ...applyRemindOnPatch(communication, request.body),
       });
       await markVolunteerBriefed(fastify, updatedCommunication);
 

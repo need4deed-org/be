@@ -18,6 +18,7 @@ import { scanExpiredOnetimers } from "../../services/jobs/scan-expired-onetimers
 import { scanPostMatchCheckup } from "../../services/jobs/scan-post-match-checkup";
 import { scanRegularUpdate } from "../../services/jobs/scan-regular-update";
 import { scanStalePending } from "../../services/jobs/scan-stale-pending";
+import { sendCommunicationReminders } from "../../services/jobs/send-communication-reminders";
 import { runNamedCronJobs, runWithAdvisoryLock } from "../utils";
 
 const SCHEDULER_LOCK_ID = 20240707;
@@ -69,6 +70,12 @@ async function schedulerDailyPlugin(fastify: FastifyInstance): Promise<void> {
                 {
                   name: "scanRegularUpdate",
                   run: () => scanRegularUpdate(fastify),
+                },
+                {
+                  name: "sendCommunicationReminders",
+                  run: async () => {
+                    await sendCommunicationReminders(fastify);
+                  },
                 },
                 {
                   name: "pruneRefreshSessions",

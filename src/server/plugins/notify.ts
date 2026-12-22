@@ -12,6 +12,7 @@ import {
   DryRunEmailTransport,
   DryRunSlackTransport,
   EmailAgentAccessInput,
+  EmailCommunicationReminderInput,
   EmailSuggestionRequestInput,
   EmailTaggedInput,
   EmailTransport,
@@ -23,6 +24,7 @@ import {
   sendEmailAccompanyNotFound,
   sendEmailAgentAccess,
   sendEmailCgcApplication,
+  sendEmailCommunicationReminder,
   sendEmailIntroduction,
   sendEmailNewAccompanying,
   sendEmailNewRegular,
@@ -81,6 +83,9 @@ interface CronNotifyService {
   emailPostMatchCheckup(ov: OpportunityVolunteer): Promise<void>;
   emailAccompanyNotFound(opportunity: Opportunity): Promise<EmailDelivery>;
   emailRegularUpdate(opportunity: Opportunity): Promise<void>;
+  emailCommunicationReminder(
+    input: EmailCommunicationReminderInput,
+  ): Promise<void>;
 }
 
 declare module "fastify" {
@@ -293,6 +298,8 @@ async function notifyPlugin(fastify: FastifyInstance) {
     },
     emailRegularUpdate: (opportunity: Opportunity) =>
       sendEmailRegularUpdate(cronEmail, opportunity),
+    emailCommunicationReminder: (input: EmailCommunicationReminderInput) =>
+      sendEmailCommunicationReminder(emailNotify, input),
   });
 }
 

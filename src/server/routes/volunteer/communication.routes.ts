@@ -1,10 +1,12 @@
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import { ApiVolunteerCommunicationPost, UserRole } from "need4deed-sdk";
+import { IsNull } from "typeorm";
 import { UnauthorizedError } from "../../../config";
 import Communication from "../../../data/entity/communication.entity";
 import { dtoCommunication } from "../../../services/dto/dto-communication";
 import { idParamSchema } from "../../schema";
 import { isStaffRole } from "../../utils";
+import { assertRemindOnNotPast } from "../../utils/data/communication-reminder";
 import { lockLiveVolunteer } from "../../utils/data/is-volunteer-deactivated";
 import { markVolunteerBriefed } from "../../utils/data/mark-volunteer-briefed";
 
@@ -48,7 +50,7 @@ export default function volunteerCommunicationRoutes(
       }
 
       const communications = await fastify.db.communicationRepository.find({
-        where: { volunteerId },
+        where: { volunteerId, ...(isSelf ? { remindOn: IsNull() } : {}) },
       });
 
       return reply.status(200).send({
@@ -79,6 +81,7 @@ export default function volunteerCommunicationRoutes(
     },
     async (request, reply) => {
       const volunteerId = Number(request.params.id);
+      assertRemindOnNotPast(request.body.remindOn);
       const communication =
         await fastify.db.communicationRepository.manager.transaction(
           async (manager) => {
