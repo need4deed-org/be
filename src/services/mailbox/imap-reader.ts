@@ -4,6 +4,7 @@ import logger from "../../logger";
 export interface MailboxMessage {
   uid: number;
   source: Buffer;
+  receivedAt?: Date;
 }
 
 export interface MailboxReader {
@@ -86,11 +87,17 @@ export async function openImapReader({
       for (let start = 0; start < uids.length; start += FETCH_WINDOW) {
         for await (const message of client.fetch(
           uids.slice(start, start + FETCH_WINDOW).join(","),
-          { uid: true, source: true },
+          { uid: true, source: true, internalDate: true },
           { uid: true },
         )) {
           if (message.source) {
-            yield { uid: message.uid, source: message.source };
+            yield {
+              uid: message.uid,
+              source: message.source,
+              receivedAt: message.internalDate
+                ? new Date(message.internalDate)
+                : undefined,
+            };
           }
         }
       }

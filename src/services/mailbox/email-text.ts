@@ -8,13 +8,13 @@ const isAttribution = (line: string) =>
   line.length <= MAX_HEADER_LENGTH &&
   /^(On|Am) /i.test(line) &&
   /\d/.test(line) &&
-  /\b(wrote|schrieb)\b[^:]*:$/i.test(line);
+  /\b(wrote|schrieb)\b/i.test(line) &&
+  line.endsWith(":");
 
 const isWrappedAttribution = (line: string, next: string) =>
   /^(On|Am) /i.test(line) &&
-  !/[.!?]$/.test(line) &&
   !/^(On|Am) /i.test(next) &&
-  `${line}${next}`.includes("@") &&
+  (`${line}${next}`.includes("@") || /^(wrote|schrieb):$/i.test(next)) &&
   isAttribution(`${line} ${next}`);
 
 const startsQuote = (line: string, next: string) =>

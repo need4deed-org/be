@@ -70,6 +70,24 @@ describe("withoutQuotedHistory", () => {
     ).toBe("Hi,\nOn Friday I can come at 10.");
   });
 
+  it("cuts mailto headers, headers without an address and ones wrapped after an initial", () => {
+    expect(
+      withoutQuotedHistory(
+        "Ja gerne.\n\nAm Mo., 5. Jan. 2026 um 10:00 Uhr schrieb Anna Müller <anna@x.de<mailto:anna@x.de>>:\nHallo",
+      ),
+    ).toBe("Ja gerne.");
+    expect(
+      withoutQuotedHistory(
+        "Sure.\n\nOn Mon, 5 Jan 2026 at 10:00, Anna Smith via Need4Deed\nwrote:\n> Hi",
+      ),
+    ).toBe("Sure.");
+    expect(
+      withoutQuotedHistory(
+        "Sure.\n\nOn Mon, Jan 5, 2026 at 10:00 AM Anna J.\nSmith <anna@x.de> wrote:\nHi there",
+      ),
+    ).toBe("Sure.");
+  });
+
   it("handles a very long line quickly", () => {
     const line = `On ${"1 wrote x ".repeat(5000)}`;
     const started = Date.now();

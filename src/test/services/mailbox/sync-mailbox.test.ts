@@ -404,13 +404,25 @@ describe("mailbox sync", () => {
       date: "garbage",
     });
     const folders = {
-      INBOX: { uidValidity: "1", messages: [{ uid: 1, source: mail }] },
+      INBOX: {
+        uidValidity: "1",
+        messages: [
+          {
+            uid: 1,
+            source: mail,
+            receivedAt: new Date("2025-03-01T08:00:00.000Z"),
+          },
+        ],
+      },
     };
     await sync(folders);
     await fastify.db.mailboxSyncStateRepository.delete({
       mailbox: coordinators,
     });
     expect(await sync(folders)).toMatchObject({ duplicate: 1, recorded: 0 });
+    expect((await emailsOf(volunteer.id))[0].sentAt.toISOString()).toBe(
+      "2025-03-01T08:00:00.000Z",
+    );
   });
 
   it("reads only new mail on the next run, and volunteer@ only once", async () => {

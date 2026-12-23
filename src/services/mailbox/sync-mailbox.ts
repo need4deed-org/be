@@ -137,7 +137,8 @@ class UnreadableEmailError extends Error {
 
 const withoutNul = (value: string) => value.replaceAll("\u0000", "");
 
-const RETRYABLE_SQL_STATE = /^(08|40|53|57|55P03)/;
+const SQL_STATE = /^[0-9A-Z]{5}$/;
+const RETRYABLE_SQL_STATE = /^(08|25006|40|53|57|58|55P03|XX)/;
 
 const isRetryable = (err: unknown) => {
   if (err instanceof UnreadableEmailError) {
@@ -145,7 +146,7 @@ const isRetryable = (err: unknown) => {
   }
   if (err instanceof QueryFailedError) {
     const code = (err as QueryFailedError & { code?: string }).code;
-    return RETRYABLE_SQL_STATE.test(code ?? "");
+    return !code || !SQL_STATE.test(code) || RETRYABLE_SQL_STATE.test(code);
   }
   return true;
 };
@@ -154,6 +155,7 @@ export async function recordEmail(
   fastify: FastifyInstance,
   source: Buffer,
   context: SyncContext,
+  receivedAt?: Date,
 ): Promise<Outcome> {
   const parsed = await simpleParser(source).catch(() => {
     throw new UnreadableEmailError();
@@ -163,15 +165,11 @@ export async function recordEmail(
   const cc = addressesOf(parsed.cc);
   const bcc = addressesOf(parsed.bcc);
   const subject = withoutNul(parsed.subject?.trim() ?? "");
+  const rawDate =
+    parsed.headerLines.find(({ key }) => key === "date")?.line ?? "";
   const messageId =
     parsed.messageId?.trim() ||
-    fallbackMessageId(
-      from,
-      to,
-      cc,
-      parsed.headerLines.find(({ key }) => key === "date")?.line ?? "",
-      subject,
-    );
+    fallbackMessageId(from, to, cc, rawDate, subject);
 
   if (await fastify.db.emailMessageRepository.existsBy({ messageId })) {
     return "duplicate";
@@ -188,7 +186,11 @@ export async function recordEmail(
     return "noVolunteer";
   }
 
-  const sentAt = parsed.date ?? new Date();
+  const hasReadableDate = !Number.isNaN(
+    Date.parse(rawDate.replace(/^date:\s*/i, "")),
+  );
+  const sentAt =
+    (hasReadableDate ? parsed.date : undefined) ?? receivedAt ?? new Date();
   const rawText = withoutNul(parsed.text ?? "");
   const text = referencesOf(parsed).length
     ? withoutQuotedHistory(rawText)
@@ -280,10 +282,12 @@ export async function syncMailbox(
       stateId = saved.id;
       sinceCheckpoint = 0;
     };
-    for await (const { uid, source } of reader.messagesAfter(lastUid)) {
+    for await (const { uid, source, receivedAt } of reader.messagesAfter(
+      lastUid,
+    )) {
       summary.read += 1;
       try {
-        summary[await recordEmail(fastify, source, context)] += 1;
+        summary[await recordEmail(fastify, source, context, receivedAt)] += 1;
       } catch (err) {
         summary.failed += 1;
         isHeld ||= isRetryable(err);
