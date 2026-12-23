@@ -1755,6 +1755,126 @@ describe("NGO volunteer profile sections", () => {
       }
     });
 
+    it("shows null-opportunityId activity-log entries to the owner NGO while hiding them from matched NGOs and still hiding other NGOs' live opportunity entries", async () => {
+      const otherMatchedOnOwned =
+        await fastify.db.opportunityVolunteerRepository.save(
+          new OpportunityVolunteer({
+            volunteerId: volunteers.owned.id,
+            opportunityId: opportunities.otherSearching.id,
+            status: OpportunityVolunteerStatusType.MATCHED,
+          }),
+        );
+      const nullBackfillEntry =
+        await fastify.db.volunteerAuditLogRepository.save(
+          new VolunteerAuditLog({
+            volunteerId: volunteers.owned.id,
+            opportunityId: null,
+            type: "opportunity_status_changed",
+            detail: `Opportunity "Unresolved Backfill Opp ${suffix}" status changed to opp-past.`,
+            occurredAt: new Date(),
+          }),
+        );
+      const nullDeletedOppMatchEntry =
+        await fastify.db.volunteerAuditLogRepository.save(
+          new VolunteerAuditLog({
+            volunteerId: volunteers.owned.id,
+            opportunityId: null,
+            type: "opportunity_status_changed",
+            detail: `Removed from opportunity "Deleted Historical Opp ${suffix}" (was opp-past).`,
+            match: {
+              kind: "removed",
+              opportunityId: 999999999,
+              opportunityTitle: `Deleted Historical Opp ${suffix}`,
+              from: OpportunityVolunteerStatusType.PAST,
+            },
+            occurredAt: new Date(),
+          }),
+        );
+      const nullWithLiveOtherMatchEntry =
+        await fastify.db.volunteerAuditLogRepository.save(
+          new VolunteerAuditLog({
+            volunteerId: volunteers.owned.id,
+            opportunityId: null,
+            type: "opportunity_status_changed",
+            detail: `Opportunity "${opportunities.otherSearching.title}" status changed from opp-pending to opp-matched (match-only ${suffix}).`,
+            match: {
+              kind: "status-changed",
+              opportunityId: opportunities.otherSearching.id,
+              opportunityTitle: opportunities.otherSearching.title,
+              from: OpportunityVolunteerStatusType.PENDING,
+              to: OpportunityVolunteerStatusType.MATCHED,
+            },
+            occurredAt: new Date(),
+          }),
+        );
+      const ownOppEntry = await fastify.db.volunteerAuditLogRepository.save(
+        new VolunteerAuditLog({
+          volunteerId: volunteers.owned.id,
+          opportunityId: opportunities.homeMatch.id,
+          type: "opportunity_status_changed",
+          detail: `Opportunity "${opportunities.homeMatch.title}" status changed to opp-active (${suffix}).`,
+          occurredAt: new Date(),
+        }),
+      );
+      const otherOppEntry = await fastify.db.volunteerAuditLogRepository.save(
+        new VolunteerAuditLog({
+          volunteerId: volunteers.owned.id,
+          opportunityId: opportunities.otherSearching.id,
+          type: "opportunity_status_changed",
+          detail: `Opportunity "${opportunities.otherSearching.title}" status changed to opp-active (${suffix}).`,
+          occurredAt: new Date(),
+        }),
+      );
+      try {
+        const ownerRes = await inject(
+          "GET",
+          `/volunteer/${volunteers.owned.id}/activity-log`,
+          "home",
+        );
+        expect(ownerRes.statusCode, ownerRes.body).toBe(200);
+        const ownerDetails = (ownerRes.json().data as { detail: string }[]).map(
+          (e) => e.detail,
+        );
+        expect(ownerDetails).toContain(nullBackfillEntry.detail);
+        expect(ownerDetails).toContain(nullDeletedOppMatchEntry.detail);
+        expect(ownerDetails).toContain(ownOppEntry.detail);
+        expect(ownerDetails).not.toContain(otherOppEntry.detail);
+        expect(ownerDetails).not.toContain(nullWithLiveOtherMatchEntry.detail);
+
+        const matchedRes = await inject(
+          "GET",
+          `/volunteer/${volunteers.owned.id}/activity-log`,
+          "other",
+        );
+        expect(matchedRes.statusCode, matchedRes.body).toBe(200);
+        const matchedDetails = (
+          matchedRes.json().data as { detail: string }[]
+        ).map((e) => e.detail);
+        expect(matchedDetails).toContain(otherOppEntry.detail);
+        expect(matchedDetails).toContain(nullWithLiveOtherMatchEntry.detail);
+        expect(matchedDetails).not.toContain(nullBackfillEntry.detail);
+        expect(matchedDetails).not.toContain(nullDeletedOppMatchEntry.detail);
+        expect(matchedDetails).not.toContain(ownOppEntry.detail);
+      } finally {
+        await fastify.db.volunteerAuditLogRepository.delete({
+          id: In([
+            nullBackfillEntry.id,
+            nullDeletedOppMatchEntry.id,
+            nullWithLiveOtherMatchEntry.id,
+            ownOppEntry.id,
+            otherOppEntry.id,
+          ]),
+        });
+        await fastify.db.volunteerAuditLogRepository.delete({
+          volunteerId: volunteers.owned.id,
+          opportunityId: opportunities.otherSearching.id,
+        });
+        await fastify.db.opportunityVolunteerRepository.delete({
+          id: otherMatchedOnOwned.id,
+        });
+      }
+    });
+
     it("matches the trailing agent id in agent_linked/agent_unlinked details when an agent title contains (id:N)", async () => {
       const spoofedOtherEntry =
         await fastify.db.volunteerAuditLogRepository.save(

@@ -1,10 +1,22 @@
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import { In } from "typeorm";
+import VolunteerAuditLog from "../../../data/entity/volunteer/volunteer-audit-log.entity";
 import { dtoVolunteerAuditLog } from "../../../services/dto/dto-volunteer-audit-log";
 import { idParamSchema, volunteerAuditLogSchemaGet200 } from "../../schema";
 import { assertCanReadVolunteerSection } from "../../utils/data/agent-volunteer-access";
 
 const AGENT_ID_IN_DETAIL = /\(id:(\d+)\)[^(]*$/;
+
+function resolveEntryOpportunityId(entry: VolunteerAuditLog): number | null {
+  if (typeof entry.opportunityId === "number") {
+    return entry.opportunityId;
+  }
+  const matchOpportunityId = entry.match?.opportunityId;
+  return typeof matchOpportunityId === "number" &&
+    Number.isInteger(matchOpportunityId)
+    ? matchOpportunityId
+    : null;
+}
 
 export default function volunteerAuditLogRoutes(
   fastify: FastifyInstance,
@@ -37,24 +49,23 @@ export default function volunteerAuditLogRoutes(
           ...new Set(
             entries
               .filter((entry) => entry.type === "opportunity_status_changed")
-              .map(({ opportunityId }) => opportunityId)
-              .filter((oppId): oppId is number => typeof oppId === "number"),
+              .map(resolveEntryOpportunityId)
+              .filter((oppId): oppId is number => oppId !== null),
           ),
         ];
-        const callerOpportunityIds =
-          entryOpportunityIds.length && agentAccess.activeAgentIds.length
-            ? new Set(
-                (
-                  await fastify.db.opportunityRepository.find({
-                    select: { id: true },
-                    where: {
-                      id: In(entryOpportunityIds),
-                      agentId: In(agentAccess.activeAgentIds),
-                    },
-                  })
-                ).map(({ id: opportunityId }) => opportunityId),
-              )
-            : new Set<number>();
+        const opportunityAgentById = entryOpportunityIds.length
+          ? new Map(
+              (
+                await fastify.db.opportunityRepository.find({
+                  select: { id: true, agentId: true },
+                  where: { id: In(entryOpportunityIds) },
+                })
+              ).map(({ id: opportunityId, agentId }) => [
+                opportunityId,
+                agentId,
+              ]),
+            )
+          : new Map<number, number | null>();
 
         visible = entries.filter((entry) => {
           if (entry.type === "owner_changed") {
@@ -68,11 +79,19 @@ export default function volunteerAuditLogRoutes(
             return Boolean(match && activeAgentIds.has(Number(match[1])));
           }
           if (entry.type === "opportunity_status_changed") {
-            return (
-              entry.opportunityId !== null &&
-              entry.opportunityId !== undefined &&
-              callerOpportunityIds.has(entry.opportunityId)
-            );
+            const opportunityId = resolveEntryOpportunityId(entry);
+            if (
+              opportunityId !== null &&
+              opportunityAgentById.has(opportunityId)
+            ) {
+              const opportunityAgentId =
+                opportunityAgentById.get(opportunityId);
+              return (
+                typeof opportunityAgentId === "number" &&
+                activeAgentIds.has(opportunityAgentId)
+              );
+            }
+            return agentAccess.ownsVolunteer;
           }
           return true;
         });
