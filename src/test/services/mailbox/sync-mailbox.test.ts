@@ -9,6 +9,7 @@ import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
 import { createServer } from "../../../server";
 import {
+  isSentFolder,
   MailboxMessage,
   MailboxReader,
 } from "../../../services/mailbox/imap-reader";
@@ -24,7 +25,11 @@ type Folders = Record<
 const fakeReader = (folders: Folders): MailboxReader => {
   let current = "";
   return {
-    folders: async () => Object.keys(folders),
+    folders: async () =>
+      Object.keys(folders).map((path) => ({
+        path,
+        isSent: isSentFolder({ path }),
+      })),
     open: async (folder) => {
       current = folder;
       return { uidValidity: folders[folder].uidValidity };
@@ -111,6 +116,7 @@ describe("mailbox sync", () => {
     syncMailbox(fastify, fakeReader(folders), {
       mailbox,
       ownAddresses,
+      sentOnlyAddresses: new Set([coordinators]),
       importOnly,
     });
 
@@ -192,6 +198,7 @@ describe("mailbox sync", () => {
       recorded: 2,
       duplicate: 0,
       noVolunteer: 0,
+      ownCopy: 0,
       failed: 0,
     });
     const emails = await emailsOf(volunteer.id);
@@ -212,7 +219,7 @@ describe("mailbox sync", () => {
     expect(emails[1].mailbox).toBe(coordinators);
   });
 
-  it("records an email in both mailboxes, Sent and Inbox, or two folders only once", async () => {
+  it("records our own email only from Sent, so cc copies and automatic emails are skipped", async () => {
     const messageId = `<cc-${suffix}@example.com>`;
     const mail = raw({
       from: coordinators,
@@ -220,21 +227,60 @@ describe("mailbox sync", () => {
       cc: volunteerBox,
       messageId,
     });
+    const automatic = raw({
+      from: coordinators,
+      to: volunteerEmail,
+      cc: volunteerBox,
+      subject: "Neue Möglichkeit für Dich",
+    });
     const first = await sync({
       Sent: { uidValidity: "1", messages: [{ uid: 1, source: mail }] },
       Archives: { uidValidity: "1", messages: [{ uid: 7, source: mail }] },
     });
     const second = await sync(
-      { INBOX: { uidValidity: "1", messages: [{ uid: 3, source: mail }] } },
+      {
+        INBOX: {
+          uidValidity: "1",
+          messages: [
+            { uid: 3, source: mail },
+            { uid: 4, source: automatic },
+          ],
+        },
+      },
       volunteerBox,
       true,
     );
 
-    expect(first).toMatchObject({ recorded: 1, duplicate: 1 });
-    expect(second).toMatchObject({ recorded: 0, duplicate: 1 });
+    expect(first).toMatchObject({ recorded: 1, ownCopy: 1 });
+    expect(second).toMatchObject({ recorded: 0, ownCopy: 2 });
     const emails = await emailsOf(volunteer.id);
-    expect(emails).toHaveLength(1);
+    expect(emails.map(({ messageId }) => messageId)).toEqual([messageId]);
     expect(emails[0].ccAddresses).toEqual([volunteerBox]);
+  });
+
+  it("records mail written from volunteer@ with coordinators@ in cc from the coordinators inbox", async () => {
+    const messageId = `<from-volunteer-box-${suffix}@example.com>`;
+    const summary = await sync({
+      INBOX: {
+        uidValidity: "1",
+        messages: [
+          {
+            uid: 1,
+            source: raw({
+              from: volunteerBox,
+              to: volunteerEmail,
+              cc: coordinators,
+              messageId,
+            }),
+          },
+        ],
+      },
+    });
+    expect(summary).toMatchObject({ recorded: 1, ownCopy: 0 });
+    const stored = await fastify.db.emailMessageRepository.findOneByOrFail({
+      messageId,
+    });
+    expect(stored.direction).toBe("sent");
   });
 
   it("links a reply to the email it answers and cuts the quoted history", async () => {
@@ -369,6 +415,7 @@ describe("mailbox sync", () => {
       recorded: 0,
       duplicate: 0,
       noVolunteer: 3,
+      ownCopy: 0,
       failed: 0,
     });
   });

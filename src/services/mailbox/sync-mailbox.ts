@@ -18,6 +18,7 @@ export interface MailboxSyncSummary {
   recorded: number;
   duplicate: number;
   noVolunteer: number;
+  ownCopy: number;
   failed: number;
 }
 
@@ -26,16 +27,19 @@ export const emptySummary = (): MailboxSyncSummary => ({
   recorded: 0,
   duplicate: 0,
   noVolunteer: 0,
+  ownCopy: 0,
   failed: 0,
 });
 
 const CHECKPOINT_EVERY = 100;
 
-type Outcome = "recorded" | "duplicate" | "noVolunteer";
+type Outcome = "recorded" | "duplicate" | "noVolunteer" | "ownCopy";
 
 interface SyncContext {
   mailbox: string;
+  isSentFolder: boolean;
   ownAddresses: Set<string>;
+  sentOnlyAddresses: Set<string>;
   volunteerByEmail: () => Promise<Map<string, number[]>>;
 }
 
@@ -163,6 +167,9 @@ export async function recordEmail(
     throw new UnreadableEmailError();
   });
   const from = addressesOf(parsed.from)[0] ?? "";
+  if (!context.isSentFolder && context.sentOnlyAddresses.has(from)) {
+    return "ownCopy";
+  }
   const to = addressesOf(parsed.to);
   const cc = addressesOf(parsed.cc);
   const bcc = addressesOf(parsed.bcc);
@@ -245,21 +252,29 @@ export async function syncMailbox(
   {
     mailbox,
     ownAddresses,
+    sentOnlyAddresses,
     importOnly,
-  }: { mailbox: string; ownAddresses: Set<string>; importOnly: boolean },
+  }: {
+    mailbox: string;
+    ownAddresses: Set<string>;
+    sentOnlyAddresses: Set<string>;
+    importOnly: boolean;
+  },
 ): Promise<MailboxSyncSummary> {
   const summary = emptySummary();
   let volunteers: Promise<Map<string, number[]>> | undefined;
-  const context: SyncContext = {
+  const shared = {
     mailbox,
     ownAddresses,
+    sentOnlyAddresses,
     volunteerByEmail: () =>
       (volunteers ??= loadVolunteerEmails(fastify).catch((err) => {
         volunteers = undefined;
         throw err;
       })),
   };
-  for (const folder of await reader.folders()) {
+  for (const { path: folder, isSent: isSentFolder } of await reader.folders()) {
+    const context: SyncContext = { ...shared, isSentFolder };
     const states = fastify.db.mailboxSyncStateRepository;
     const state = await states.findOneBy({ mailbox, folder });
     if (importOnly && state) {

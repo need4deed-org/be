@@ -5,7 +5,24 @@ import {
   syncMailboxEmails,
 } from "../../../services/jobs/sync-mailbox-emails";
 import { withoutQuotedHistory } from "../../../services/mailbox/email-text";
-import { isReadFolder } from "../../../services/mailbox/imap-reader";
+import {
+  isReadFolder,
+  isSentFolder,
+} from "../../../services/mailbox/imap-reader";
+
+describe("isSentFolder", () => {
+  it("knows Sent by its special use or its name", () => {
+    expect(isSentFolder({ path: "Sent", specialUse: "\\Sent" })).toBe(true);
+    expect(isSentFolder({ path: "Postausgang", specialUse: "\\Sent" })).toBe(
+      true,
+    );
+    expect(isSentFolder({ path: "INBOX.Gesendet" })).toBe(true);
+    expect(isSentFolder({ path: "INBOX" })).toBe(false);
+    expect(isSentFolder({ path: "Archives", specialUse: "\\Archive" })).toBe(
+      false,
+    );
+  });
+});
 
 describe("isReadFolder", () => {
   it("reads Inbox, Sent, Archives and own folders, not drafts, trash or spam", () => {
@@ -149,5 +166,34 @@ describe("syncMailboxEmails", () => {
     expect(opened).toEqual(["volunteer@x", "coordinators@x"]);
     expect(reports[0]).toContain("volunteer@x: failed");
     expect(reports[0]).toContain("coordinators@x: 0 read");
+  });
+
+  it("skips copies of coordinators@ mail outside Sent in the daily run", async () => {
+    const reports: string[] = [];
+    const fastify = {
+      notify: { activity: async (text: string) => void reports.push(text) },
+      db: {
+        mailboxSyncStateRepository: {
+          findOneBy: async () => null,
+          save: async () => ({ id: 1 }),
+        },
+      },
+    } as unknown as FastifyInstance;
+    const copy = Buffer.from(
+      "From: coordinators@x\r\nTo: lena@example.com\r\nSubject: Neu\r\n\r\nText",
+    );
+    await syncMailboxEmails(
+      fastify,
+      [{ user: "coordinators@x", password: "b", importOnly: false }],
+      async () => ({
+        folders: async () => [{ path: "INBOX", isSent: false }],
+        open: async () => ({ uidValidity: "1" }),
+        messagesAfter: async function* () {
+          yield { uid: 1, source: copy };
+        },
+        close: async () => undefined,
+      }),
+    );
+    expect(reports[0]).toContain("1 copies of our own mail");
   });
 });
