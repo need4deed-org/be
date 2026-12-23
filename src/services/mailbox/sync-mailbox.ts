@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { FastifyInstance } from "fastify";
 import { AddressObject, ParsedMail, simpleParser } from "mailparser";
 import { ContactMethodType, ContactType } from "need4deed-sdk";
-import { In, QueryFailedError } from "typeorm";
-import { DeactivatedVolunteerError } from "../../config";
+import { EntityManager, In, QueryFailedError } from "typeorm";
+import { berlinTimeZone, DeactivatedVolunteerError } from "../../config";
 import Communication from "../../data/entity/communication.entity";
 import EmailMessage from "../../data/entity/email-message.entity";
 import MailboxSyncState from "../../data/entity/mailbox-sync-state.entity";
@@ -19,6 +19,7 @@ export interface MailboxSyncSummary {
   duplicate: number;
   noVolunteer: number;
   ownCopy: number;
+  attached: number;
   failed: number;
 }
 
@@ -28,12 +29,18 @@ export const emptySummary = (): MailboxSyncSummary => ({
   duplicate: 0,
   noVolunteer: 0,
   ownCopy: 0,
+  attached: 0,
   failed: 0,
 });
 
 const CHECKPOINT_EVERY = 100;
 
-type Outcome = "recorded" | "duplicate" | "noVolunteer" | "ownCopy";
+type Outcome =
+  | "recorded"
+  | "attached"
+  | "duplicate"
+  | "noVolunteer"
+  | "ownCopy";
 
 interface SyncContext {
   mailbox: string;
@@ -131,6 +138,46 @@ async function findTarget(
   return addressed.length > 0 ? { volunteerId: addressed[0] } : null;
 }
 
+async function claimManualRow(
+  manager: EntityManager,
+  {
+    volunteerId,
+    opportunityId,
+  }: { volunteerId: number; opportunityId?: number },
+  sentAt: Date,
+): Promise<number | null> {
+  const [row]: { id: number }[] = await manager.query(
+    `SELECT c.id
+       FROM communication c
+      WHERE c.volunteer_id = $1
+        AND c.contact_type = $2
+        AND c.contact_method = $3
+        AND c.communication_type IS NULL
+        AND NOT EXISTS (SELECT 1 FROM email_message e WHERE e.communication_id = c.id)
+        AND (c.date AT TIME ZONE $4)::date = ($5::timestamptz AT TIME ZONE $4)::date
+      ORDER BY c.date, c.id
+      LIMIT 1
+      FOR UPDATE SKIP LOCKED`,
+    [
+      volunteerId,
+      ContactType.TEXT_EMAIL,
+      ContactMethodType.EMAIL,
+      berlinTimeZone,
+      sentAt,
+    ],
+  );
+  if (!row) {
+    return null;
+  }
+  await manager.query(
+    `UPDATE communication
+        SET date = $2, opportunity_id = COALESCE(opportunity_id, $3)
+      WHERE id = $1`,
+    [row.id, sentAt, opportunityId ?? null],
+  );
+  return row.id;
+}
+
 const isUniqueViolation = (err: unknown) =>
   err instanceof QueryFailedError &&
   (err as QueryFailedError & { code?: string }).code === "23505";
@@ -204,22 +251,29 @@ export async function recordEmail(
   const text = referencesOf(parsed).length
     ? withoutQuotedHistory(rawText)
     : rawText.trim();
+  let outcome: Outcome = "recorded";
   try {
     await fastify.db.communicationRepository.manager.transaction(
       async (manager) => {
         await assertVolunteerNotErased(manager, target.volunteerId);
-        const communication = await manager.getRepository(Communication).save(
-          new Communication({
-            contactType: ContactType.TEXT_EMAIL,
-            contactMethod: ContactMethodType.EMAIL,
-            date: sentAt,
-            volunteerId: target.volunteerId,
-            opportunityId: target.opportunityId,
-          }),
-        );
+        const manualId = await claimManualRow(manager, target, sentAt);
+        outcome = manualId ? "attached" : "recorded";
+        const communicationId =
+          manualId ??
+          (
+            await manager.getRepository(Communication).save(
+              new Communication({
+                contactType: ContactType.TEXT_EMAIL,
+                contactMethod: ContactMethodType.EMAIL,
+                date: sentAt,
+                volunteerId: target.volunteerId,
+                opportunityId: target.opportunityId,
+              }),
+            )
+          ).id;
         await manager.getRepository(EmailMessage).save(
           new EmailMessage({
-            communicationId: communication.id,
+            communicationId,
             direction: isSent ? "sent" : "received",
             messageId,
             inReplyTo: parsed.inReplyTo ?? null,
@@ -243,7 +297,7 @@ export async function recordEmail(
     }
     throw err;
   }
-  return "recorded";
+  return outcome;
 }
 
 export async function syncMailbox(

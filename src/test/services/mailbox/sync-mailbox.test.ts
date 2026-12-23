@@ -1,5 +1,9 @@
 import { FastifyInstance } from "fastify";
-import { ContactMethodType, ContactType } from "need4deed-sdk";
+import {
+  CommunicationType,
+  ContactMethodType,
+  ContactType,
+} from "need4deed-sdk";
 import { In, QueryFailedError } from "typeorm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import Deal from "../../../data/entity/deal.entity";
@@ -199,6 +203,7 @@ describe("mailbox sync", () => {
       duplicate: 0,
       noVolunteer: 0,
       ownCopy: 0,
+      attached: 0,
       failed: 0,
     });
     const emails = await emailsOf(volunteer.id);
@@ -386,6 +391,58 @@ describe("mailbox sync", () => {
     expect(await emailsOf(volunteer.id)).toHaveLength(1);
   });
 
+  it("adds an email to the row a coordinator logged by hand that day, once", async () => {
+    const logged = await createVolunteer(`logged-${suffix}@example.com`);
+    const coordinator = await firstSeeded(fastify.db.userRepository);
+    const manualRow = (date: string, communicationType?: CommunicationType) =>
+      fastify.db.communicationRepository.save({
+        contactType: ContactType.TEXT_EMAIL,
+        contactMethod: ContactMethodType.EMAIL,
+        communicationType,
+        date: new Date(date),
+        volunteerId: logged.id,
+        userId: coordinator.id,
+      });
+    const sameDay = await manualRow("2026-12-15T07:00:00Z");
+    const automatic = await manualRow(
+      "2026-12-15T06:00:00Z",
+      CommunicationType.STATUS_UPDATE,
+    );
+    const dayBefore = await manualRow("2026-12-14T22:00:00Z");
+    const mail = (subject: string) =>
+      raw({ from: coordinators, to: `logged-${suffix}@example.com`, subject });
+
+    const summary = await sync({
+      Sent: {
+        uidValidity: "1",
+        messages: [
+          { uid: 1, source: mail("Erste") },
+          { uid: 2, source: mail("Zweite") },
+        ],
+      },
+    });
+
+    expect(summary).toMatchObject({ attached: 1, recorded: 1 });
+    const rows = await fastify.db.communicationRepository.find({
+      where: { volunteerId: logged.id },
+      relations: { email: true },
+      order: { id: "ASC" },
+    });
+    expect(rows).toHaveLength(4);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    expect(byId.get(sameDay.id)).toMatchObject({
+      userId: coordinator.id,
+      email: { subject: "Erste" },
+    });
+    expect(byId.get(sameDay.id)?.date.toISOString()).toBe(
+      "2026-12-15T09:30:00.000Z",
+    );
+    expect(byId.get(sameDay.id)?.opportunityId).toBeNull();
+    expect(byId.get(automatic.id)?.email).toBeNull();
+    expect(byId.get(dayBefore.id)?.email).toBeNull();
+    expect(rows.at(-1)?.email?.subject).toBe("Zweite");
+  });
+
   it("skips mail without a volunteer, internal forwards and NGO-owned volunteers", async () => {
     const summary = await sync({
       INBOX: {
@@ -416,6 +473,7 @@ describe("mailbox sync", () => {
       duplicate: 0,
       noVolunteer: 3,
       ownCopy: 0,
+      attached: 0,
       failed: 0,
     });
   });
