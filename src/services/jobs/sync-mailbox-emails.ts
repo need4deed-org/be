@@ -48,13 +48,19 @@ export async function syncMailboxEmails(
     logger.info("mailbox sync: no IMAP credentials, nothing to read");
     return;
   }
-  const ownAddresses = new Set(
-    [
-      emailFromNotify,
-      emailFromVolunteer,
-      ...mailboxes.map(({ user }) => user),
-    ].map((address) => address.trim().toLowerCase()),
-  );
+  const normalized = (addresses: string[]) =>
+    new Set(addresses.map((address) => address.trim().toLowerCase()));
+  const ownAddresses = normalized([
+    emailFromNotify,
+    emailFromVolunteer,
+    ...mailboxes.map(({ user }) => user),
+  ]);
+  const sentOnlyAddresses = normalized([
+    emailFromNotify,
+    ...mailboxes
+      .filter(({ importOnly }) => !importOnly)
+      .map(({ user }) => user),
+  ]);
   const lines: string[] = [];
   for (const account of mailboxes) {
     try {
@@ -63,6 +69,7 @@ export async function syncMailboxEmails(
         const summary = await syncMailbox(fastify, reader, {
           mailbox: account.user.toLowerCase(),
           ownAddresses,
+          sentOnlyAddresses,
           importOnly: account.importOnly,
         });
         lines.push(describe(account.user, summary));

@@ -167,4 +167,33 @@ describe("syncMailboxEmails", () => {
     expect(reports[0]).toContain("volunteer@x: failed");
     expect(reports[0]).toContain("coordinators@x: 0 read");
   });
+
+  it("skips copies of coordinators@ mail outside Sent in the daily run", async () => {
+    const reports: string[] = [];
+    const fastify = {
+      notify: { activity: async (text: string) => void reports.push(text) },
+      db: {
+        mailboxSyncStateRepository: {
+          findOneBy: async () => null,
+          save: async () => ({ id: 1 }),
+        },
+      },
+    } as unknown as FastifyInstance;
+    const copy = Buffer.from(
+      "From: coordinators@x\r\nTo: lena@example.com\r\nSubject: Neu\r\n\r\nText",
+    );
+    await syncMailboxEmails(
+      fastify,
+      [{ user: "coordinators@x", password: "b", importOnly: false }],
+      async () => ({
+        folders: async () => [{ path: "INBOX", isSent: false }],
+        open: async () => ({ uidValidity: "1" }),
+        messagesAfter: async function* () {
+          yield { uid: 1, source: copy };
+        },
+        close: async () => undefined,
+      }),
+    );
+    expect(reports[0]).toContain("1 copies of our own mail");
+  });
 });

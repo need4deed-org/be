@@ -116,6 +116,7 @@ describe("mailbox sync", () => {
     syncMailbox(fastify, fakeReader(folders), {
       mailbox,
       ownAddresses,
+      sentOnlyAddresses: new Set([coordinators]),
       importOnly,
     });
 
@@ -257,6 +258,31 @@ describe("mailbox sync", () => {
     expect(emails[0].ccAddresses).toEqual([volunteerBox]);
   });
 
+  it("records mail written from volunteer@ with coordinators@ in cc from the coordinators inbox", async () => {
+    const messageId = `<from-volunteer-box-${suffix}@example.com>`;
+    const summary = await sync({
+      INBOX: {
+        uidValidity: "1",
+        messages: [
+          {
+            uid: 1,
+            source: raw({
+              from: volunteerBox,
+              to: volunteerEmail,
+              cc: coordinators,
+              messageId,
+            }),
+          },
+        ],
+      },
+    });
+    expect(summary).toMatchObject({ recorded: 1, ownCopy: 0 });
+    const stored = await fastify.db.emailMessageRepository.findOneByOrFail({
+      messageId,
+    });
+    expect(stored.direction).toBe("sent");
+  });
+
   it("links a reply to the email it answers and cuts the quoted history", async () => {
     const original = `<original-${suffix}@need4deed.org>`;
     const opportunity = await firstSeeded(fastify.db.opportunityRepository);
@@ -388,8 +414,8 @@ describe("mailbox sync", () => {
       read: 3,
       recorded: 0,
       duplicate: 0,
-      noVolunteer: 2,
-      ownCopy: 1,
+      noVolunteer: 3,
+      ownCopy: 0,
       failed: 0,
     });
   });

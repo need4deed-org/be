@@ -39,6 +39,7 @@ interface SyncContext {
   mailbox: string;
   isSentFolder: boolean;
   ownAddresses: Set<string>;
+  sentOnlyAddresses: Set<string>;
   volunteerByEmail: () => Promise<Map<string, number[]>>;
 }
 
@@ -166,8 +167,7 @@ export async function recordEmail(
     throw new UnreadableEmailError();
   });
   const from = addressesOf(parsed.from)[0] ?? "";
-  const isSent = context.ownAddresses.has(from);
-  if (isSent && !context.isSentFolder) {
+  if (!context.isSentFolder && context.sentOnlyAddresses.has(from)) {
     return "ownCopy";
   }
   const to = addressesOf(parsed.to);
@@ -184,6 +184,7 @@ export async function recordEmail(
     return "duplicate";
   }
 
+  const isSent = context.ownAddresses.has(from);
   const target = await findTarget(
     fastify,
     parsed,
@@ -251,14 +252,21 @@ export async function syncMailbox(
   {
     mailbox,
     ownAddresses,
+    sentOnlyAddresses,
     importOnly,
-  }: { mailbox: string; ownAddresses: Set<string>; importOnly: boolean },
+  }: {
+    mailbox: string;
+    ownAddresses: Set<string>;
+    sentOnlyAddresses: Set<string>;
+    importOnly: boolean;
+  },
 ): Promise<MailboxSyncSummary> {
   const summary = emptySummary();
   let volunteers: Promise<Map<string, number[]>> | undefined;
   const shared = {
     mailbox,
     ownAddresses,
+    sentOnlyAddresses,
     volunteerByEmail: () =>
       (volunteers ??= loadVolunteerEmails(fastify).catch((err) => {
         volunteers = undefined;
