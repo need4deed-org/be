@@ -344,7 +344,10 @@ describe("#new-volunteers-opportunities notice on profile edits by volunteers an
     expect(editNotice).not.toHaveBeenCalled();
   });
 
-  it("alerts when an agent's edit was saved before a later step failed", async () => {
+  it("rolls back an agent's edit when a later step fails and doesn't alert", async () => {
+    const before = await fastify.db.opportunityRepository.findOneByOrFail({
+      id: opportunity.id,
+    });
     const res = await fastify.inject({
       method: "PATCH",
       url: `/opportunity/${opportunity.id}`,
@@ -355,8 +358,11 @@ describe("#new-volunteers-opportunities notice on profile edits by volunteers an
       },
     });
     expect(res.statusCode).toBe(400);
-
-    expect(editNotice).toHaveBeenCalledTimes(1);
+    const after = await fastify.db.opportunityRepository.findOneByOrFail({
+      id: opportunity.id,
+    });
+    expect(after.status).toBe(before.status);
+    expect(editNotice).not.toHaveBeenCalled();
   });
 
   it("does not alert when a coordinator edits an opportunity", async () => {

@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accessCookieName } from "../../../config/constants";
 import Deal from "../../../data/entity/deal.entity";
 import Agent from "../../../data/entity/opportunity/agent.entity";
+import OpportunityAuditLog from "../../../data/entity/opportunity/opportunity-audit-log.entity";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import Language from "../../../data/entity/profile/language.entity";
 import User from "../../../data/entity/user.entity";
@@ -84,6 +85,39 @@ describe("PATCH /opportunity/:id languages", () => {
     }
     await fastify.db.userRepository.delete({ email });
     await fastify.close();
+  });
+
+  it("saves nothing when a later step of the PATCH fails", async () => {
+    const before = await fastify.db.opportunityRepository.findOneByOrFail({
+      id: opportunity!.id,
+    });
+    const logsBefore = await fastify.db.opportunityRepository.manager.countBy(
+      OpportunityAuditLog,
+      { opportunityId: opportunity!.id },
+    );
+
+    const res = await fastify.inject({
+      method: "PATCH",
+      url: `/opportunity/${opportunity!.id}`,
+      cookies: { [accessCookieName]: cookie },
+      payload: {
+        title: `Renamed ${suffix}`,
+        status: OpportunityStatusType.SEARCHING,
+        languagesResidents: [{ id: 2147480000, title: "Unknown" }],
+      },
+    });
+
+    expect(res.statusCode, res.body).toBe(400);
+    const after = await fastify.db.opportunityRepository.findOneByOrFail({
+      id: opportunity!.id,
+    });
+    expect(after).toMatchObject({ title: before.title, status: before.status });
+    expect(
+      await fastify.db.opportunityRepository.manager.countBy(
+        OpportunityAuditLog,
+        { opportunityId: opportunity!.id },
+      ),
+    ).toBe(logsBefore);
   });
 
   it("keeps a language that is both main and residents' language once per purpose", async () => {

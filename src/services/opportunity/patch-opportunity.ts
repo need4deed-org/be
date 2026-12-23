@@ -360,7 +360,7 @@ async function writeOpportunityFields(
       manager,
     );
     if (!success) {
-      throw new Error("Patching opportunity failed.");
+      throw new NotFoundError(`Opportunity (id:${opportunity.id}) not found.`);
     }
     await queueOpportunityTranslation(manager, {
       id: opportunity.id,
@@ -422,7 +422,9 @@ async function writeOpportunityFields(
       manager,
     );
     if (!success) {
-      throw new Error("Patching agent failed while patching opportunity.");
+      throw new NotFoundError(
+        `Agent (id:${opportunity.agentId}) not found while patching opportunity.`,
+      );
     }
   }
 
@@ -455,12 +457,15 @@ async function writeOpportunityFields(
   return written;
 }
 
-async function writeAccompanying(ctx: PatchContext): Promise<void> {
-  const { fastify, body, opportunity } = ctx;
+async function writeAccompanying(
+  manager: EntityManager,
+  ctx: PatchContext,
+): Promise<void> {
+  const { body, opportunity } = ctx;
   const { accompanying } = ctx.parsed;
   if (!accompanying || ctx.effectiveType !== OpportunityType.ACCOMPANYING) {
     if (ctx.switchedToAccompanying && opportunity.accompanyingId) {
-      await syncAppointmentDistrict(dataSource.manager, opportunity.id);
+      await syncAppointmentDistrict(manager, opportunity.id);
     }
     return;
   }
@@ -468,7 +473,7 @@ async function writeAccompanying(ctx: PatchContext): Promise<void> {
   const appointmentPostcodeValue =
     body.accompanyingDetails?.appointmentPostcode;
   if (appointmentPostcodeValue !== undefined) {
-    const postcode = await getPostcode(appointmentPostcodeValue);
+    const postcode = await getPostcode(appointmentPostcodeValue, { manager });
     if (!postcode) {
       throw new BadRequestError(
         `Postcode "${appointmentPostcodeValue}" not found.`,
@@ -478,19 +483,15 @@ async function writeAccompanying(ctx: PatchContext): Promise<void> {
   }
 
   if (opportunity.accompanyingId) {
-    const accompanyingId = opportunity.accompanyingId;
-    const success = await dataSource.manager.transaction(async (manager) => {
-      const patched = await patchEntity(
-        Accompanying,
-        accompanying,
-        accompanyingId,
-        manager,
-      );
-      if (patched && (accompanying.postcodeId || ctx.switchedToAccompanying)) {
-        await syncAppointmentDistrict(manager, opportunity.id);
-      }
-      return patched;
-    });
+    const success = await patchEntity(
+      Accompanying,
+      accompanying,
+      opportunity.accompanyingId,
+      manager,
+    );
+    if (success && (accompanying.postcodeId || ctx.switchedToAccompanying)) {
+      await syncAppointmentDistrict(manager, opportunity.id);
+    }
     if (!success) {
       throw new BadRequestError(
         "Patching accompanying failed while patching opportunity.",
@@ -499,22 +500,21 @@ async function writeAccompanying(ctx: PatchContext): Promise<void> {
   } else if (body.opportunity_type === OpportunityType.ACCOMPANYING) {
     const newAccompanying = Object.assign(new Accompanying(), accompanying);
     try {
-      await fastify.db.accompanyingRepository.manager.transaction(
-        async (manager) => {
-          await manager.save(Accompanying, newAccompanying);
-          await manager.update(Opportunity, opportunity.id, {
-            accompanyingId: newAccompanying.id,
-          });
-          await syncAppointmentDistrict(manager, opportunity.id);
-        },
-      );
+      await manager.save(Accompanying, newAccompanying);
+      await manager.update(Opportunity, opportunity.id, {
+        accompanyingId: newAccompanying.id,
+      });
     } catch {
       throw new BadRequestError("Saving new accompanying failed");
     }
+    await syncAppointmentDistrict(manager, opportunity.id);
   }
 }
 
-async function writeOnetimer(ctx: PatchContext): Promise<void> {
+async function writeOnetimer(
+  manager: EntityManager,
+  ctx: PatchContext,
+): Promise<void> {
   const { body, opportunity, effectiveType } = ctx;
   const resolvedOnetimerDate =
     effectiveType === OpportunityType.EVENTS
@@ -528,41 +528,40 @@ async function writeOnetimer(ctx: PatchContext): Promise<void> {
   if (!resolvedOnetimerDate) {
     return;
   }
-  await dataSource.manager.transaction(async (manager) => {
-    const onetimer = await upsertOnetimer(
-      opportunity.onetimerId,
-      resolvedOnetimerDate,
+  const onetimer = await upsertOnetimer(
+    opportunity.onetimerId,
+    resolvedOnetimerDate,
+    manager,
+  );
+  if (!opportunity.onetimerId) {
+    await patchEntity(
+      Opportunity,
+      { onetimerId: onetimer.id } as Partial<Opportunity>,
+      opportunity.id,
       manager,
     );
-    if (!opportunity.onetimerId) {
-      await patchEntity(
-        Opportunity,
-        { onetimerId: onetimer.id } as Partial<Opportunity>,
-        opportunity.id,
-        manager,
-      );
-      opportunity.onetimerId = onetimer.id;
-    }
-    // a schedule in the body replaces the deal's timeslots below
-    if (effectiveType === OpportunityType.EVENTS && !ctx.parsed.schedule) {
-      await syncOnetimeTimeslot(ctx.dealId, resolvedOnetimerDate, manager);
-    }
-  });
+    opportunity.onetimerId = onetimer.id;
+  }
+  // a schedule in the body replaces the deal's timeslots below
+  if (effectiveType === OpportunityType.EVENTS && !ctx.parsed.schedule) {
+    await syncOnetimeTimeslot(ctx.dealId, resolvedOnetimerDate, manager);
+  }
 }
 
-async function clearStaleTypeData(ctx: PatchContext): Promise<void> {
+async function clearStaleTypeData(
+  manager: EntityManager,
+  ctx: PatchContext,
+): Promise<void> {
   const { opportunity, effectiveType } = ctx;
   if (
     effectiveType === OpportunityType.REGULAR &&
     opportunity.type !== OpportunityType.REGULAR &&
     (opportunity.accompanyingId || opportunity.onetimerId)
   ) {
-    await dataSource.manager.transaction((manager) =>
-      clearStaleAccompanying(manager, opportunity, {
-        alsoClearOnetimer: true,
-        keepDistrict: !!ctx.ownAddress,
-      }),
-    );
+    await clearStaleAccompanying(manager, opportunity, {
+      alsoClearOnetimer: true,
+      keepDistrict: !!ctx.ownAddress,
+    });
   }
 
   if (
@@ -570,33 +569,42 @@ async function clearStaleTypeData(ctx: PatchContext): Promise<void> {
     opportunity.type !== OpportunityType.EVENTS &&
     opportunity.accompanyingId
   ) {
-    await dataSource.manager.transaction((manager) =>
-      clearStaleAccompanying(manager, opportunity, {
-        alsoClearOnetimer: false,
-        keepDistrict: !!ctx.ownAddress,
-      }),
-    );
+    await clearStaleAccompanying(manager, opportunity, {
+      alsoClearOnetimer: false,
+      keepDistrict: !!ctx.ownAddress,
+    });
   }
 }
 
-async function writeDealLists(ctx: PatchContext): Promise<void> {
+async function writeDealLists(
+  manager: EntityManager,
+  ctx: PatchContext,
+): Promise<void> {
   const { dealId } = ctx;
   const { schedule, languages, activities, skills } = ctx.parsed;
+  const update = <M extends { id: number }, L extends { id: number | string }>(
+    m2mEntity: new () => M,
+    list: L[],
+  ) => updateOptionList(dealId, m2mEntity, list, "deal", manager);
 
-  if (ctx.body.opportunity_type === OpportunityType.ACCOMPANYING) {
-    await updateOptionList(dealId, DealTimeslot, []);
+  if (
+    ctx.body.opportunity_type === OpportunityType.ACCOMPANYING &&
+    !(await update(DealTimeslot, []))
+  ) {
+    throw new BadRequestError(
+      `Availability for opportunity (deal_id:${dealId}) not cleared.`,
+    );
   }
 
   if (schedule) {
-    const success = await updateOptionList(
-      dealId,
+    const success = await update(
       DealTimeslot,
       await Promise.all(
         schedule.map((scheduleObject) => {
           if (scheduleObject.id) {
             return { id: scheduleObject.id };
           }
-          return getOrCreateTimeslot(scheduleObject);
+          return getOrCreateTimeslot(scheduleObject, manager);
         }),
       ),
     );
@@ -608,7 +616,7 @@ async function writeDealLists(ctx: PatchContext): Promise<void> {
   }
 
   if (languages) {
-    const success = await updateOptionList(dealId, DealLanguage, languages);
+    const success = await update(DealLanguage, languages);
     if (!success) {
       throw new BadRequestError(
         `Languages for opportunity (deal_id:${dealId}) not updated.`,
@@ -617,7 +625,7 @@ async function writeDealLists(ctx: PatchContext): Promise<void> {
   }
 
   if (activities) {
-    const success = await updateOptionList(dealId, DealActivity, activities);
+    const success = await update(DealActivity, activities);
     if (!success) {
       throw new BadRequestError(
         `Activities for opportunity (deal_id:${dealId}) not updated.`,
@@ -626,7 +634,7 @@ async function writeDealLists(ctx: PatchContext): Promise<void> {
   }
 
   if (skills) {
-    const success = await updateOptionList(dealId, DealSkill, skills);
+    const success = await update(DealSkill, skills);
     if (!success) {
       throw new BadRequestError(
         `Skills for opportunity (deal_id:${dealId}) not updated.`,
@@ -759,14 +767,20 @@ export async function patchOpportunity(
   let translatedEdits = 0;
 
   try {
-    translatedEdits = await dataSource.manager.transaction((manager) =>
-      writeOpportunityFields(manager, ctx, submitted, editLang, changes),
-    );
-
-    await writeAccompanying(ctx);
-    await writeOnetimer(ctx);
-    await clearStaleTypeData(ctx);
-    await writeDealLists(ctx);
+    translatedEdits = await dataSource.manager.transaction(async (manager) => {
+      const written = await writeOpportunityFields(
+        manager,
+        ctx,
+        submitted,
+        editLang,
+        changes,
+      );
+      await writeAccompanying(manager, ctx);
+      await writeOnetimer(manager, ctx);
+      await clearStaleTypeData(manager, ctx);
+      await writeDealLists(manager, ctx);
+      return written;
+    });
 
     if (
       translatedEdits > 0 ||
