@@ -56,6 +56,25 @@ describe("withoutQuotedHistory", () => {
     const plain =
       "Am Montag kann ich leider nicht.\nDie Leiterin schrieb mir gestern:\nalles gut";
     expect(withoutQuotedHistory(plain)).toBe(plain);
+    expect(
+      withoutQuotedHistory(
+        "Hallo,\nAm 24. Dezember kann ich leider nicht.\nDie Leiterin schrieb mir gestern:\nalles gut",
+      ),
+    ).toBe(
+      "Hallo,\nAm 24. Dezember kann ich leider nicht.\nDie Leiterin schrieb mir gestern:\nalles gut",
+    );
+    expect(
+      withoutQuotedHistory(
+        "Hi,\nOn Friday I can come at 10.\nOn Mon, 1 Dec 2026 Anna wrote:\n> Hallo",
+      ),
+    ).toBe("Hi,\nOn Friday I can come at 10.");
+  });
+
+  it("handles a very long line quickly", () => {
+    const line = `On ${"1 wrote x ".repeat(5000)}`;
+    const started = Date.now();
+    withoutQuotedHistory(`Hi\n${line}\n${line}`);
+    expect(Date.now() - started).toBeLessThan(200);
   });
 
   it("keeps the whole text when there is nothing above the quote", () => {

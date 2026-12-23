@@ -396,6 +396,23 @@ describe("mailbox sync", () => {
     );
   });
 
+  it("keeps the generated key stable when the Date header can't be read", async () => {
+    const mail = raw({
+      from: volunteerEmail,
+      to: coordinators,
+      messageId: null,
+      date: "garbage",
+    });
+    const folders = {
+      INBOX: { uidValidity: "1", messages: [{ uid: 1, source: mail }] },
+    };
+    await sync(folders);
+    await fastify.db.mailboxSyncStateRepository.delete({
+      mailbox: coordinators,
+    });
+    expect(await sync(folders)).toMatchObject({ duplicate: 1, recorded: 0 });
+  });
+
   it("reads only new mail on the next run, and volunteer@ only once", async () => {
     const one = {
       uid: 1,

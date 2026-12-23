@@ -58,19 +58,11 @@ function fallbackMessageId(
   from: string,
   to: string[],
   cc: string[],
-  date: Date | undefined,
+  rawDate: string,
   subject: string,
 ): string {
   const hash = createHash("sha256")
-    .update(
-      [
-        from,
-        to.join(","),
-        cc.join(","),
-        date?.toISOString() ?? "",
-        subject,
-      ].join("|"),
-    )
+    .update([from, to.join(","), cc.join(","), rawDate, subject].join("|"))
     .digest("hex");
   return `<generated-${hash}@need4deed.org>`;
 }
@@ -145,12 +137,18 @@ class UnreadableEmailError extends Error {
 
 const withoutNul = (value: string) => value.replaceAll("\u0000", "");
 
-const isRetryable = (err: unknown) =>
-  !(err instanceof UnreadableEmailError) &&
-  !(
-    err instanceof QueryFailedError &&
-    String((err as QueryFailedError & { code?: string }).code).startsWith("22")
-  );
+const RETRYABLE_SQL_STATE = /^(08|40|53|57|55P03)/;
+
+const isRetryable = (err: unknown) => {
+  if (err instanceof UnreadableEmailError) {
+    return false;
+  }
+  if (err instanceof QueryFailedError) {
+    const code = (err as QueryFailedError & { code?: string }).code;
+    return RETRYABLE_SQL_STATE.test(code ?? "");
+  }
+  return true;
+};
 
 export async function recordEmail(
   fastify: FastifyInstance,
@@ -167,7 +165,13 @@ export async function recordEmail(
   const subject = withoutNul(parsed.subject?.trim() ?? "");
   const messageId =
     parsed.messageId?.trim() ||
-    fallbackMessageId(from, to, cc, parsed.date, subject);
+    fallbackMessageId(
+      from,
+      to,
+      cc,
+      parsed.headerLines.find(({ key }) => key === "date")?.line ?? "",
+      subject,
+    );
 
   if (await fastify.db.emailMessageRepository.existsBy({ messageId })) {
     return "duplicate";
