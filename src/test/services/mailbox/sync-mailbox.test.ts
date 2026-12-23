@@ -1,6 +1,6 @@
 import { FastifyInstance } from "fastify";
 import { ContactMethodType, ContactType } from "need4deed-sdk";
-import { In } from "typeorm";
+import { In, QueryFailedError } from "typeorm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import Deal from "../../../data/entity/deal.entity";
 import Agent from "../../../data/entity/opportunity/agent.entity";
@@ -528,6 +528,53 @@ describe("mailbox sync", () => {
       recorded: 1,
     });
     expect(await sync(folders, volunteerBox, true)).toMatchObject({ read: 0 });
+  });
+
+  it("holds the folder on a dropped connection, passes a mail Postgres rejects", async () => {
+    const original = fastify.db.emailMessageRepository.existsBy.bind(
+      fastify.db.emailMessageRepository,
+    );
+    const runWith = async (driverError: object) => {
+      await fastify.db.mailboxSyncStateRepository.delete({
+        mailbox: coordinators,
+      });
+      fastify.db.emailMessageRepository.existsBy = async () => {
+        throw new QueryFailedError("SELECT", [], driverError as Error);
+      };
+      try {
+        await sync({
+          INBOX: {
+            uidValidity: "1",
+            messages: [
+              {
+                uid: 1,
+                source: raw({ from: volunteerEmail, to: coordinators }),
+              },
+            ],
+          },
+        });
+      } finally {
+        fastify.db.emailMessageRepository.existsBy = original;
+      }
+      return fastify.db.mailboxSyncStateRepository.findOneBy({
+        mailbox: coordinators,
+        folder: "INBOX",
+      });
+    };
+    expect(
+      (await runWith(Object.assign(new Error("EPIPE"), { code: "EPIPE" })))
+        ?.lastUid,
+    ).toBe(0);
+    expect(
+      (
+        await runWith(
+          Object.assign(new Error("index row size"), {
+            code: "54000",
+            severity: "ERROR",
+          }),
+        )
+      )?.lastUid,
+    ).toBe(1);
   });
 
   it("drops NUL characters that Postgres can't store", async () => {

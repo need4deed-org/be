@@ -94,9 +94,11 @@ export async function openImapReader({
             yield {
               uid: message.uid,
               source: message.source,
-              receivedAt: message.internalDate
-                ? new Date(message.internalDate)
-                : undefined,
+              receivedAt:
+                message.internalDate instanceof Date &&
+                !Number.isNaN(message.internalDate.getTime())
+                  ? message.internalDate
+                  : undefined,
             };
           }
         }

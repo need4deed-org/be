@@ -137,7 +137,6 @@ class UnreadableEmailError extends Error {
 
 const withoutNul = (value: string) => value.replaceAll("\u0000", "");
 
-const SQL_STATE = /^[0-9A-Z]{5}$/;
 const RETRYABLE_SQL_STATE = /^(08|25006|40|53|57|58|55P03|XX)/;
 
 const isRetryable = (err: unknown) => {
@@ -145,8 +144,11 @@ const isRetryable = (err: unknown) => {
     return false;
   }
   if (err instanceof QueryFailedError) {
-    const code = (err as QueryFailedError & { code?: string }).code;
-    return !code || !SQL_STATE.test(code) || RETRYABLE_SQL_STATE.test(code);
+    const { severity, code } = err.driverError as {
+      severity?: string;
+      code?: string;
+    };
+    return !severity || RETRYABLE_SQL_STATE.test(code ?? "");
   }
   return true;
 };
