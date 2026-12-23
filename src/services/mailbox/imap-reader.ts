@@ -7,8 +7,13 @@ export interface MailboxMessage {
   receivedAt?: Date;
 }
 
+export interface MailboxFolder {
+  path: string;
+  isSent: boolean;
+}
+
 export interface MailboxReader {
-  folders(): Promise<string[]>;
+  folders(): Promise<MailboxFolder[]>;
   open(folder: string): Promise<{ uidValidity: string }>;
   messagesAfter(lastUid: number): AsyncIterable<MailboxMessage>;
   close(): Promise<void>;
@@ -25,6 +30,20 @@ const FETCH_WINDOW = 100;
 
 const SKIPPED_SPECIAL_USE = new Set(["\\Drafts", "\\Trash", "\\Junk"]);
 const SKIPPED_NAMES = new Set(["drafts", "trash", "spam", "junk"]);
+const SENT_NAMES = new Set(["sent", "sent items", "sent messages", "gesendet"]);
+
+const folderName = (path: string) =>
+  (path.split(/[./]/).pop() ?? path).toLowerCase();
+
+export function isSentFolder({
+  path,
+  specialUse,
+}: {
+  path: string;
+  specialUse?: string;
+}): boolean {
+  return specialUse === "\\Sent" || SENT_NAMES.has(folderName(path));
+}
 
 export function isReadFolder({
   path,
@@ -41,8 +60,7 @@ export function isReadFolder({
   if (specialUse && SKIPPED_SPECIAL_USE.has(specialUse)) {
     return false;
   }
-  const name = path.split(/[./]/).pop() ?? path;
-  return !SKIPPED_NAMES.has(name.toLowerCase());
+  return !SKIPPED_NAMES.has(folderName(path));
 }
 
 export async function openImapReader({
@@ -67,7 +85,9 @@ export async function openImapReader({
   return {
     async folders() {
       const list = await client.list();
-      return list.filter(isReadFolder).map(({ path }) => path);
+      return list
+        .filter(isReadFolder)
+        .map((folder) => ({ path: folder.path, isSent: isSentFolder(folder) }));
     },
     async open(folder) {
       const mailbox = await client.mailboxOpen(folder, { readOnly: true });

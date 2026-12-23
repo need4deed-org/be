@@ -5,7 +5,24 @@ import {
   syncMailboxEmails,
 } from "../../../services/jobs/sync-mailbox-emails";
 import { withoutQuotedHistory } from "../../../services/mailbox/email-text";
-import { isReadFolder } from "../../../services/mailbox/imap-reader";
+import {
+  isReadFolder,
+  isSentFolder,
+} from "../../../services/mailbox/imap-reader";
+
+describe("isSentFolder", () => {
+  it("knows Sent by its special use or its name", () => {
+    expect(isSentFolder({ path: "Sent", specialUse: "\\Sent" })).toBe(true);
+    expect(isSentFolder({ path: "Postausgang", specialUse: "\\Sent" })).toBe(
+      true,
+    );
+    expect(isSentFolder({ path: "INBOX.Gesendet" })).toBe(true);
+    expect(isSentFolder({ path: "INBOX" })).toBe(false);
+    expect(isSentFolder({ path: "Archives", specialUse: "\\Archive" })).toBe(
+      false,
+    );
+  });
+});
 
 describe("isReadFolder", () => {
   it("reads Inbox, Sent, Archives and own folders, not drafts, trash or spam", () => {

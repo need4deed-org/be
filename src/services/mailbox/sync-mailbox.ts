@@ -18,6 +18,7 @@ export interface MailboxSyncSummary {
   recorded: number;
   duplicate: number;
   noVolunteer: number;
+  ownCopy: number;
   failed: number;
 }
 
@@ -26,15 +27,17 @@ export const emptySummary = (): MailboxSyncSummary => ({
   recorded: 0,
   duplicate: 0,
   noVolunteer: 0,
+  ownCopy: 0,
   failed: 0,
 });
 
 const CHECKPOINT_EVERY = 100;
 
-type Outcome = "recorded" | "duplicate" | "noVolunteer";
+type Outcome = "recorded" | "duplicate" | "noVolunteer" | "ownCopy";
 
 interface SyncContext {
   mailbox: string;
+  isSentFolder: boolean;
   ownAddresses: Set<string>;
   volunteerByEmail: () => Promise<Map<string, number[]>>;
 }
@@ -163,6 +166,10 @@ export async function recordEmail(
     throw new UnreadableEmailError();
   });
   const from = addressesOf(parsed.from)[0] ?? "";
+  const isSent = context.ownAddresses.has(from);
+  if (isSent && !context.isSentFolder) {
+    return "ownCopy";
+  }
   const to = addressesOf(parsed.to);
   const cc = addressesOf(parsed.cc);
   const bcc = addressesOf(parsed.bcc);
@@ -177,7 +184,6 @@ export async function recordEmail(
     return "duplicate";
   }
 
-  const isSent = context.ownAddresses.has(from);
   const target = await findTarget(
     fastify,
     parsed,
@@ -250,7 +256,7 @@ export async function syncMailbox(
 ): Promise<MailboxSyncSummary> {
   const summary = emptySummary();
   let volunteers: Promise<Map<string, number[]>> | undefined;
-  const context: SyncContext = {
+  const shared = {
     mailbox,
     ownAddresses,
     volunteerByEmail: () =>
@@ -259,7 +265,8 @@ export async function syncMailbox(
         throw err;
       })),
   };
-  for (const folder of await reader.folders()) {
+  for (const { path: folder, isSent: isSentFolder } of await reader.folders()) {
+    const context: SyncContext = { ...shared, isSentFolder };
     const states = fastify.db.mailboxSyncStateRepository;
     const state = await states.findOneBy({ mailbox, folder });
     if (importOnly && state) {
