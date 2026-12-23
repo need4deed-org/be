@@ -1,4 +1,7 @@
-import { VolunteerAuditLogType as SdkVolunteerAuditLogType } from "need4deed-sdk";
+import {
+  ApiVolunteerAuditLogMatch,
+  VolunteerAuditLogType as SdkVolunteerAuditLogType,
+} from "need4deed-sdk";
 import {
   Column,
   Entity,
@@ -54,6 +57,9 @@ export default class VolunteerAuditLog {
 
   @Column({ type: "text" })
   detail: string;
+
+  @Column({ type: "jsonb", nullable: true })
+  match?: ApiVolunteerAuditLogMatch | null;
 
   @ManyToOne(() => User, {
     nullable: true,

@@ -79,16 +79,20 @@ export async function logEngagementChange(
   to: VolunteerStateEngagementType,
   actorUserId?: number,
 ): Promise<void> {
-  await manager.save(
-    VolunteerAuditLog,
-    new VolunteerAuditLog({
-      volunteerId,
-      type: "availability_changed",
-      detail: engagementChangeDetail(from, to),
-      occurredAt: new Date(),
-      actorUserId,
-    }),
-  );
+  const values: Partial<VolunteerAuditLog> = {
+    volunteerId,
+    type: "availability_changed",
+    detail: engagementChangeDetail(from, to),
+    occurredAt: new Date(),
+    actorUserId,
+  };
+  // Explicit columns: data migrations call this before later audit-log columns exist.
+  await manager
+    .createQueryBuilder()
+    .insert()
+    .into(VolunteerAuditLog, Object.keys(values))
+    .values(values)
+    .execute();
 }
 
 export async function syncEngagementForMatchChange(

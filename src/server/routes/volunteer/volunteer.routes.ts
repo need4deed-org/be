@@ -103,6 +103,7 @@ import volunteerAuditLogRoutes from "./audit-log.routes";
 import volunteerCommunicationRoutes from "./communication.routes";
 import volunteerCommuteRoutes from "./commute.routes";
 import volunteerDocRoutes from "./doc.routes";
+import volunteerEmailRoutes from "./email.routes";
 import volunteerEventsRoutes from "./events.routes";
 import volunteerLegacyRoutes from "./legacy.routes";
 import volunteerLinkedAgentRoutes from "./linked-agent.routes";
@@ -185,6 +186,9 @@ export default async function volunteerRoutes(
 
   await fastify.register(volunteerCommunicationRoutes, {
     prefix: `/:id${RoutePrefix.COMMUNICATION}`,
+  });
+  await fastify.register(volunteerEmailRoutes, {
+    prefix: `/:id${RoutePrefix.EMAIL}`,
   });
 
   await fastify.register(volunteerAppreciationRoutes, {

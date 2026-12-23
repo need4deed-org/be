@@ -7,6 +7,7 @@ import Communication from "./entity/communication.entity";
 import Config from "./entity/config.entity";
 import Deal from "./entity/deal.entity";
 import Document from "./entity/document.entity";
+import EmailMessage from "./entity/email-message.entity";
 import EventTranslation from "./entity/event/event_translation.entity";
 import EventN4DRegistration from "./entity/event/event-n4d-registration.entity";
 import EventN4D from "./entity/event/event.entity";
@@ -32,6 +33,7 @@ import OpportunityVolunteer from "./entity/m2m/opportunity-volunteer";
 import OrganizationPerson from "./entity/m2m/organization-person";
 import PostBookmark from "./entity/m2m/post-bookmark";
 import PostReaction from "./entity/m2m/post-reaction";
+import MailboxSyncState from "./entity/mailbox-sync-state.entity";
 import NotionRelation from "./entity/notion-relation.entity";
 import Accompanying from "./entity/opportunity/accompanying.entity";
 import Agent from "./entity/opportunity/agent.entity";
@@ -94,6 +96,8 @@ export const dataSource = new DataSource({
     Comment,
     CommentPerson,
     Communication,
+    EmailMessage,
+    MailboxSyncState,
     Config,
     Deal,
     DealActivity,

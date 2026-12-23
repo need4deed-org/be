@@ -188,10 +188,7 @@ export default async function opportunityLegacyRoutes(
         }
       }
 
-      const id = await writeOpportunityLegacy(
-        opportunity,
-        requestLanguage(request.body),
-      );
+      const id = await writeOpportunityLegacy(opportunity);
 
       await writeOpportunityContactComment(
         id,

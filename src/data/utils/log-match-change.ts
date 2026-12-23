@@ -1,4 +1,8 @@
-import { OpportunityVolunteerStatusType } from "need4deed-sdk";
+import {
+  ApiOpportunityAuditLogMatch,
+  ApiVolunteerAuditLogMatch,
+  OpportunityVolunteerStatusType,
+} from "need4deed-sdk";
 import { EntityManager } from "typeorm";
 import logger from "../../logger";
 import OpportunityAuditLog from "../entity/opportunity/opportunity-audit-log.entity";
@@ -8,11 +12,9 @@ import VolunteerAuditLog from "../entity/volunteer/volunteer-audit-log.entity";
 type MatchChange = {
   volunteerId: number;
   opportunityId: number;
-  // undefined: the match was just created / just removed.
   from?: OpportunityVolunteerStatusType;
   to?: OpportunityVolunteerStatusType;
   actorUserId?: number;
-  // Skips the lookup when the caller already has it.
   title?: string;
   skipOpportunityLog?: boolean;
 };
@@ -43,6 +45,14 @@ export const matchDetail = {
   ) =>
     `Opportunity "${title}" status changed${from ? ` from ${from}` : ""} to ${to}.`,
 };
+
+export const matchOpportunity = (
+  opportunityId: number,
+  title: string | null | undefined,
+) => ({
+  opportunityId,
+  ...(title === null || title === undefined ? {} : { opportunityTitle: title }),
+});
 
 const volunteerLabel = (volunteerId: number) => `Volunteer #${volunteerId}`;
 
@@ -89,20 +99,30 @@ export async function logMatchChange(
     )?.title;
   const title = matchDetail.title(opportunityTitle, opportunityId);
 
+  const opportunity = matchOpportunity(opportunityId, opportunityTitle);
+
   let detail: string;
   let opportunityDetail: string;
+  let match: ApiVolunteerAuditLogMatch;
+  let opportunityMatch: ApiOpportunityAuditLogMatch;
   if (from === undefined) {
     detail = matchDetail.linked(title, to);
     opportunityDetail = opportunityMatchDetail.linked(volunteerId, to);
+    match = { ...opportunity, kind: "linked", to, imported: false };
+    opportunityMatch = { volunteerId, kind: "linked", to };
   } else if (to === undefined) {
     detail = matchDetail.removed(title, from);
     opportunityDetail = opportunityMatchDetail.removed(volunteerId, from);
+    match = { ...opportunity, kind: "removed", from };
+    opportunityMatch = { volunteerId, kind: "removed", from };
   } else {
     detail = matchDetail.statusChanged(title, { from, to });
     opportunityDetail = opportunityMatchDetail.statusChanged(volunteerId, {
       from,
       to,
     });
+    match = { ...opportunity, kind: "status-changed", from, to };
+    opportunityMatch = { volunteerId, kind: "status-changed", from, to };
   }
   const occurredAt = new Date();
 
@@ -113,6 +133,7 @@ export async function logMatchChange(
       opportunityId: skipOpportunityLog ? null : opportunityId,
       type: "opportunity_status_changed",
       detail,
+      match,
       actorUserId,
       occurredAt,
     }),
@@ -124,6 +145,7 @@ export async function logMatchChange(
         opportunityId,
         type: "match-changed",
         detail: opportunityDetail,
+        match: opportunityMatch,
         actorUserId,
         occurredAt,
       }),

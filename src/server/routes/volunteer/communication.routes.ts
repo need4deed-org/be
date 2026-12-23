@@ -1,12 +1,16 @@
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import { ApiVolunteerCommunicationPost } from "need4deed-sdk";
+import { In, IsNull } from "typeorm";
+import { UnauthorizedError } from "../../../config";
 import Communication from "../../../data/entity/communication.entity";
 import { dtoCommunication } from "../../../services/dto/dto-communication";
 import { idParamSchema } from "../../schema";
+import { isStaffRole } from "../../utils";
 import {
   assertCanManageOwnedVolunteer,
   assertCanReadVolunteerSection,
 } from "../../utils/data/agent-volunteer-access";
+import { assertRemindOnNotPast } from "../../utils/data/communication-reminder";
 import { lockLiveVolunteer } from "../../utils/data/is-volunteer-deactivated";
 import { markVolunteerBriefed } from "../../utils/data/mark-volunteer-briefed";
 
@@ -38,11 +42,24 @@ export default function volunteerCommunicationRoutes(
         request,
         volunteerId,
       );
+      const isStaff = isStaffRole(request.authUser?.role);
 
       const communications = await fastify.db.communicationRepository.find({
-        where: { volunteerId },
+        where: { volunteerId, ...(!isStaff ? { remindOn: IsNull() } : {}) },
         ...(agentAccess ? { relations: { opportunity: true } } : {}),
       });
+      if (isStaff && communications.length > 0) {
+        const emails = await fastify.db.emailMessageRepository.find({
+          select: { communicationId: true, subject: true, direction: true },
+          where: { communicationId: In(communications.map(({ id }) => id)) },
+        });
+        const byCommunication = new Map(
+          emails.map((email) => [email.communicationId, email]),
+        );
+        communications.forEach((communication) => {
+          communication.email = byCommunication.get(communication.id);
+        });
+      }
 
       let visible = communications;
       if (agentAccess) {
@@ -97,8 +114,14 @@ export default function volunteerCommunicationRoutes(
         request,
         volunteerId,
       );
-      const { contactType, contactMethod, communicationType, date } =
+      const { contactType, contactMethod, communicationType, date, remindOn } =
         request.body;
+      if (remindOn && !isStaffRole(request.authUser?.role)) {
+        throw new UnauthorizedError(
+          "Only staff can plan communication reminders.",
+        );
+      }
+      assertRemindOnNotPast(remindOn);
 
       const communication =
         await fastify.db.communicationRepository.manager.transaction(
@@ -109,6 +132,7 @@ export default function volunteerCommunicationRoutes(
               contactMethod,
               communicationType,
               date,
+              ...(remindOn !== undefined ? { remindOn } : {}),
               ...(ownerAgentId !== null ? { agentId: ownerAgentId } : {}),
               userId: request.authUser!.id,
               volunteerId,

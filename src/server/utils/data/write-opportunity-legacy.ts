@@ -20,7 +20,6 @@ import {
 
 export async function writeOpportunityLegacy(
   opportunity: Opportunity,
-  originalLanguage: Lang = Lang.DE,
 ): Promise<number> {
   await dataSource.manager.transaction(async (transactionalEntityManager) => {
     const opportunityRepository =
@@ -89,8 +88,7 @@ export async function writeOpportunityLegacy(
     const { title, info } = translatedOpportunityFields(opportunity);
     opportunity.originalLanguageId = await languageIdOf(
       transactionalEntityManager,
-      languageHint([title, info].filter(Boolean).join("\n")) ??
-        originalLanguage,
+      languageHint([title, info].filter(Boolean).join("\n")) ?? Lang.DE,
     );
     await opportunityRepository.save(opportunity);
     await queueOpportunityTranslation(transactionalEntityManager, opportunity);

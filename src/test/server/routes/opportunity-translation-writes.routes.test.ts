@@ -94,8 +94,6 @@ describe("opportunity writes queue translations", () => {
       payload,
     });
 
-  // The public form and the dashboard form: the body's `language` is the
-  // one the text is entered in (be#1104).
   const forms = {
     "POST /opportunity/legacy": (title: string, language?: string) =>
       fastify.inject({
@@ -253,38 +251,26 @@ describe("opportunity writes queue translations", () => {
       return opportunity;
     }
 
-    it("takes the original language from the body and queues the other one", async () => {
-      const opportunity = await create("en");
-
-      expect(opportunity.originalLanguageId).toBe(ids[Lang.EN]);
-      const rows = await rowsOf(opportunity.id);
-      expect(
-        rows.map((row) => [row.fieldName, row.languageId, row.status]),
-      ).toEqual([
-        ["info", ids[Lang.DE], TranslationStatus.PENDING],
-        ["title", ids[Lang.DE], TranslationStatus.PENDING],
-      ]);
-    });
-
-    // The request's ?language=en is ignored: it's the body that counts.
-    it("takes German from the body over ?language=en", async () => {
-      const opportunity = await create("de");
-
-      expect(opportunity.originalLanguageId).toBe(ids[Lang.DE]);
-      const rows = await rowsOf(opportunity.id);
-      expect(rows.map((row) => row.languageId)).toEqual([
-        ids[Lang.EN],
-        ids[Lang.EN],
-      ]);
-    });
-
     it.each([
+      ["an English form", "en"],
+      ["a German form", "de"],
       ["no language", undefined],
       ["an unknown one", "fr"],
-    ])("defaults to German with %s", async (_, language) => {
-      const opportunity = await create(language);
-      expect(opportunity.originalLanguageId).toBe(ids[Lang.DE]);
-    });
+    ])(
+      "takes German for a text too short to tell from %s and queues English",
+      async (_, language) => {
+        const opportunity = await create(language);
+
+        expect(opportunity.originalLanguageId).toBe(ids[Lang.DE]);
+        const rows = await rowsOf(opportunity.id);
+        expect(
+          rows.map((row) => [row.fieldName, row.languageId, row.status]),
+        ).toEqual([
+          ["info", ids[Lang.EN], TranslationStatus.PENDING],
+          ["title", ids[Lang.EN], TranslationStatus.PENDING],
+        ]);
+      },
+    );
   });
 
   describe("PATCH /opportunity/:id", () => {
@@ -329,6 +315,19 @@ describe("opportunity writes queue translations", () => {
           ]);
         },
       );
+
+      it("moves a human translation into the text when switching to its language", async () => {
+        const opportunity = await saved({});
+        await patch(opportunity.id, { title: "Homework help" }, Lang.EN);
+
+        await patch(opportunity.id, { originalLanguage: Lang.EN });
+
+        const switched = await fastify.db.opportunityRepository.findOneByOrFail(
+          { id: opportunity.id },
+        );
+        expect(switched.title).toBe("Homework help");
+        expect(switched.info).toBe(opportunity.info);
+      });
 
       it("changes nothing when it is already the original language", async () => {
         const opportunity = await translatedToEnglish();
@@ -448,6 +447,68 @@ describe("opportunity writes queue translations", () => {
 
         expect(res.statusCode).toBe(204);
         expect(await rowsOf(opportunity.id)).toEqual(before);
+      });
+
+      it("makes a full rewrite the original when the original's language was a guess", async () => {
+        const opportunity = await translated();
+
+        const res = await patch(
+          opportunity.id,
+          { title: "Homework help", description: "We need volunteers" },
+          Lang.EN,
+        );
+
+        expect(res.statusCode).toBe(204);
+        expect(await stored(opportunity.id)).toMatchObject({
+          title: "Homework help",
+          info: "We need volunteers",
+          originalLanguageId: ids[Lang.EN],
+        });
+        const rows = await rowsOf(opportunity.id);
+        expect(
+          rows.map((row) => [row.fieldName, row.languageId, row.status]),
+        ).toEqual([
+          ["info", ids[Lang.DE], TranslationStatus.PENDING],
+          ["title", ids[Lang.DE], TranslationStatus.PENDING],
+        ]);
+      });
+
+      it("keeps the original on a save that edits no text", async () => {
+        const opportunity = await saved({});
+        await dataSource.manager.update(
+          FieldTranslation,
+          { opportunityId: opportunity.id },
+          {
+            origin: TranslationOrigin.HUMAN,
+            status: TranslationStatus.DONE,
+            translation: "Done",
+          },
+        );
+
+        await patch(opportunity.id, { numberVolunteers: 7 }, Lang.EN);
+
+        expect(await stored(opportunity.id)).toMatchObject({
+          title: opportunity.title,
+          originalLanguageId: ids[Lang.DE],
+        });
+      });
+
+      it("keeps a detected original on a full rewrite in another language", async () => {
+        const info =
+          "Wir suchen eine ehrenamtliche Person, die mit den Kindern am Nachmittag die Hausaufgaben in unserem Raum macht.";
+        const opportunity = await saved({ info });
+
+        await patch(
+          opportunity.id,
+          { title: "Homework help", description: "We need volunteers" },
+          Lang.EN,
+        );
+
+        expect(await stored(opportunity.id)).toMatchObject({
+          title: opportunity.title,
+          info,
+          originalLanguageId: ids[Lang.DE],
+        });
       });
 
       it("keeps the human row until its source is edited", async () => {

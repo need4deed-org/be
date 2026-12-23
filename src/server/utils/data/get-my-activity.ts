@@ -22,7 +22,7 @@ async function getActivityRows(
     `SELECT * FROM (
        SELECT '${MyActivityKind.COMMENT}' AS kind, c.id, c.updated_at AS "occurredAt",
          c.entity_type::text AS "entityType", c.entity_id AS "entityId", c.text,
-         NULL AS "changeType"
+         NULL AS "changeType", NULL::jsonb AS match
        FROM comment c
        WHERE c.user_id = $1
          AND (
@@ -38,7 +38,7 @@ async function getActivityRows(
          )
        UNION ALL
        SELECT '${MyActivityKind.CHANGE}', l.id, l.occurred_at,
-         '${EntityTableName.VOLUNTEER}', l.volunteer_id, l.detail, l.type
+         '${EntityTableName.VOLUNTEER}', l.volunteer_id, l.detail, l.type, l.match
        FROM volunteer_audit_log l
        WHERE l.actor_user_id = $1
          AND NOT EXISTS (SELECT 1 FROM volunteer hv WHERE hv.id = l.volunteer_id

@@ -97,38 +97,23 @@ describe("writeOpportunityLegacy original language", () => {
     "Volunteers are needed to accompany groups of children to a swimming class during the autumn break.";
 
   it.each([
-    [
-      "German text from an English UI",
-      OpportunityType.REGULAR,
-      GERMAN_INFO,
-      Lang.EN,
-      Lang.DE,
-    ],
-    [
-      "English text from a German UI",
-      OpportunityType.EVENTS,
-      ENGLISH_INFO,
-      Lang.DE,
-      Lang.EN,
-    ],
+    ["German text", OpportunityType.REGULAR, GERMAN_INFO, Lang.DE],
+    ["English text", OpportunityType.EVENTS, ENGLISH_INFO, Lang.EN],
     [
       "a text too short to tell",
       OpportunityType.REGULAR,
       "Tischtennis",
-      Lang.EN,
-      Lang.EN,
+      Lang.DE,
     ],
     [
       "a type whose info is not translated",
       OpportunityType.ACCOMPANYING,
-      GERMAN_INFO,
-      Lang.EN,
-      Lang.EN,
+      ENGLISH_INFO,
+      Lang.DE,
     ],
-  ])("detects it for %s", async (_, type, info, requestLang, expected) => {
+  ])("detects it for %s", async (_, type, info, expected) => {
     await writeOpportunityLegacy(
       makeOpportunity({ title: "Tischtennis", type, info }),
-      requestLang,
     );
 
     expect(languageIdOf).toHaveBeenCalledWith(txnManager, expected);

@@ -12,6 +12,8 @@ import {
   DryRunEmailTransport,
   DryRunSlackTransport,
   EmailAgentAccessInput,
+  EmailCommunicationReminderInput,
+  EmailMessage,
   EmailSuggestionRequestInput,
   EmailTaggedInput,
   EmailTransport,
@@ -23,6 +25,7 @@ import {
   sendEmailAccompanyNotFound,
   sendEmailAgentAccess,
   sendEmailCgcApplication,
+  sendEmailCommunicationReminder,
   sendEmailIntroduction,
   sendEmailNewAccompanying,
   sendEmailNewRegular,
@@ -72,6 +75,8 @@ interface NotifyService {
   emailAgentAccess(input: EmailAgentAccessInput): Promise<void>;
   emailSuggestionRequest(input: EmailSuggestionRequestInput): Promise<void>;
   emailCgcApplication(input: CgcApplicationEmailInput): Promise<void>;
+  emailFreeText(msg: EmailMessage): Promise<void>;
+  isFreeTextEmailConfigured(): boolean;
 }
 
 export type EmailDelivery = "sent" | "dry-run";
@@ -81,6 +86,9 @@ interface CronNotifyService {
   emailPostMatchCheckup(ov: OpportunityVolunteer): Promise<void>;
   emailAccompanyNotFound(opportunity: Opportunity): Promise<EmailDelivery>;
   emailRegularUpdate(opportunity: Opportunity): Promise<void>;
+  emailCommunicationReminder(
+    input: EmailCommunicationReminderInput,
+  ): Promise<void>;
 }
 
 declare module "fastify" {
@@ -274,6 +282,10 @@ async function notifyPlugin(fastify: FastifyInstance) {
       sendEmailSuggestionRequest(emailNotify, input),
     emailCgcApplication: (input: CgcApplicationEmailInput) =>
       sendEmailCgcApplication(emailNotifyRejecting, input),
+    emailFreeText: (msg: EmailMessage) => emailNotifyRejecting.send(msg),
+    isFreeTextEmailConfigured: () =>
+      isDryRun("EMAIL") ||
+      Boolean(process.env.SMTP_NOTIFY_USER && process.env.SMTP_NOTIFY_PASS),
   });
 
   const cronSlack = cronSlackTransport(slack);
@@ -293,6 +305,8 @@ async function notifyPlugin(fastify: FastifyInstance) {
     },
     emailRegularUpdate: (opportunity: Opportunity) =>
       sendEmailRegularUpdate(cronEmail, opportunity),
+    emailCommunicationReminder: (input: EmailCommunicationReminderInput) =>
+      sendEmailCommunicationReminder(emailNotify, input),
   });
 }
 

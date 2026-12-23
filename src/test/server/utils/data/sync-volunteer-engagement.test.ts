@@ -24,8 +24,26 @@ vi.mock("../../../../server/utils/data/is-volunteer-deactivated", () => ({
 const exists = vi.fn();
 const update = vi.fn();
 const findOne = vi.fn();
-const save = vi.fn();
-const manager = { exists, update, findOne, save } as unknown as EntityManager;
+const insertRow = vi.fn();
+const into = vi.fn();
+const createQueryBuilder = () => ({
+  insert: () => ({
+    into: (target: unknown, columns: string[]) => {
+      into(target, columns);
+      return {
+        values: (values: object) => ({
+          execute: () => insertRow(target, values),
+        }),
+      };
+    },
+  }),
+});
+const manager = {
+  exists,
+  update,
+  findOne,
+  createQueryBuilder,
+} as unknown as EntityManager;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -43,7 +61,7 @@ describe("syncVolunteerEngagement", () => {
     await syncVolunteerEngagement(manager, 7, "release");
 
     expect(update).not.toHaveBeenCalled();
-    expect(save).not.toHaveBeenCalled();
+    expect(insertRow).not.toHaveBeenCalled();
   });
 
   it("release mode takes back Active once no match is active", async () => {
@@ -65,7 +83,7 @@ describe("syncVolunteerEngagement", () => {
     await syncVolunteerEngagement(manager, 7);
 
     expect(update).not.toHaveBeenCalled();
-    expect(save).not.toHaveBeenCalled();
+    expect(insertRow).not.toHaveBeenCalled();
   });
 
   it("sets Active (and clears the return date) when the volunteer has an active match", async () => {
@@ -85,8 +103,15 @@ describe("syncVolunteerEngagement", () => {
         dateReturn: null,
       },
     );
-    expect(save).toHaveBeenCalledTimes(1);
-    expect(save).toHaveBeenCalledWith(
+    expect(insertRow).toHaveBeenCalledTimes(1);
+    expect(into).toHaveBeenCalledWith(VolunteerAuditLog, [
+      "volunteerId",
+      "type",
+      "detail",
+      "occurredAt",
+      "actorUserId",
+    ]);
+    expect(insertRow).toHaveBeenCalledWith(
       VolunteerAuditLog,
       expect.objectContaining({
         volunteerId: 7,
@@ -107,7 +132,7 @@ describe("syncVolunteerEngagement", () => {
     await syncVolunteerEngagement(manager, 7);
 
     expect(update).toHaveBeenCalledTimes(1);
-    expect(save).not.toHaveBeenCalled();
+    expect(insertRow).not.toHaveBeenCalled();
   });
 
   it("moves Active to Available when no match is active, without touching other statuses", async () => {
@@ -123,7 +148,7 @@ describe("syncVolunteerEngagement", () => {
       { id: 7, statusEngagement: VolunteerStateEngagementType.ACTIVE },
       { statusEngagement: VolunteerStateEngagementType.AVAILABLE },
     );
-    expect(save).toHaveBeenCalledWith(
+    expect(insertRow).toHaveBeenCalledWith(
       VolunteerAuditLog,
       expect.objectContaining({
         volunteerId: 7,
@@ -143,7 +168,7 @@ describe("syncVolunteerEngagement", () => {
 
       expect(hasRecentOnetimerMatch).toHaveBeenCalledWith(manager, 7);
       expect(update).not.toHaveBeenCalled();
-      expect(save).not.toHaveBeenCalled();
+      expect(insertRow).not.toHaveBeenCalled();
     },
   );
 
@@ -153,7 +178,7 @@ describe("syncVolunteerEngagement", () => {
 
     await syncVolunteerEngagement(manager, 7);
 
-    expect(save).not.toHaveBeenCalled();
+    expect(insertRow).not.toHaveBeenCalled();
   });
 });
 

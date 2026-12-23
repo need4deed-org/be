@@ -11,6 +11,8 @@ import District from "./location/district.entity";
 
 export const LEAD_FROM_METRIC = "lead-from";
 
+export const MATCH_METRIC = "match";
+
 // Lead-source events lose their association with a volunteer when the profile link is deleted.
 @Entity()
 @Index(["metric", "occurredAt"])

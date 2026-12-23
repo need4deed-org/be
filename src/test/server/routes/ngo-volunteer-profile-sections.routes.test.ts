@@ -24,6 +24,7 @@ import { dataSource } from "../../../data/data-source";
 import Communication from "../../../data/entity/communication.entity";
 import Deal from "../../../data/entity/deal.entity";
 import Document from "../../../data/entity/document.entity";
+import EmailMessage from "../../../data/entity/email-message.entity";
 import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import DealActivity from "../../../data/entity/m2m/deal-activity";
@@ -45,6 +46,7 @@ import { getRepository, hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
 import { mockDocumentUrl } from "../../../server/utils";
 import { erasedEmailFor } from "../../../server/utils/data/erase-person-pii";
+import { berlinDateOf } from "../../../services/jobs/berlin-dates";
 import { randomNumericSuffix } from "../../random";
 import { firstSeeded } from "../../seeded";
 
@@ -1470,6 +1472,195 @@ describe("NGO volunteer profile sections", () => {
         await fastify.db.dealRepository.delete({ id: erasedDeal.id });
         await fastify.db.userRepository.delete({ id: erasedUser.id });
         await fastify.db.personRepository.delete({ id: erasedPerson.id });
+      }
+    });
+
+    it("keeps email bodies, email metadata, and planned reminders staff-only for NGO callers", async () => {
+      const tomorrow = berlinDateOf(new Date(Date.now() + 24 * 60 * 60 * 1000));
+      const matchedEmailComm = await fastify.db.communicationRepository.save(
+        new Communication({
+          volunteerId: volunteers.matched.id,
+          opportunityId: opportunities.homeMatch.id,
+          userId: userIds.coordinator,
+          contactType: ContactType.TEXT_EMAIL,
+          contactMethod: ContactMethodType.EMAIL,
+        }),
+      );
+      await fastify.db.emailMessageRepository.save(
+        new EmailMessage({
+          communicationId: matchedEmailComm.id,
+          direction: "sent",
+          messageId: `<ngo-sec-${suffix}@need4deed.org>`,
+          subject: "Internal coordinator email subject",
+          text: "Private email body",
+          fromAddress: "notify@need4deed.org",
+          toAddresses: [volunteerPersons.matched.email!],
+          ccAddresses: [],
+          mailbox: "notify@need4deed.org",
+          sentAt: new Date(),
+        }),
+      );
+      const matchedPlannedComm = await fastify.db.communicationRepository.save(
+        new Communication({
+          volunteerId: volunteers.matched.id,
+          opportunityId: opportunities.homeMatch.id,
+          userId: userIds.coordinator,
+          contactType: ContactType.CALL,
+          contactMethod: ContactMethodType.PHONE,
+          remindOn: tomorrow,
+        }),
+      );
+      const ownedLoggedComm = await fastify.db.communicationRepository.save(
+        new Communication({
+          volunteerId: volunteers.owned.id,
+          agentId: agents.home.id,
+          userId: userIds.home,
+          contactType: ContactType.CALL,
+          contactMethod: ContactMethodType.PHONE,
+        }),
+      );
+      const ownedPlannedComm = await fastify.db.communicationRepository.save(
+        new Communication({
+          volunteerId: volunteers.owned.id,
+          agentId: agents.home.id,
+          userId: userIds.home,
+          contactType: ContactType.CALL,
+          contactMethod: ContactMethodType.PHONE,
+          remindOn: tomorrow,
+        }),
+      );
+
+      try {
+        expect(
+          (
+            await inject(
+              "GET",
+              `/communication/${matchedEmailComm.id}/email`,
+              "home",
+            )
+          ).statusCode,
+        ).toBe(403);
+        expect(
+          (
+            await inject(
+              "GET",
+              `/communication/${matchedEmailComm.id}/email`,
+              "coordinator",
+            )
+          ).statusCode,
+        ).toBe(200);
+
+        const ngoMatchedList = await inject(
+          "GET",
+          `/volunteer/${volunteers.matched.id}/communication`,
+          "home",
+        );
+        expect(ngoMatchedList.statusCode, ngoMatchedList.body).toBe(200);
+        const ngoMatchedRows = ngoMatchedList.json().data as {
+          id: number;
+          email?: unknown;
+          remindOn?: string | null;
+        }[];
+        const ngoEmailRow = ngoMatchedRows.find(
+          (c) => c.id === matchedEmailComm.id,
+        );
+        expect(ngoEmailRow).toBeDefined();
+        expect(ngoEmailRow?.email).toBeUndefined();
+        expect(ngoMatchedRows.map((c) => c.id)).not.toContain(
+          matchedPlannedComm.id,
+        );
+
+        const coordMatchedList = await inject(
+          "GET",
+          `/volunteer/${volunteers.matched.id}/communication`,
+          "coordinator",
+        );
+        expect(coordMatchedList.statusCode, coordMatchedList.body).toBe(200);
+        const coordRows = coordMatchedList.json().data as {
+          id: number;
+          email?: { subject: string; direction: string };
+        }[];
+        expect(
+          coordRows.find((c) => c.id === matchedEmailComm.id)?.email,
+        ).toEqual({
+          subject: "Internal coordinator email subject",
+          direction: "sent",
+        });
+        expect(coordRows.map((c) => c.id)).toContain(matchedPlannedComm.id);
+
+        const ngoOwnedList = await inject(
+          "GET",
+          `/volunteer/${volunteers.owned.id}/communication`,
+          "home",
+        );
+        expect(ngoOwnedList.statusCode, ngoOwnedList.body).toBe(200);
+        expect(
+          (ngoOwnedList.json().data as { id: number }[]).map((c) => c.id),
+        ).not.toContain(ownedPlannedComm.id);
+
+        expect(
+          (
+            await inject(
+              "POST",
+              `/volunteer/${volunteers.owned.id}/communication`,
+              "home",
+              {
+                contactType: ContactType.CALL,
+                contactMethod: ContactMethodType.PHONE,
+                date: new Date().toISOString(),
+                remindOn: tomorrow,
+              },
+            )
+          ).statusCode,
+        ).toBe(403);
+        expect(
+          (
+            await inject(
+              "PATCH",
+              `/communication/${ownedLoggedComm.id}`,
+              "home",
+              { remindOn: tomorrow },
+            )
+          ).statusCode,
+        ).toBe(403);
+        expect(
+          (
+            await inject(
+              "POST",
+              `/volunteer/${volunteers.owned.id}/email`,
+              "home",
+              { subject: "NGO email", text: "Blocked" },
+            )
+          ).statusCode,
+        ).toBe(403);
+        expect(
+          (
+            await inject(
+              "PATCH",
+              `/communication/${ownedPlannedComm.id}`,
+              "home",
+              { contactMethod: ContactMethodType.EMAIL },
+            )
+          ).statusCode,
+        ).toBe(404);
+        expect(
+          (
+            await inject(
+              "DELETE",
+              `/communication/${ownedPlannedComm.id}`,
+              "home",
+            )
+          ).statusCode,
+        ).toBe(404);
+      } finally {
+        await fastify.db.communicationRepository.delete({
+          id: In([
+            matchedEmailComm.id,
+            matchedPlannedComm.id,
+            ownedLoggedComm.id,
+            ownedPlannedComm.id,
+          ]),
+        });
       }
     });
   });

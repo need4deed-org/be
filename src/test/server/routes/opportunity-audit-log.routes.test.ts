@@ -341,6 +341,29 @@ describe("opportunity profile changes", () => {
       expect(
         entries.every(({ actorUserId }) => actorUserId === coordinatorUser.id),
       ).toBe(true);
+
+      const read = await fastify.inject({
+        method: "GET",
+        url: `/opportunity/${opportunity.id}/audit-log`,
+        cookies: { [accessCookieName]: coordinatorCookie },
+      });
+      expect(read.statusCode).toBe(200);
+      const { MATCHED, ACTIVE } = OpportunityVolunteerStatusType;
+      expect(
+        read
+          .json()
+          .data.map(({ match }: { match?: unknown }) => match)
+          .reverse(),
+      ).toEqual([
+        { kind: "linked", volunteerId: volunteer.id, to: MATCHED },
+        {
+          kind: "status-changed",
+          volunteerId: volunteer.id,
+          from: MATCHED,
+          to: ACTIVE,
+        },
+        { kind: "removed", volunteerId: volunteer.id, from: ACTIVE },
+      ]);
     });
   });
 
@@ -387,6 +410,9 @@ describe("opportunity profile changes", () => {
         type: "status-changed",
         actorUserId: null,
       });
+      for (const entry of data) {
+        expect(entry).not.toHaveProperty("match");
+      }
     });
 
     it("lets a member of the opportunity's NGO read the entries", async () => {

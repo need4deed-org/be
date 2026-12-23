@@ -8,6 +8,7 @@ import {
 import { UserRole } from "need4deed-sdk";
 import {
   BadRequestError,
+  ConflictError,
   UnauthenticatedError,
   UnauthorizedError,
 } from "../../../config";
@@ -17,6 +18,7 @@ import {
   VolunteerSelfRegisterBody,
 } from "../../../services/dto/parser-volunteer-self-register";
 import {
+  messageResponseSchema,
   registerVolunteerQuerySchema,
   responseErrors,
   volunteerRegisterBodySchema,
@@ -80,6 +82,30 @@ export default async function volunteerRegisterRoutes(
   fastify: FastifyInstance,
   _options: FastifyPluginOptions,
 ) {
+  fastify.post(
+    "/link",
+    {
+      onRequest: fastify.authenticate({ role: UserRole.VOLUNTEER }),
+      config: { rateLimit: { max: 3, timeWindow: "1 hour" } },
+      schema: {
+        response: { 200: messageResponseSchema, ...responseErrors },
+      },
+    },
+    async (request, reply) => {
+      const user = request.authUser!;
+      if (
+        user.personId &&
+        (await fastify.db.volunteerRepository.existsBy({
+          personId: user.personId,
+        }))
+      ) {
+        throw new ConflictError("Volunteer registration already completed.");
+      }
+      await fastify.notify.emailVerification(user);
+      return reply.status(200).send({ message: "Setup link sent." });
+    },
+  );
+
   fastify.post<{
     Body: VolunteerSelfRegisterBody;
     Querystring: { token: string };

@@ -7,11 +7,15 @@ import Communication from "../../../data/entity/communication.entity";
 
 export async function markVolunteerBriefed(
   fastify: FastifyInstance,
-  communication: Pick<Communication, "communicationType" | "volunteerId">,
+  communication: Pick<
+    Communication,
+    "communicationType" | "volunteerId" | "remindOn"
+  >,
 ): Promise<void> {
   if (
     communication.communicationType !== CommunicationType.BRIEF ||
-    !communication.volunteerId
+    !communication.volunteerId ||
+    communication.remindOn
   ) {
     return;
   }

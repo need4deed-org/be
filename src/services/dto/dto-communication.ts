@@ -1,9 +1,11 @@
-import { ApiCommunicationGet } from "need4deed-sdk";
+import { ApiCommunicationEmailGet, ApiCommunicationGet } from "need4deed-sdk";
 import Communication from "../../data/entity/communication.entity";
+import EmailMessage from "../../data/entity/email-message.entity";
 
 export function dtoCommunication(
   communication: Communication,
 ): ApiCommunicationGet {
+  const { email } = communication;
   return {
     id: communication.id,
     contactType: communication.contactType,
@@ -14,6 +16,25 @@ export function dtoCommunication(
     opportunityId: communication.opportunityId ?? undefined,
     agentId: communication.agentId ?? undefined,
     userId: communication.userId,
-    remindOn: null,
+    remindOn: communication.remindOn ?? null,
+    ...(email && {
+      email: { subject: email.subject, direction: email.direction },
+    }),
+  };
+}
+
+export function dtoCommunicationEmail(
+  email: EmailMessage,
+): ApiCommunicationEmailGet {
+  return {
+    communicationId: email.communicationId,
+    direction: email.direction,
+    subject: email.subject,
+    text: email.text,
+    from: email.fromAddress,
+    to: email.toAddresses,
+    cc: email.ccAddresses,
+    date: email.sentAt,
+    mailbox: email.mailbox,
   };
 }

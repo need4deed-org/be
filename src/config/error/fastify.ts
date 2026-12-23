@@ -1,7 +1,11 @@
 import {
   AdminUserActionErrorCode,
   ApiEmailTemplateSaveError,
+  ApiSitePageSaveError,
+  ApiVolunteerEmailError,
   EmailTemplateSaveErrorCode,
+  SitePageSaveErrorCode,
+  VolunteerEmailErrorCode,
 } from "need4deed-sdk";
 import { BaseError } from "./base";
 
@@ -97,5 +101,28 @@ export class EmailTemplateSaveError extends BaseError {
       code,
       ...details,
     });
+  }
+}
+
+const SITE_PAGE_SAVE_STATUS: Partial<Record<SitePageSaveErrorCode, number>> = {
+  not_editable: 403,
+  version_conflict: 409,
+};
+
+export class SitePageSaveError extends BaseError {
+  constructor({ code, message, ...details }: ApiSitePageSaveError) {
+    super(message, SITE_PAGE_SAVE_STATUS[code] ?? 400, true, {
+      code,
+      ...details,
+    });
+  }
+}
+
+const VOLUNTEER_EMAIL_STATUS: Partial<Record<VolunteerEmailErrorCode, number>> =
+  { not_configured: 503 };
+
+export class VolunteerEmailError extends BaseError {
+  constructor({ code, message }: ApiVolunteerEmailError) {
+    super(message, VOLUNTEER_EMAIL_STATUS[code] ?? 400, true, { code });
   }
 }

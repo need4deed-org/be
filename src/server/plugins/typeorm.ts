@@ -7,6 +7,7 @@ import Comment from "../../data/entity/comment.entity";
 import Communication from "../../data/entity/communication.entity";
 import Deal from "../../data/entity/deal.entity";
 import Document from "../../data/entity/document.entity";
+import EmailMessage from "../../data/entity/email-message.entity";
 import EventN4DRegistration from "../../data/entity/event/event-n4d-registration.entity";
 import EventN4D from "../../data/entity/event/event.entity";
 import FieldTranslation from "../../data/entity/field_translation.entity";
@@ -18,6 +19,7 @@ import OpportunityVolunteer from "../../data/entity/m2m/opportunity-volunteer";
 import OrganizationPerson from "../../data/entity/m2m/organization-person";
 import PostBookmark from "../../data/entity/m2m/post-bookmark";
 import PostReaction from "../../data/entity/m2m/post-reaction";
+import MailboxSyncState from "../../data/entity/mailbox-sync-state.entity";
 import Accompanying from "../../data/entity/opportunity/accompanying.entity";
 import Agent from "../../data/entity/opportunity/agent.entity";
 import Onetimer from "../../data/entity/opportunity/onetimer.entity";
@@ -60,6 +62,8 @@ const typeormPlugin: FastifyPluginAsync = async (fastify) => {
       eventN4DRegistrationRepository:
         dataSource.getRepository(EventN4DRegistration),
       communicationRepository: dataSource.getRepository(Communication),
+      emailMessageRepository: dataSource.getRepository(EmailMessage),
+      mailboxSyncStateRepository: dataSource.getRepository(MailboxSyncState),
       activityLogRepository: dataSource.getRepository(ActivityLog),
       appreciationRepository: dataSource.getRepository(Appreciation),
       opportunityVolunteerRepository:

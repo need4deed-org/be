@@ -16,7 +16,10 @@ import {
 } from "need4deed-sdk";
 import { BadRequestError, berlinTimeZone } from "../../../config";
 import { dataSource } from "../../../data/data-source";
-import { LEAD_FROM_METRIC } from "../../../data/entity/statistics-event.entity";
+import {
+  LEAD_FROM_METRIC,
+  MATCH_METRIC,
+} from "../../../data/entity/statistics-event.entity";
 import { getTranslationFkColumn } from "../../../services/translation/registry";
 import { resolveNeed4deedAgentId } from "./need4deed-agent";
 import { MATCHED_VOLUNTEER_STATUSES } from "./no-match-found";
@@ -221,37 +224,48 @@ const METRICS: Record<
   },
   [StatisticsMetric.MATCHED_VOLUNTEERS]: {
     from: `(
-      SELECT ov.volunteer_id AS id, ov.opportunity_id, ov.status, ov.created_at
-      FROM opportunity_volunteer ov
+      SELECT split_part(se.value_key, '${SNAPSHOT_KEY_SEPARATOR}', 2) AS id,
+        se.occurred_at, se.opportunity_type
+      FROM statistics_event se
+      WHERE se.metric = '${MATCH_METRIC}'
     ) r`,
-    at: "r.created_at",
-    filter: `r.status IN ${MATCHED_STATUSES_SQL}`,
+    at: "r.occurred_at",
     keys: {
       [StatisticsGroupBy.NONE]: TOTAL_KEY_SQL,
-      [StatisticsGroupBy.OPPORTUNITY_TYPE]: {
-        join: "JOIN opportunity o ON o.id = r.opportunity_id",
-        key: "o.type::text",
-      },
+      [StatisticsGroupBy.OPPORTUNITY_TYPE]: { key: "r.opportunity_type" },
     },
   },
   [StatisticsMetric.MATCHED_OPPORTUNITIES]: {
     from: `(
-      SELECT o.id, o.type, o.agent_id, o.district_id, o.address_id,
-        min(ov.created_at) AS matched_at
-      FROM opportunity o
-      JOIN opportunity_volunteer ov ON ov.opportunity_id = o.id
-      WHERE ov.status IN ${MATCHED_STATUSES_SQL}
-      GROUP BY o.id
+      SELECT DISTINCT ON (opportunity_id) opportunity_id AS id, occurred_at,
+        district_id, opportunity_type
+      FROM (
+        SELECT split_part(se.value_key, '${SNAPSHOT_KEY_SEPARATOR}', 1) AS opportunity_id,
+          se.occurred_at, se.district_id, se.opportunity_type
+        FROM statistics_event se
+        WHERE se.metric = '${MATCH_METRIC}'
+      ) m
+      ORDER BY opportunity_id, occurred_at
     ) r`,
-    at: "r.matched_at",
-    keys: OPPORTUNITY_KEYS,
+    at: "r.occurred_at",
+    keys: {
+      [StatisticsGroupBy.NONE]: TOTAL_KEY_SQL,
+      [StatisticsGroupBy.OPPORTUNITY_TYPE]: { key: "r.opportunity_type" },
+      [StatisticsGroupBy.AGENT]: {
+        join: "LEFT JOIN opportunity o ON o.id::text = r.id",
+        key: "o.agent_id::text",
+      },
+      [StatisticsGroupBy.DISTRICT]: { key: "r.district_id::text" },
+    },
   },
   [StatisticsMetric.UNMATCHED_OPPORTUNITIES]: {
     from: "opportunity r",
     at: "r.created_at",
     filter: `NOT EXISTS (
-      SELECT 1 FROM opportunity_volunteer ov
-      WHERE ov.opportunity_id = r.id AND ov.status IN ${MATCHED_STATUSES_SQL}
+      SELECT 1 FROM statistics_event se
+      WHERE se.metric = '${MATCH_METRIC}'
+        AND split_part(se.value_key, '${SNAPSHOT_KEY_SEPARATOR}', 1) = r.id::text
+        AND se.occurred_at < ${atBerlin(`date_trunc($1, ${atBerlin("r.created_at")}) + $4::interval`)}
     )`,
     keys: OPPORTUNITY_KEYS,
   },

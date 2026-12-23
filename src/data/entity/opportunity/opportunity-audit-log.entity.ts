@@ -1,4 +1,7 @@
-import { OpportunityAuditLogType as SdkOpportunityAuditLogType } from "need4deed-sdk";
+import {
+  ApiOpportunityAuditLogMatch,
+  OpportunityAuditLogType as SdkOpportunityAuditLogType,
+} from "need4deed-sdk";
 import {
   Column,
   Entity,
@@ -53,6 +56,9 @@ export default class OpportunityAuditLog {
 
   @Column({ type: "text" })
   detail: string;
+
+  @Column({ type: "jsonb", nullable: true })
+  match?: ApiOpportunityAuditLogMatch | null;
 
   @ManyToOne(() => User, {
     nullable: true,

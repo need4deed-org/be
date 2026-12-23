@@ -1,11 +1,14 @@
 import "reflect-metadata";
-import { OpportunityVolunteerStatusType } from "need4deed-sdk";
+import {
+  ApiVolunteerAuditLogMatch,
+  OpportunityVolunteerStatusType,
+} from "need4deed-sdk";
 import { DataSource, EntityManager, LessThan } from "typeorm";
 import logger from "../../logger";
 import { dataSource } from "../data-source";
 import OpportunityVolunteer from "../entity/m2m/opportunity-volunteer";
 import VolunteerAuditLog from "../entity/volunteer/volunteer-audit-log.entity";
-import { matchDetail } from "../utils/log-match-change";
+import { matchDetail, matchOpportunity } from "../utils/log-match-change";
 
 export interface BackfillMatchAuditLogOptions {
   apply: boolean;
@@ -26,10 +29,8 @@ export interface MatchRow {
 
 export interface PlannedEntry {
   volunteerId: number;
-  opportunityId: number;
-  kind: "linked" | "status-changed";
-  imported: boolean;
   detail: string;
+  match: ApiVolunteerAuditLogMatch;
   occurredAt: Date;
 }
 
@@ -147,6 +148,7 @@ export function planMatchEntries(
   const {
     volunteerId,
     opportunityId,
+    title: opportunityTitle,
     status,
     createdAt,
     updatedAt,
@@ -155,34 +157,24 @@ export function planMatchEntries(
   const title = matchTitle(match);
   const changedLater = updatedAt.getTime() > createdAt.getTime();
   const imported = importedOn.includes(createdOn);
-  const entry = (
-    kind: PlannedEntry["kind"],
-    detail: string,
-    occurredAt: Date,
-  ): PlannedEntry => ({
-    volunteerId,
-    opportunityId,
-    kind,
-    imported: kind === "linked" && imported,
-    detail,
-    occurredAt,
-  });
+  const opportunity = matchOpportunity(opportunityId, opportunityTitle);
+  const linkedStatus = changedLater ? undefined : status;
 
-  const planned = [
-    entry(
-      "linked",
-      matchDetail.linked(title, changedLater ? undefined : status, imported),
-      createdAt,
-    ),
+  const planned: PlannedEntry[] = [
+    {
+      volunteerId,
+      detail: matchDetail.linked(title, linkedStatus, imported),
+      match: { ...opportunity, kind: "linked", to: linkedStatus, imported },
+      occurredAt: createdAt,
+    },
   ];
   if (changedLater && updatedAt.getTime() < loggedSince.getTime()) {
-    planned.push(
-      entry(
-        "status-changed",
-        matchDetail.statusChanged(title, { to: status }),
-        updatedAt,
-      ),
-    );
+    planned.push({
+      volunteerId,
+      detail: matchDetail.statusChanged(title, { to: status }),
+      match: { ...opportunity, kind: "status-changed", to: status },
+      occurredAt: updatedAt,
+    });
   }
   return planned;
 }
@@ -267,11 +259,12 @@ async function writeEntries(
       VolunteerAuditLog,
       planned
         .slice(start, start + WRITE_CHUNK)
-        .map(({ volunteerId, opportunityId, detail, occurredAt }) => ({
+        .map(({ volunteerId, detail, match, occurredAt }) => ({
           volunteerId,
-          opportunityId,
+          opportunityId: match.opportunityId,
           type: "opportunity_status_changed" as const,
           detail,
+          match,
           occurredAt,
         })),
     );
@@ -327,9 +320,9 @@ function printReport(
     `${apply ? "Wrote" : "[dry-run] Would write"} ${
       report.planned.length
     } volunteer activity-log entries: ` +
-      `${count(({ kind }) => kind === "linked")} Linked ` +
-      `(${count(({ imported }) => imported)} imported), ` +
-      `${count(({ kind }) => kind === "status-changed")} status changed.`,
+      `${count(({ match }) => match.kind === "linked")} Linked ` +
+      `(${count(({ match }) => match.kind === "linked" && match.imported)} imported), ` +
+      `${count(({ match }) => match.kind === "status-changed")} status changed.`,
   );
 }
 

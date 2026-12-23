@@ -7,6 +7,7 @@ import { dtoCommunication } from "../../../services";
 import { idParamSchema, responseSchema } from "../../schema";
 import { ParamsId, ReplyDataCount } from "../../types";
 import { assertAgentMemberOrStaffOr404, assertAgentVisible } from "../../utils";
+import { rejectAgentReminder } from "../../utils/data/communication-reminder";
 import { makePiiSerialization } from "../../utils/pii/pre-serialization";
 
 export default function agentCommunicationRoutes(
@@ -62,6 +63,7 @@ export default function agentCommunicationRoutes(
     },
     async (request, reply) => {
       const agentId = Number(request.params.id);
+      rejectAgentReminder(request.body.remindOn);
 
       const communicationRepository = fastify.db.communicationRepository;
       const communication = await communicationRepository.save({

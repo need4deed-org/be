@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   ApiEmailTemplateContent,
   ApiEmailTemplateGet,
@@ -12,13 +11,14 @@ import {
   EmailTemplateName,
   Lang,
 } from "need4deed-sdk";
-import {
-  BadRequestError,
-  CdnUnavailableError,
-  emailTemplateFetchTimeoutMs,
-  EmailTemplateSaveError,
-} from "../../config";
+import { BadRequestError, EmailTemplateSaveError } from "../../config";
 import logger from "../../logger";
+import {
+  oneAtATime,
+  readCdnJsonFile,
+  versionOf,
+  writeCdnJsonFile,
+} from "../cdn-json-file";
 import { getCdnStorage } from "../cdn-storage";
 import {
   isFlatBuiltin,
@@ -50,21 +50,6 @@ export function isEmailTemplateEditable(): boolean {
   return getCdnStorage() !== null;
 }
 
-async function readFromCdn(url: string): Promise<string | null> {
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(emailTemplateFetchTimeoutMs),
-  });
-  if (response.status === 404) {
-    return null;
-  }
-  if (!response.ok) {
-    throw new CdnUnavailableError(
-      `The CDN answered ${response.status} for this template.`,
-    );
-  }
-  return response.text();
-}
-
 function hasUsableContent(manifest: unknown): manifest is Manifest {
   if (typeof manifest !== "object" || manifest === null) {
     return false;
@@ -92,31 +77,11 @@ function parseManifest(name: EmailTemplateName, raw: string): Manifest | null {
 async function readStored(
   definition: EmailTemplateDefinition,
 ): Promise<StoredTemplate> {
-  const storage = getCdnStorage();
-  let raw: string | null;
-  try {
-    raw = storage
-      ? await storage.read(definition.storageKey)
-      : await readFromCdn(definition.url);
-  } catch (err) {
-    if (err instanceof CdnUnavailableError) {
-      throw err;
-    }
-    logger.warn(
-      `email template "${definition.name}" read failed: ${err instanceof Error ? err.message : err}`,
-    );
-    throw new CdnUnavailableError();
-  }
+  const raw = await readCdnJsonFile(definition);
   return {
     raw,
     manifest: raw === null ? null : parseManifest(definition.name, raw),
   };
-}
-
-function versionOf(raw: string | null): string {
-  return createHash("sha256")
-    .update(raw ?? "")
-    .digest("hex");
 }
 
 function builtinFor(
@@ -536,23 +501,6 @@ function toManifest(
   ) as Manifest;
 }
 
-function historyKey(name: EmailTemplateName, at: Date): string {
-  return `emails/_history/${name}/${at.toISOString().replace(/[:.]/g, "-")}.json`;
-}
-
-const pendingSaves = new Map<EmailTemplateName, Promise<unknown>>();
-
-function oneAtATime<T>(
-  name: EmailTemplateName,
-  task: () => Promise<T>,
-): Promise<T> {
-  const run = (pendingSaves.get(name) ?? Promise.resolve())
-    .catch(() => undefined)
-    .then(task);
-  pendingSaves.set(name, run);
-  return run;
-}
-
 export function saveEmailTemplate(
   name: EmailTemplateName,
   put: ApiEmailTemplatePut,
@@ -584,14 +532,7 @@ async function save(
 
   const manifest = toManifest(validate(definition, current.manifest, template));
   const raw = `${JSON.stringify(manifest, null, 2)}\n`;
-  if (current.raw !== null) {
-    await storage.write(
-      historyKey(name, new Date()),
-      current.raw,
-      "application/json",
-    );
-  }
-  await storage.write(definition.storageKey, raw, "application/json");
+  await writeCdnJsonFile(storage, definition.storageKey, current.raw, raw);
   definition.loader.prime(manifest);
   logger.info(`email template "${name}" saved by user ${userId}`);
 

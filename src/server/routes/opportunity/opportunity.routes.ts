@@ -1,5 +1,6 @@
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import {
+  ApiOpportunityDeleteResult,
   ApiOpportunityGet,
   ApiOpportunityGetList,
   ApiOpportunityOtherGetList,
@@ -36,12 +37,12 @@ import {
   QuerystringOpportunityList,
   ReplyData,
   ReplyDataCount,
-  ReplyMessage,
   RoutePrefix,
 } from "../../types";
 import {
   assertCommuteFilterAccess,
   assertRoleIn,
+  getAgentOpportunityRemovalNotificationText,
   getSkipTake,
 } from "../../utils";
 import { getOtherOpportunities } from "../../utils/data/get-other-opportunities";
@@ -230,24 +231,39 @@ export default async function opportunityRoutes(
     },
   );
 
-  fastify.delete<{ Params: ParamsId; Reply: ReplyMessage }>(
+  fastify.delete<{
+    Params: ParamsId;
+    Reply: ReplyData<ApiOpportunityDeleteResult>;
+  }>(
     "/:id",
     {
       schema: {
         params: idParamSchema,
-        response: responseSchema(""),
+        response: responseSchema("ApiOpportunityDeleteResult#"),
       },
     },
     async (request, reply) => {
       const { id } = request.params;
-      const opportunity = await assertCanDeleteOpportunity(
-        fastify,
-        request,
-        id,
+      const deletable = await assertCanDeleteOpportunity(fastify, request, id);
+      const { outcome, changed } = await deleteOpportunity(
+        deletable,
+        request.authUser?.id,
       );
-      await deleteOpportunity(fastify, opportunity, request.authUser?.id);
+      if (deletable.closeIfEngaged && changed) {
+        const { title, agent, agentId } = deletable.opportunity;
+        fastify.notify.arrival(
+          getAgentOpportunityRemovalNotificationText(
+            title,
+            id,
+            agent?.title ?? `id:${agentId}`,
+            outcome,
+            request.authUser?.id,
+          ),
+        );
+      }
       return reply.status(200).send({
-        message: `Opportunity (id:${id}) deleted.`,
+        message: `Opportunity (id:${id}) ${outcome}.`,
+        data: { outcome },
       });
     },
   );

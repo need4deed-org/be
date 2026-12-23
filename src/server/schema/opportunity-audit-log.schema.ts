@@ -1,4 +1,19 @@
 import { OpportunityAuditLogType } from "need4deed-sdk";
+import {
+  matchKindSchema,
+  matchStatusSchema,
+} from "./volunteer-audit-log.schema";
+
+const opportunityAuditLogMatchSchema = {
+  type: "object",
+  properties: {
+    kind: matchKindSchema,
+    volunteerId: { type: "number", minimum: 1 },
+    from: matchStatusSchema,
+    to: matchStatusSchema,
+  },
+  required: ["kind"],
+};
 
 export const opportunityAuditLogSchemaGet200 = {
   type: "object",
@@ -18,6 +33,7 @@ export const opportunityAuditLogSchemaGet200 = {
           detail: { type: "string" },
           actorUserId: { type: ["number", "null"], minimum: 1 },
           occurredAt: { type: "string", format: "date-time" },
+          match: opportunityAuditLogMatchSchema,
         },
         required: ["id", "opportunityId", "type", "detail", "occurredAt"],
       },

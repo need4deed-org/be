@@ -4,7 +4,6 @@ import { matchDetail } from "../../../data/utils/log-match-change";
 
 const { PENDING, MATCHED, ACTIVE, PAST } = OpportunityVolunteerStatusType;
 
-// fe parses these exact sentences (fe parse-match-detail.ts); change both together.
 describe("matchDetail sentences", () => {
   it("linked", () => {
     expect(matchDetail.linked("Kleiderkammer", MATCHED)).toBe(
@@ -50,7 +49,7 @@ describe("matchDetail sentences", () => {
     expect(matchDetail.title("Kleiderkammer", 13)).toBe("Kleiderkammer");
   });
 
-  it("status ids keep the opp-<kebab> shape fe matches", () => {
+  it("status ids keep the opp-<kebab> shape the audit-log fill parses", () => {
     for (const status of Object.values(OpportunityVolunteerStatusType)) {
       expect(status).toMatch(/^opp-[a-z-]+$/);
     }

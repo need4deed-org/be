@@ -94,10 +94,14 @@ describe("backfill-match-audit-log planMatchEntries", () => {
     expect(planMatchEntries(match(), cutoff, [])).toEqual([
       {
         volunteerId: 11,
-        opportunityId: 13,
-        kind: "linked",
-        imported: false,
         detail: 'Linked to opportunity "Kleiderkammer" as opp-matched.',
+        match: {
+          opportunityId: 13,
+          opportunityTitle: "Kleiderkammer",
+          kind: "linked",
+          to: MATCHED,
+          imported: false,
+        },
         occurredAt: createdAt,
       },
     ]);
@@ -107,15 +111,27 @@ describe("backfill-match-audit-log planMatchEntries", () => {
     const updatedAt = new Date("2026-06-01T12:00:00Z");
     expect(
       planMatchEntries(match({ status: ACTIVE, updatedAt }), cutoff, []).map(
-        ({ detail, occurredAt }) => ({ detail, occurredAt }),
+        ({ detail, match, occurredAt }) => ({ detail, match, occurredAt }),
       ),
     ).toEqual([
       {
         detail: 'Linked to opportunity "Kleiderkammer".',
+        match: {
+          opportunityId: 13,
+          opportunityTitle: "Kleiderkammer",
+          kind: "linked",
+          imported: false,
+        },
         occurredAt: createdAt,
       },
       {
         detail: 'Opportunity "Kleiderkammer" status changed to opp-active.',
+        match: {
+          opportunityId: 13,
+          opportunityTitle: "Kleiderkammer",
+          kind: "status-changed",
+          to: ACTIVE,
+        },
         occurredAt: updatedAt,
       },
     ]);
@@ -137,10 +153,13 @@ describe("backfill-match-audit-log planMatchEntries", () => {
       planMatchEntries(match({ updatedAt }), cutoff, [
         "2026-01-28",
         "2026-03-10",
-      ]).map(({ detail }) => detail),
+      ]).map(({ detail, match }) => [
+        detail,
+        match.kind === "linked" && match.imported,
+      ]),
     ).toEqual([
-      'Linked to opportunity "Kleiderkammer" (imported).',
-      'Opportunity "Kleiderkammer" status changed to opp-matched.',
+      ['Linked to opportunity "Kleiderkammer" (imported).', true],
+      ['Opportunity "Kleiderkammer" status changed to opp-matched.', false],
     ]);
     expect(
       planMatchEntries(match({ createdOn: "2026-03-11" }), cutoff, [
@@ -150,9 +169,14 @@ describe("backfill-match-audit-log planMatchEntries", () => {
   });
 
   it("falls back to #<opportunityId> without a title", () => {
-    expect(planMatchEntries(match({ title: null }), cutoff, [])[0].detail).toBe(
-      'Linked to opportunity "#13" as opp-matched.',
-    );
+    const [linked] = planMatchEntries(match({ title: null }), cutoff, []);
+    expect(linked.detail).toBe('Linked to opportunity "#13" as opp-matched.');
+    expect(linked.match).toEqual({
+      opportunityId: 13,
+      kind: "linked",
+      to: MATCHED,
+      imported: false,
+    });
   });
 });
 
@@ -347,6 +371,20 @@ describe("backfill-match-audit-log backfill", () => {
         ),
       );
     const afterFirst = await written();
+    expect((await entriesOf(v.changed)).map(({ match }) => match)).toEqual([
+      {
+        opportunityId: o.changed.id,
+        opportunityTitle: o.changed.title,
+        kind: "linked",
+        imported: false,
+      },
+      {
+        opportunityId: o.changed.id,
+        opportunityTitle: o.changed.title,
+        kind: "status-changed",
+        to: ACTIVE,
+      },
+    ]);
     expect(afterFirst).toEqual({
       fresh: [
         {

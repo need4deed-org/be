@@ -2,10 +2,15 @@ import { FastifyInstance, FastifyPluginOptions, FastifyRequest } from "fastify";
 import { ApiVolunteerCommunicationPatch, UserRole } from "need4deed-sdk";
 import { NotFoundError, UnauthorizedError } from "../../config";
 import Communication from "../../data/entity/communication.entity";
-import { dtoCommunication } from "../../services/dto/dto-communication";
+import {
+  dtoCommunication,
+  dtoCommunicationEmail,
+} from "../../services/dto/dto-communication";
 import { idParamSchema } from "../schema";
+import { communicationEmailResponseSchema } from "../schema/volunteer-email.schema";
 import { assertCommunicationAuthor, isStaffRole } from "../utils";
 import { resolveAgentVolunteerAccess } from "../utils/data/agent-volunteer-access";
+import { applyRemindOnPatch } from "../utils/data/communication-reminder";
 import { lockLiveVolunteer } from "../utils/data/is-volunteer-deactivated";
 import { markVolunteerBriefed } from "../utils/data/mark-volunteer-briefed";
 import {
@@ -39,6 +44,7 @@ async function loadEditableCommunication(
   if (
     !communication.volunteerId ||
     communication.opportunityId ||
+    communication.remindOn ||
     !(await isVolunteerVisibleToCaller(request, communication.volunteerId))
   ) {
     throw notFound;
@@ -75,6 +81,34 @@ export default async function communicationRoutes(
     }
   });
 
+  fastify.get<{ Params: { id: string } }>(
+    "/:id/email",
+    {
+      onRequest: fastify.authenticate({ role: UserRole.COORDINATOR }),
+      schema: {
+        params: idParamSchema,
+        response: { 200: communicationEmailResponseSchema },
+      },
+    },
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      const email = await fastify.db.emailMessageRepository.findOne({
+        where: { communicationId: id },
+        relations: { communication: true },
+      });
+      if (!email) {
+        throw new NotFoundError(`No email for communication id:${id}.`);
+      }
+      if (email.communication?.volunteerId) {
+        await assertVolunteerVisible(request, email.communication.volunteerId);
+      }
+      return reply.status(200).send({
+        message: `Email of communication id:${id}`,
+        data: dtoCommunicationEmail(email),
+      });
+    },
+  );
+
   fastify.patch<{
     Params: { id: string };
     Body: ApiVolunteerCommunicationPatch;
@@ -105,20 +139,30 @@ export default async function communicationRoutes(
         "update",
       );
 
+      const isStaff = isStaffRole(request.authUser?.role);
+      if (!isStaff && request.body.remindOn) {
+        throw new UnauthorizedError(
+          "Only staff can plan communication reminders.",
+        );
+      }
+      const remindOnPatch = applyRemindOnPatch(communication, request.body);
+
       const updatedCommunication =
-        communication.volunteerId && !isStaffRole(request.authUser?.role)
+        communication.volunteerId && !isStaff
           ? await fastify.db.communicationRepository.manager.transaction(
               async (manager) => {
                 await lockLiveVolunteer(manager, communication.volunteerId!);
                 return manager.getRepository(Communication).save({
                   ...communication,
                   ...request.body,
+                  ...remindOnPatch,
                 });
               },
             )
           : await fastify.db.communicationRepository.save({
               ...communication,
               ...request.body,
+              ...remindOnPatch,
             });
       await markVolunteerBriefed(fastify, updatedCommunication);
 

@@ -7,9 +7,8 @@ import { EntityManager } from "typeorm";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import { lockParents } from "../../../data/subscribers/opportunity-volunteer.subscriber";
-import { logOpportunityChanges } from "../../../data/utils/log-opportunity-change";
 import logger from "../../../logger";
-import { engagementChangeDetail } from "./engagement-change-detail";
+import { setOpportunityStatus } from "./set-opportunity-status";
 
 export type OnetimerSnapshot = {
   status: OpportunityStatusType;
@@ -84,22 +83,12 @@ export async function applyOnetimerTransition(
             volunteerIds: [...new Set(matches.map((m) => m.volunteerId))],
           },
         );
-        await manager.update(
-          Opportunity,
-          { id: opportunityId },
-          { status: transition.opportunityStatus },
+        await setOpportunityStatus(
+          manager,
+          opportunityId,
+          snapshot.status,
+          transition.opportunityStatus,
         );
-        if (snapshot.status !== transition.opportunityStatus) {
-          await logOpportunityChanges(manager, opportunityId, [
-            {
-              type: "status-changed",
-              detail: engagementChangeDetail(
-                snapshot.status,
-                transition.opportunityStatus,
-              ),
-            },
-          ]);
-        }
         for (const { id, status } of matches) {
           await manager.save(OpportunityVolunteer, { id, status });
         }

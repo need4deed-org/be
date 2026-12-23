@@ -751,6 +751,18 @@
             "opportunityId": {
               "type": "integer",
               "minimum": 1
+            },
+            "remindOn": {
+              "type": ["string", "null"],
+              "format": "date"
+            },
+            "email": {
+              "type": "object",
+              "required": ["subject", "direction"],
+              "properties": {
+                "subject": { "type": "string" },
+                "direction": { "type": "string", "enum": ["sent", "received"] }
+              }
             }
           }
         }
@@ -760,11 +772,27 @@
         { "required": ["volunteerId"] },
         { "required": ["opportunityId"] }
       ],
-      "required": ["id", "contactType", "contactMethod", "date", "userId"]
+      "required": [
+        "id",
+        "contactType",
+        "contactMethod",
+        "date",
+        "userId",
+        "remindOn"
+      ]
     },
     "ApiCommunicationPost": {
       "$id": "ApiCommunicationPost",
-      "$ref": "ApiCommunication#",
+      "type": "object",
+      "allOf": [
+        { "$ref": "ApiCommunication#" },
+        {
+          "type": "object",
+          "properties": {
+            "remindOn": { "type": "string", "format": "date" }
+          }
+        }
+      ],
       "required": ["contactType", "contactMethod", "date"]
     },
     "ApiCommunicationPatch": {
@@ -785,6 +813,9 @@
         },
         "date": {
           "$ref": "ApiCommunication#/properties/date"
+        },
+        "remindOn": {
+          "anyOf": [{ "const": null }, { "type": "string", "format": "date" }]
         }
       },
       "additionalProperties": false
@@ -2291,6 +2322,15 @@
         "status": { "$ref": "AgentMembershipStatus#" }
       },
       "required": ["organizationId", "personId", "role", "status"],
+      "additionalProperties": false
+    },
+    "ApiOpportunityDeleteResult": {
+      "$id": "ApiOpportunityDeleteResult",
+      "type": "object",
+      "properties": {
+        "outcome": { "type": "string", "enum": ["deleted", "closed"] }
+      },
+      "required": ["outcome"],
       "additionalProperties": false
     },
     "ApiOrganizationMemberListItem": {

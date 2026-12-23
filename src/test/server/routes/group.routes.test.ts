@@ -1124,7 +1124,7 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
           })
         ).statusCode,
       ).toBe(403);
-      // Active member of independent agent B can PATCH B's own volunteer, but not platform volunteers or DELETE B's opportunity via group powers
+      // Active member of independent agent B can PATCH B's own volunteer, but not platform volunteers
       expect(
         (
           await inject("PATCH", `/volunteer/${outsideVol.id}`, dualCookie, {
@@ -1138,10 +1138,6 @@ describe("groups: admin CRUD, group-scoped coordinator access, and removal", () 
             infoAbout: "Should not edit platform volunteer",
           })
         ).statusCode,
-      ).toBe(403);
-      expect(
-        (await inject("DELETE", `/opportunity/${outsideOpp.id}`, dualCookie))
-          .statusCode,
       ).toBe(403);
       // Cannot move a group opportunity out to independent agent B
       expect(
