@@ -153,6 +153,8 @@ async function claimManualRow(
         AND c.contact_type = $2
         AND c.contact_method = $3
         AND c.communication_type IS NULL
+        AND c.remind_on IS NULL
+        AND ($6::int IS NULL OR c.opportunity_id IS NULL OR c.opportunity_id = $6)
         AND NOT EXISTS (SELECT 1 FROM email_message e WHERE e.communication_id = c.id)
         AND (c.date AT TIME ZONE $4)::date = ($5::timestamptz AT TIME ZONE $4)::date
       ORDER BY c.date, c.id
@@ -164,6 +166,7 @@ async function claimManualRow(
       ContactMethodType.EMAIL,
       berlinTimeZone,
       sentAt,
+      opportunityId ?? null,
     ],
   );
   if (!row) {
@@ -327,7 +330,10 @@ export async function syncMailbox(
         throw err;
       })),
   };
-  for (const { path: folder, isSent: isSentFolder } of await reader.folders()) {
+  const folders = (await reader.folders()).sort(
+    (a, b) => Number(b.isSent) - Number(a.isSent),
+  );
+  for (const { path: folder, isSent: isSentFolder } of folders) {
     const context: SyncContext = { ...shared, isSentFolder };
     const states = fastify.db.mailboxSyncStateRepository;
     const state = await states.findOneBy({ mailbox, folder });
