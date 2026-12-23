@@ -21,6 +21,7 @@ import OpportunityVolunteer from "../../data/entity/m2m/opportunity-volunteer";
 import OrganizationPerson from "../../data/entity/m2m/organization-person";
 import PostBookmark from "../../data/entity/m2m/post-bookmark";
 import PostReaction from "../../data/entity/m2m/post-reaction";
+import MailboxSyncState from "../../data/entity/mailbox-sync-state.entity";
 import Accompanying from "../../data/entity/opportunity/accompanying.entity";
 import Agent from "../../data/entity/opportunity/agent.entity";
 import Onetimer from "../../data/entity/opportunity/onetimer.entity";
@@ -60,6 +61,7 @@ declare module "fastify" {
       eventN4DRegistrationRepository: Repository<EventN4DRegistration>;
       communicationRepository: Repository<Communication>;
       emailMessageRepository: Repository<EmailMessage>;
+      mailboxSyncStateRepository: Repository<MailboxSyncState>;
       activityLogRepository: Repository<ActivityLog>;
       appreciationRepository: Repository<Appreciation>;
       opportunityRepository: Repository<Opportunity>;
