@@ -34,6 +34,27 @@ describe("withoutQuotedHistory", () => {
     expect(withoutQuotedHistory("Gern.\n> zitiert")).toBe("Gern.");
   });
 
+  it("cuts Outlook headers and an On … wrote: line that wraps", () => {
+    expect(
+      withoutQuotedHistory(
+        "Passt.\n\nVon: need4deed <c@x>\nGesendet: Montag, 14. Dezember 2026\nBetreff: Termin",
+      ),
+    ).toBe("Passt.");
+    expect(
+      withoutQuotedHistory(
+        "Thanks\n\nFrom: need4deed <c@x>\nSent: Monday, December 14, 2026\nHi",
+      ),
+    ).toBe("Thanks");
+    expect(
+      withoutQuotedHistory(
+        "Klar.\n\nOn Mon, 14 Dec 2026 at 10:00, need4deed <\nc@x> wrote:\n> Hi",
+      ),
+    ).toBe("Klar.");
+    expect(withoutQuotedHistory("Von: Montag bis Freitag geht es")).toBe(
+      "Von: Montag bis Freitag geht es",
+    );
+  });
+
   it("keeps the whole text when there is nothing above the quote", () => {
     expect(withoutQuotedHistory("> nur Zitat")).toBe("> nur Zitat");
   });

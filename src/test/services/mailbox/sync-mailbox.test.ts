@@ -58,6 +58,7 @@ describe("mailbox sync", () => {
     from,
     to,
     cc,
+    bcc,
     subject = "Hallo",
     body = "Text",
     date = "Tue, 15 Dec 2026 10:30:00 +0100",
@@ -67,6 +68,7 @@ describe("mailbox sync", () => {
     from: string;
     to: string;
     cc?: string;
+    bcc?: string;
     subject?: string;
     body?: string;
     date?: string;
@@ -78,6 +80,7 @@ describe("mailbox sync", () => {
         `From: ${from}`,
         `To: ${to}`,
         ...(cc ? [`Cc: ${cc}`] : []),
+        ...(bcc ? [`Bcc: ${bcc}`] : []),
         `Subject: ${subject}`,
         `Date: ${date}`,
         ...(messageId ? [`Message-ID: ${messageId}`] : []),
@@ -282,6 +285,61 @@ describe("mailbox sync", () => {
     expect(reply?.communication?.opportunityId).toBe(opportunity.id);
   });
 
+  it("files a reply from another volunteer under the sender, not the thread", async () => {
+    const otherEmail = `max-${suffix}@example.com`;
+    const other = await createVolunteer(otherEmail);
+    const original = `<thread-${suffix}@need4deed.org>`;
+    await sync({
+      Sent: {
+        uidValidity: "1",
+        messages: [
+          {
+            uid: 1,
+            source: raw({
+              from: coordinators,
+              to: volunteerEmail,
+              messageId: original,
+            }),
+          },
+        ],
+      },
+      INBOX: {
+        uidValidity: "1",
+        messages: [
+          {
+            uid: 1,
+            source: raw({
+              from: otherEmail,
+              to: coordinators,
+              inReplyTo: original,
+            }),
+          },
+        ],
+      },
+    });
+    expect(await emailsOf(volunteer.id)).toHaveLength(1);
+    expect(await emailsOf(other.id)).toHaveLength(1);
+  });
+
+  it("matches a volunteer in Bcc of a sent email", async () => {
+    await sync({
+      Sent: {
+        uidValidity: "1",
+        messages: [
+          {
+            uid: 1,
+            source: raw({
+              from: coordinators,
+              to: coordinators,
+              bcc: volunteerEmail,
+            }),
+          },
+        ],
+      },
+    });
+    expect(await emailsOf(volunteer.id)).toHaveLength(1);
+  });
+
   it("skips mail without a volunteer, internal forwards and NGO-owned volunteers", async () => {
     const summary = await sync({
       INBOX: {
@@ -387,13 +445,15 @@ describe("mailbox sync", () => {
       }
       return original(where);
     };
+    const first = raw({ from: volunteerEmail, to: coordinators });
+    const second = raw({ from: volunteerEmail, to: coordinators });
     try {
       const summary = await sync({
         INBOX: {
           uidValidity: "1",
           messages: [
-            { uid: 1, source: raw({ from: volunteerEmail, to: coordinators }) },
-            { uid: 2, source: raw({ from: volunteerEmail, to: coordinators }) },
+            { uid: 1, source: first },
+            { uid: 2, source: second },
           ],
         },
       });
@@ -401,6 +461,16 @@ describe("mailbox sync", () => {
     } finally {
       fastify.db.emailMessageRepository.existsBy = original;
     }
+    const retried = await sync({
+      INBOX: {
+        uidValidity: "1",
+        messages: [
+          { uid: 1, source: first },
+          { uid: 2, source: second },
+        ],
+      },
+    });
+    expect(retried).toMatchObject({ read: 2, recorded: 1, duplicate: 1 });
   });
 
   it("starts a folder over when its UIDVALIDITY changed, without duplicates", async () => {

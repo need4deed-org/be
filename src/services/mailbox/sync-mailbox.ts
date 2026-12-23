@@ -29,6 +29,8 @@ export const emptySummary = (): MailboxSyncSummary => ({
   failed: 0,
 });
 
+const CHECKPOINT_EVERY = 100;
+
 type Outcome = "recorded" | "duplicate" | "noVolunteer";
 
 interface SyncContext {
@@ -105,6 +107,10 @@ async function findTarget(
   }: { from: string; recipients: string[]; isSent: boolean },
   { volunteerByEmail }: SyncContext,
 ): Promise<{ volunteerId: number; opportunityId?: number } | null> {
+  const byEmail = await volunteerByEmail();
+  const addressed = (isSent ? recipients : [from])
+    .map((address) => byEmail.get(address))
+    .filter((volunteerId): volunteerId is number => Boolean(volunteerId));
   const references = referencesOf(parsed);
   if (references.length > 0) {
     const original = await fastify.db.emailMessageRepository.findOne({
@@ -112,22 +118,17 @@ async function findTarget(
       relations: { communication: true },
     });
     const volunteerId = original?.communication?.volunteerId;
-    if (volunteerId) {
+    if (
+      volunteerId &&
+      (addressed.length === 0 || addressed.includes(volunteerId))
+    ) {
       return {
         volunteerId,
         opportunityId: original.communication?.opportunityId ?? undefined,
       };
     }
   }
-  const addresses = isSent ? recipients : [from];
-  const byEmail = await volunteerByEmail();
-  for (const address of addresses) {
-    const volunteerId = byEmail.get(address);
-    if (volunteerId) {
-      return { volunteerId };
-    }
-  }
-  return null;
+  return addressed.length > 0 ? { volunteerId: addressed[0] } : null;
 }
 
 const isUniqueViolation = (err: unknown) =>
@@ -143,6 +144,7 @@ export async function recordEmail(
   const from = addressesOf(parsed.from)[0] ?? "";
   const to = addressesOf(parsed.to);
   const cc = addressesOf(parsed.cc);
+  const bcc = addressesOf(parsed.bcc);
   const subject = parsed.subject?.trim() ?? "";
   const messageId =
     parsed.messageId?.trim() ||
@@ -156,7 +158,7 @@ export async function recordEmail(
   const target = await findTarget(
     fastify,
     parsed,
-    { from, recipients: [...to, ...cc], isSent },
+    { from, recipients: [...to, ...cc, ...bcc], isSent },
     context,
   );
   if (!target) {
@@ -234,28 +236,44 @@ export async function syncMailbox(
     }
     const { uidValidity } = await reader.open(folder);
     let lastUid = state?.uidValidity === uidValidity ? state.lastUid : 0;
+    let stateId = state?.id;
+    let hasFailed = false;
+    let sinceCheckpoint = 0;
+    const checkpoint = async () => {
+      const saved = await states.save(
+        new MailboxSyncState({
+          id: stateId,
+          mailbox,
+          folder,
+          uidValidity,
+          lastUid,
+          syncedAt: new Date(),
+        }),
+      );
+      stateId = saved.id;
+      sinceCheckpoint = 0;
+    };
     for await (const { uid, source } of reader.messagesAfter(lastUid)) {
       summary.read += 1;
       try {
         summary[await recordEmail(fastify, source, context)] += 1;
       } catch (err) {
         summary.failed += 1;
+        hasFailed = true;
+        const code = (err as { code?: unknown }).code;
         logger.error(
-          `mailbox sync: ${mailbox} ${folder} uid ${uid} not recorded: ${err instanceof Error ? err.name : "error"}`,
+          `mailbox sync: ${mailbox} ${folder} uid ${uid} not recorded: ${err instanceof Error ? err.name : "error"}${typeof code === "string" ? ` ${code}` : ""}`,
         );
       }
-      lastUid = Math.max(lastUid, uid);
+      if (!hasFailed) {
+        lastUid = Math.max(lastUid, uid);
+        sinceCheckpoint += 1;
+        if (sinceCheckpoint >= CHECKPOINT_EVERY) {
+          await checkpoint();
+        }
+      }
     }
-    await states.save(
-      new MailboxSyncState({
-        id: state?.id,
-        mailbox,
-        folder,
-        uidValidity,
-        lastUid,
-        syncedAt: new Date(),
-      }),
-    );
+    await checkpoint();
   }
   return summary;
 }

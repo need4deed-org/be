@@ -1,4 +1,5 @@
 import { ImapFlow } from "imapflow";
+import logger from "../../logger";
 
 export interface MailboxMessage {
   uid: number;
@@ -18,6 +19,8 @@ export interface ImapAccount {
   user: string;
   password: string;
 }
+
+const FETCH_WINDOW = 100;
 
 const SKIPPED_SPECIAL_USE = new Set(["\\Drafts", "\\Trash", "\\Junk"]);
 const SKIPPED_NAMES = new Set(["drafts", "trash", "spam", "junk"]);
@@ -54,6 +57,9 @@ export async function openImapReader({
     auth: { user, pass: password },
     logger: false,
   });
+  client.on("error", (err: Error & { code?: string }) => {
+    logger.error(`mailbox sync: IMAP connection error ${err.code ?? err.name}`);
+  });
   await client.connect();
   let openedCount = 0;
 
@@ -71,13 +77,22 @@ export async function openImapReader({
       if (openedCount === 0) {
         return;
       }
-      for await (const message of client.fetch(
-        `${lastUid + 1}:*`,
-        { uid: true, source: true },
-        { uid: true },
-      )) {
-        if (message.uid > lastUid && message.source) {
-          yield { uid: message.uid, source: message.source };
+      const uids = (
+        await client.fetchAll(`${lastUid + 1}:*`, { uid: true }, { uid: true })
+      )
+        .map(({ uid }) => uid)
+        .filter((uid) => uid > lastUid)
+        .sort((a, b) => a - b);
+      for (let start = 0; start < uids.length; start += FETCH_WINDOW) {
+        const window = await client.fetchAll(
+          uids.slice(start, start + FETCH_WINDOW).join(","),
+          { uid: true, source: true },
+          { uid: true },
+        );
+        for (const message of window.sort((a, b) => a.uid - b.uid)) {
+          if (message.source) {
+            yield { uid: message.uid, source: message.source };
+          }
         }
       }
     },
