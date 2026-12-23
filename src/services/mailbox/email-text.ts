@@ -1,27 +1,25 @@
-const QUOTE_HEADER =
-  /^(On .+ wrote:|Am .+ schrieb .+:|-{2,} ?(Original Message|Ursprüngliche Nachricht|Forwarded message|Weitergeleitete Nachricht) ?-{2,}|_{10,})$/i;
+const ATTRIBUTION = /^(On|Am) .*\d.*\b(wrote|schrieb)\b.*:$/i;
+const SEPARATOR =
+  /^(-{2,} ?(Original Message|Ursprüngliche Nachricht|Forwarded message|Weitergeleitete Nachricht) ?-{2,}|_{10,})$/i;
+const OUTLOOK_FROM = /^\*?(From|Von):\*? .+$/i;
+const OUTLOOK_SENT = /^\*?(Sent|Gesendet|Date|Datum):\*? .+$/i;
 
-const TWO_LINE_QUOTE_HEADERS: [RegExp, RegExp][] = [
-  [/^(On|Am) .+$/, /(wrote|schrieb .*):$/i],
-  [/^\*?(From|Von):\*? .+$/i, /^\*?(Sent|Gesendet|Date|Datum):\*? .+$/i],
-];
+const startsQuote = (line: string, next: string) =>
+  line.startsWith(">") ||
+  SEPARATOR.test(line) ||
+  ATTRIBUTION.test(line) ||
+  (/^(On|Am) /i.test(line) && ATTRIBUTION.test(`${line} ${next}`)) ||
+  (OUTLOOK_FROM.test(line) && OUTLOOK_SENT.test(next));
 
 export function withoutQuotedHistory(text: string): string {
   const kept: string[] = [];
-  const lines = text.split(/\r?\n/);
+  const lines = text.split(/\r?\n/).map((line) => line.trim());
+  const raw = text.split(/\r?\n/);
   for (const [index, line] of lines.entries()) {
-    const trimmed = line.trim();
-    const next = lines[index + 1]?.trim() ?? "";
-    if (
-      QUOTE_HEADER.test(trimmed) ||
-      trimmed.startsWith(">") ||
-      TWO_LINE_QUOTE_HEADERS.some(
-        ([first, second]) => first.test(trimmed) && second.test(next),
-      )
-    ) {
+    if (startsQuote(line, lines[index + 1] ?? "")) {
       break;
     }
-    kept.push(line);
+    kept.push(raw[index]);
   }
   const cut = kept.join("\n").trim();
   return cut || text.trim();

@@ -84,12 +84,11 @@ export async function openImapReader({
         .filter((uid) => uid > lastUid)
         .sort((a, b) => a - b);
       for (let start = 0; start < uids.length; start += FETCH_WINDOW) {
-        const window = await client.fetchAll(
+        for await (const message of client.fetch(
           uids.slice(start, start + FETCH_WINDOW).join(","),
           { uid: true, source: true },
           { uid: true },
-        );
-        for (const message of window.sort((a, b) => a.uid - b.uid)) {
+        )) {
           if (message.source) {
             yield { uid: message.uid, source: message.source };
           }

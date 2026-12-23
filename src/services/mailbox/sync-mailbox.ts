@@ -36,7 +36,7 @@ type Outcome = "recorded" | "duplicate" | "noVolunteer";
 interface SyncContext {
   mailbox: string;
   ownAddresses: Set<string>;
-  volunteerByEmail: () => Promise<Map<string, number>>;
+  volunteerByEmail: () => Promise<Map<string, number[]>>;
 }
 
 const addressesOf = (field?: AddressObject | AddressObject[]): string[] =>
@@ -77,7 +77,7 @@ function fallbackMessageId(
 
 export async function loadVolunteerEmails(
   fastify: FastifyInstance,
-): Promise<Map<string, number>> {
+): Promise<Map<string, number[]>> {
   const manager = fastify.db.volunteerRepository.manager;
   const need4deedAgentId = await resolveNeed4deedAgentId(manager);
   const rows: { id: number; email: string }[] = await manager.query(
@@ -88,11 +88,9 @@ export async function loadVolunteerEmails(
       ORDER BY v.id`,
     [need4deedAgentId],
   );
-  const byEmail = new Map<string, number>();
+  const byEmail = new Map<string, number[]>();
   rows.forEach(({ id, email }) => {
-    if (!byEmail.has(email)) {
-      byEmail.set(email, Number(id));
-    }
+    byEmail.set(email, [...(byEmail.get(email) ?? []), Number(id)]);
   });
   return byEmail;
 }
@@ -108,23 +106,29 @@ async function findTarget(
   { volunteerByEmail }: SyncContext,
 ): Promise<{ volunteerId: number; opportunityId?: number } | null> {
   const byEmail = await volunteerByEmail();
-  const addressed = (isSent ? recipients : [from])
-    .map((address) => byEmail.get(address))
-    .filter((volunteerId): volunteerId is number => Boolean(volunteerId));
+  const addressed = (isSent ? recipients : [from]).flatMap(
+    (address) => byEmail.get(address) ?? [],
+  );
   const references = referencesOf(parsed);
   if (references.length > 0) {
-    const original = await fastify.db.emailMessageRepository.findOne({
+    const threadEmails = await fastify.db.emailMessageRepository.find({
       where: { messageId: In(references) },
       relations: { communication: true },
+      order: { sentAt: "DESC" },
     });
-    const volunteerId = original?.communication?.volunteerId;
-    if (
-      volunteerId &&
-      (addressed.length === 0 || addressed.includes(volunteerId))
-    ) {
+    const fitting = threadEmails.filter(
+      ({ communication }) =>
+        communication?.volunteerId &&
+        (addressed.length === 0 ||
+          addressed.includes(communication.volunteerId)),
+    );
+    const original =
+      fitting.find(({ messageId }) => messageId === parsed.inReplyTo) ??
+      fitting[0];
+    if (original?.communication) {
       return {
-        volunteerId,
-        opportunityId: original.communication?.opportunityId ?? undefined,
+        volunteerId: original.communication.volunteerId,
+        opportunityId: original.communication.opportunityId ?? undefined,
       };
     }
   }
@@ -135,17 +139,32 @@ const isUniqueViolation = (err: unknown) =>
   err instanceof QueryFailedError &&
   (err as QueryFailedError & { code?: string }).code === "23505";
 
+class UnreadableEmailError extends Error {
+  name = "UnreadableEmailError";
+}
+
+const withoutNul = (value: string) => value.replaceAll("\u0000", "");
+
+const isRetryable = (err: unknown) =>
+  !(err instanceof UnreadableEmailError) &&
+  !(
+    err instanceof QueryFailedError &&
+    String((err as QueryFailedError & { code?: string }).code).startsWith("22")
+  );
+
 export async function recordEmail(
   fastify: FastifyInstance,
   source: Buffer,
   context: SyncContext,
 ): Promise<Outcome> {
-  const parsed = await simpleParser(source);
+  const parsed = await simpleParser(source).catch(() => {
+    throw new UnreadableEmailError();
+  });
   const from = addressesOf(parsed.from)[0] ?? "";
   const to = addressesOf(parsed.to);
   const cc = addressesOf(parsed.cc);
   const bcc = addressesOf(parsed.bcc);
-  const subject = parsed.subject?.trim() ?? "";
+  const subject = withoutNul(parsed.subject?.trim() ?? "");
   const messageId =
     parsed.messageId?.trim() ||
     fallbackMessageId(from, to, cc, parsed.date, subject);
@@ -166,7 +185,7 @@ export async function recordEmail(
   }
 
   const sentAt = parsed.date ?? new Date();
-  const rawText = parsed.text ?? "";
+  const rawText = withoutNul(parsed.text ?? "");
   const text = referencesOf(parsed).length
     ? withoutQuotedHistory(rawText)
     : rawText.trim();
@@ -222,11 +241,15 @@ export async function syncMailbox(
   }: { mailbox: string; ownAddresses: Set<string>; importOnly: boolean },
 ): Promise<MailboxSyncSummary> {
   const summary = emptySummary();
-  let volunteers: Promise<Map<string, number>> | undefined;
+  let volunteers: Promise<Map<string, number[]>> | undefined;
   const context: SyncContext = {
     mailbox,
     ownAddresses,
-    volunteerByEmail: () => (volunteers ??= loadVolunteerEmails(fastify)),
+    volunteerByEmail: () =>
+      (volunteers ??= loadVolunteerEmails(fastify).catch((err) => {
+        volunteers = undefined;
+        throw err;
+      })),
   };
   for (const folder of await reader.folders()) {
     const states = fastify.db.mailboxSyncStateRepository;
@@ -237,7 +260,7 @@ export async function syncMailbox(
     const { uidValidity } = await reader.open(folder);
     let lastUid = state?.uidValidity === uidValidity ? state.lastUid : 0;
     let stateId = state?.id;
-    let hasFailed = false;
+    let isHeld = false;
     let sinceCheckpoint = 0;
     const checkpoint = async () => {
       const saved = await states.save(
@@ -259,21 +282,23 @@ export async function syncMailbox(
         summary[await recordEmail(fastify, source, context)] += 1;
       } catch (err) {
         summary.failed += 1;
-        hasFailed = true;
+        isHeld ||= isRetryable(err);
         const code = (err as { code?: unknown }).code;
         logger.error(
           `mailbox sync: ${mailbox} ${folder} uid ${uid} not recorded: ${err instanceof Error ? err.name : "error"}${typeof code === "string" ? ` ${code}` : ""}`,
         );
       }
-      if (!hasFailed) {
+      if (!isHeld) {
         lastUid = Math.max(lastUid, uid);
         sinceCheckpoint += 1;
-        if (sinceCheckpoint >= CHECKPOINT_EVERY) {
+        if (!importOnly && sinceCheckpoint >= CHECKPOINT_EVERY) {
           await checkpoint();
         }
       }
     }
-    await checkpoint();
+    if (!importOnly || !isHeld) {
+      await checkpoint();
+    }
   }
   return summary;
 }

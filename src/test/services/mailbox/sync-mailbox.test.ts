@@ -473,6 +473,93 @@ describe("mailbox sync", () => {
     expect(retried).toMatchObject({ read: 2, recorded: 1, duplicate: 1 });
   });
 
+  it("leaves an import folder open when an email failed, so the next import run retries it", async () => {
+    const original = fastify.db.emailMessageRepository.existsBy.bind(
+      fastify.db.emailMessageRepository,
+    );
+    fastify.db.emailMessageRepository.existsBy = async () => {
+      throw new Error("db hiccup");
+    };
+    const folders = {
+      INBOX: {
+        uidValidity: "1",
+        messages: [
+          { uid: 1, source: raw({ from: volunteerEmail, to: volunteerBox }) },
+        ],
+      },
+    };
+    try {
+      expect(await sync(folders, volunteerBox, true)).toMatchObject({
+        failed: 1,
+      });
+    } finally {
+      fastify.db.emailMessageRepository.existsBy = original;
+    }
+    expect(await sync(folders, volunteerBox, true)).toMatchObject({
+      recorded: 1,
+    });
+    expect(await sync(folders, volunteerBox, true)).toMatchObject({ read: 0 });
+  });
+
+  it("drops NUL characters that Postgres can't store", async () => {
+    const summary = await sync({
+      INBOX: {
+        uidValidity: "1",
+        messages: [
+          {
+            uid: 1,
+            source: raw({
+              from: volunteerEmail,
+              to: coordinators,
+              body: "Hallo\u0000Welt",
+            }),
+          },
+        ],
+      },
+    });
+    expect(summary).toMatchObject({ recorded: 1, failed: 0 });
+    expect((await emailsOf(volunteer.id))[0].text).toBe("HalloWelt");
+  });
+
+  it("keeps a reply on the thread's volunteer when two volunteers share the address", async () => {
+    const twin = await createVolunteer(volunteerEmail);
+    const original = `<twin-${suffix}@need4deed.org>`;
+    const communication = await fastify.db.communicationRepository.save({
+      contactType: ContactType.TEXT_EMAIL,
+      contactMethod: ContactMethodType.EMAIL,
+      volunteerId: twin.id,
+    });
+    await fastify.db.emailMessageRepository.save({
+      communicationId: communication.id,
+      direction: "sent",
+      messageId: original,
+      subject: "Hallo",
+      text: "Hallo",
+      fromAddress: coordinators,
+      toAddresses: [volunteerEmail],
+      ccAddresses: [],
+      mailbox: coordinators,
+      sentAt: new Date(),
+    });
+    await sync({
+      INBOX: {
+        uidValidity: "1",
+        messages: [
+          {
+            uid: 1,
+            source: raw({
+              from: volunteerEmail,
+              to: coordinators,
+              inReplyTo: original,
+            }),
+          },
+        ],
+      },
+    });
+    expect(await emailsOf(twin.id)).toHaveLength(2);
+    expect(await emailsOf(volunteer.id)).toHaveLength(0);
+  });
+
   it("starts a folder over when its UIDVALIDITY changed, without duplicates", async () => {
     const mail = {
       uid: 5,

@@ -53,6 +53,9 @@ describe("withoutQuotedHistory", () => {
     expect(withoutQuotedHistory("Von: Montag bis Freitag geht es")).toBe(
       "Von: Montag bis Freitag geht es",
     );
+    const plain =
+      "Am Montag kann ich leider nicht.\nDie Leiterin schrieb mir gestern:\nalles gut";
+    expect(withoutQuotedHistory(plain)).toBe(plain);
   });
 
   it("keeps the whole text when there is nothing above the quote", () => {
