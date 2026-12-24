@@ -261,6 +261,7 @@ async function writeEntries(
         .slice(start, start + WRITE_CHUNK)
         .map(({ volunteerId, detail, match, occurredAt }) => ({
           volunteerId,
+          opportunityId: match.opportunityId,
           type: "opportunity_status_changed" as const,
           detail,
           match,

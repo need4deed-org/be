@@ -11,6 +11,7 @@ import {
   PrimaryGeneratedColumn,
 } from "typeorm";
 import { AssertSameStringValues } from "../../lib/assert-same-string-values";
+import Opportunity from "../opportunity/opportunity.entity";
 import User from "../user.entity";
 import Volunteer from "./volunteer.entity";
 
@@ -69,6 +70,17 @@ export default class VolunteerAuditLog {
 
   @Column({ nullable: true })
   actorUserId?: number;
+
+  @ManyToOne(() => Opportunity, {
+    nullable: true,
+    onDelete: "SET NULL",
+  })
+  @JoinColumn({ name: "opportunity_id" })
+  opportunity?: Opportunity;
+
+  @Index()
+  @Column({ type: "integer", nullable: true })
+  opportunityId?: number | null;
 
   @Column({ type: "timestamptz" })
   occurredAt: Date;
