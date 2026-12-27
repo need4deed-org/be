@@ -17,6 +17,7 @@ import * as scanExpiredOnetimers from "../../../services/jobs/scan-expired-oneti
 import * as scanPostMatchCheckup from "../../../services/jobs/scan-post-match-checkup";
 import * as scanRegularUpdate from "../../../services/jobs/scan-regular-update";
 import * as scanStalePending from "../../../services/jobs/scan-stale-pending";
+import * as syncMailboxEmails from "../../../services/jobs/sync-mailbox-emails";
 
 const DAILY = "0 6 * * *";
 const ACCOMPANY_NOT_FOUND = "0 10 * * *";
@@ -54,6 +55,9 @@ describe("cron schedulers", () => {
   const accompanyNotFound = vi
     .spyOn(scanAccompanyNotFound, "scanAccompanyNotFound")
     .mockResolvedValue(undefined);
+  const mailboxSync = vi
+    .spyOn(syncMailboxEmails, "syncMailboxEmails")
+    .mockResolvedValue(undefined);
 
   const run = (expression: string) => {
     const callback = callbacks.get(expression);
@@ -75,6 +79,7 @@ describe("cron schedulers", () => {
       ...Object.values(daily),
       ...Object.values(scans),
       accompanyNotFound,
+      mailboxSync,
     ]) {
       spy.mockClear();
     }
@@ -102,6 +107,8 @@ describe("cron schedulers", () => {
       );
     }
     expect(accompanyNotFound).not.toHaveBeenCalled();
+    expect(mailboxSync).toHaveBeenCalledTimes(1);
+    expect(mailboxSync.mock.calls[0][3]).toEqual({ reportIdle: true });
   });
 
   it("runs only the accompanying scan at 10:00 on a working day", async () => {
@@ -126,7 +133,7 @@ describe("cron schedulers", () => {
     expect(daily.activateDueOnetimers).toHaveBeenCalledTimes(1);
   });
 
-  it("schedules only the daily jobs and the accompanying scan", () => {
+  it("schedules only the daily jobs and the accompanying scan without CRON_SCHEDULE_MAILBOX_SYNC", () => {
     expect([...callbacks.keys()].sort()).toEqual(
       [DAILY, ACCOMPANY_NOT_FOUND].sort(),
     );

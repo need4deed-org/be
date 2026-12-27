@@ -196,4 +196,31 @@ describe("syncMailboxEmails", () => {
     );
     expect(reports[0]).toContain("1 copies of our own mail");
   });
+
+  it("stays quiet on Slack when told to skip a run that read nothing, but not on a failure", async () => {
+    const reports: string[] = [];
+    const fastify = {
+      notify: { activity: async (text: string) => void reports.push(text) },
+    } as unknown as FastifyInstance;
+    const idle = async () => ({
+      folders: async () => [],
+      open: async () => ({ uidValidity: "1" }),
+      messagesAfter: async function* () {},
+      close: async () => undefined,
+    });
+    const account = { user: "dev@x", password: "a", importOnly: false };
+    await syncMailboxEmails(fastify, [account], idle, { reportIdle: false });
+    expect(reports).toEqual([]);
+    await syncMailboxEmails(fastify, [account], idle);
+    expect(reports).toHaveLength(1);
+    await syncMailboxEmails(
+      fastify,
+      [account],
+      async () => {
+        throw new Error("auth failed");
+      },
+      { reportIdle: false },
+    );
+    expect(reports[1]).toContain("dev@x: failed");
+  });
 });
