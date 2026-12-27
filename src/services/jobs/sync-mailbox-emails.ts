@@ -43,6 +43,7 @@ export async function syncMailboxEmails(
   fastify: FastifyInstance,
   mailboxes: MailboxAccount[] = configuredMailboxes(),
   openReader: OpenReader = openFromEnv,
+  { reportIdle = true }: { reportIdle?: boolean } = {},
 ): Promise<void> {
   if (mailboxes.length === 0) {
     logger.info("mailbox sync: no IMAP credentials, nothing to read");
@@ -62,6 +63,7 @@ export async function syncMailboxEmails(
       .map(({ user }) => user),
   ]);
   const lines: string[] = [];
+  let isIdle = true;
   for (const account of mailboxes) {
     try {
       const reader = await openReader(account);
@@ -73,6 +75,7 @@ export async function syncMailboxEmails(
           importOnly: account.importOnly,
         });
         lines.push(describe(account.user, summary));
+        isIdle &&= summary.read === 0;
       } finally {
         await reader.close();
       }
@@ -81,9 +84,13 @@ export async function syncMailboxEmails(
         `mailbox sync: ${account.user} failed: ${err instanceof Error ? err.message : "error"}`,
       );
       lines.push(`${account.user}: failed, see the logs`);
+      isIdle = false;
     }
   }
   const report = `Mailbox sync: ${lines.join("; ")}`;
   logger.info(report);
+  if (isIdle && !reportIdle) {
+    return;
+  }
   await fastify.notify.activity(report).catch(() => undefined);
 }

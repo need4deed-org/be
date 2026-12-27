@@ -24,12 +24,20 @@ import { runNamedCronJobs, runWithAdvisoryLock } from "../utils";
 
 const SCHEDULER_LOCK_ID = 20240707;
 const ACCOMPANY_NOT_FOUND_LOCK_ID = 20261020;
+export const MAILBOX_SYNC_LOCK_ID = 20261227;
 
 const CRON_SCHEDULE_DAILY = process.env.CRON_SCHEDULE_DAILY || "0 6 * * *";
 const CRON_SCHEDULE_ACCOMPANY_NOT_FOUND =
   process.env.CRON_SCHEDULE_ACCOMPANY_NOT_FOUND || "0 10 * * *";
 
 async function schedulerDailyPlugin(fastify: FastifyInstance): Promise<void> {
+  const syncMailboxOnce = async (reportIdle: boolean) => {
+    await runWithAdvisoryLock(
+      () => syncMailboxEmails(fastify, undefined, undefined, { reportIdle }),
+      MAILBOX_SYNC_LOCK_ID,
+    );
+  };
+
   const task = cron.schedule(
     CRON_SCHEDULE_DAILY,
     async () => {
@@ -94,7 +102,7 @@ async function schedulerDailyPlugin(fastify: FastifyInstance): Promise<void> {
                 },
                 {
                   name: "syncMailboxEmails",
-                  run: () => syncMailboxEmails(fastify),
+                  run: () => syncMailboxOnce(true),
                 },
               ],
               { sequential: true },
@@ -110,13 +118,39 @@ async function schedulerDailyPlugin(fastify: FastifyInstance): Promise<void> {
     },
     { timezone: berlinTimeZone },
   );
+  const tasks = [task];
+  fastify.addHook("onClose", () => tasks.forEach((t) => t.stop()));
+
+  const mailboxSyncSchedule = process.env.CRON_SCHEDULE_MAILBOX_SYNC;
+  if (mailboxSyncSchedule && !cron.validate(mailboxSyncSchedule)) {
+    logger.error(
+      { schedule: mailboxSyncSchedule },
+      "scheduler: CRON_SCHEDULE_MAILBOX_SYNC is not a valid cron expression — extra mailbox sync not scheduled",
+    );
+  } else if (mailboxSyncSchedule) {
+    tasks.push(
+      cron.schedule(
+        mailboxSyncSchedule,
+        async () => {
+          try {
+            await syncMailboxOnce(false);
+          } catch (err) {
+            logger.error(
+              { err },
+              "scheduler: unhandled error in mailbox sync cron callback",
+            );
+          }
+        },
+        { timezone: berlinTimeZone },
+      ),
+    );
+  }
 
   if (!cron.validate(CRON_SCHEDULE_ACCOMPANY_NOT_FOUND)) {
     logger.error(
       { schedule: CRON_SCHEDULE_ACCOMPANY_NOT_FOUND },
       "scheduler: CRON_SCHEDULE_ACCOMPANY_NOT_FOUND is not a valid cron expression — accompany-not-found scan not scheduled",
     );
-    fastify.addHook("onClose", () => task.stop());
     return;
   }
 
@@ -153,11 +187,7 @@ async function schedulerDailyPlugin(fastify: FastifyInstance): Promise<void> {
     },
     { timezone: berlinTimeZone },
   );
-
-  fastify.addHook("onClose", () => {
-    task.stop();
-    accompanyNotFoundTask.stop();
-  });
+  tasks.push(accompanyNotFoundTask);
 }
 
 export default fp(schedulerDailyPlugin, {
