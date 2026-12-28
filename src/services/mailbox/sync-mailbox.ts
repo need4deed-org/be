@@ -20,6 +20,8 @@ export interface MailboxSyncSummary {
   noVolunteer: number;
   ownCopy: number;
   attached: number;
+  opportunityRecorded: number;
+  opportunityAttached: number;
   failed: number;
 }
 
@@ -30,6 +32,8 @@ export const emptySummary = (): MailboxSyncSummary => ({
   noVolunteer: 0,
   ownCopy: 0,
   attached: 0,
+  opportunityRecorded: 0,
+  opportunityAttached: 0,
   failed: 0,
 });
 
@@ -38,6 +42,8 @@ const CHECKPOINT_EVERY = 100;
 type Outcome =
   | "recorded"
   | "attached"
+  | "opportunityRecorded"
+  | "opportunityAttached"
   | "duplicate"
   | "noVolunteer"
   | "ownCopy";
@@ -145,9 +151,10 @@ async function claimManualRow(
     opportunityId,
   }: { volunteerId: number; opportunityId?: number },
   sentAt: Date,
-): Promise<number | null> {
-  const [row]: { id: number }[] = await manager.query(
-    `SELECT c.id
+): Promise<{ id: number; opportunityId: number | null } | null> {
+  const [row]: { id: number; opportunity_id: number | null }[] =
+    await manager.query(
+      `SELECT c.id, c.opportunity_id
        FROM communication c
       WHERE c.volunteer_id = $1
         AND c.contact_type = $2
@@ -160,15 +167,15 @@ async function claimManualRow(
       ORDER BY c.date, c.id
       LIMIT 1
       FOR UPDATE SKIP LOCKED`,
-    [
-      volunteerId,
-      ContactType.TEXT_EMAIL,
-      ContactMethodType.EMAIL,
-      berlinTimeZone,
-      sentAt,
-      opportunityId ?? null,
-    ],
-  );
+      [
+        volunteerId,
+        ContactType.TEXT_EMAIL,
+        ContactMethodType.EMAIL,
+        berlinTimeZone,
+        sentAt,
+        opportunityId ?? null,
+      ],
+    );
   if (!row) {
     return null;
   }
@@ -178,7 +185,7 @@ async function claimManualRow(
       WHERE id = $1`,
     [row.id, sentAt, opportunityId ?? null],
   );
-  return row.id;
+  return { id: row.id, opportunityId: row.opportunity_id };
 }
 
 const isUniqueViolation = (err: unknown) =>
@@ -259,10 +266,19 @@ export async function recordEmail(
     await fastify.db.communicationRepository.manager.transaction(
       async (manager) => {
         await assertVolunteerNotErased(manager, target.volunteerId);
-        const manualId = await claimManualRow(manager, target, sentAt);
-        outcome = manualId ? "attached" : "recorded";
+        const manual = await claimManualRow(manager, target, sentAt);
+        const isAboutOpportunity = Boolean(
+          manual?.opportunityId ?? target.opportunityId,
+        );
+        outcome = manual
+          ? isAboutOpportunity
+            ? "opportunityAttached"
+            : "attached"
+          : isAboutOpportunity
+            ? "opportunityRecorded"
+            : "recorded";
         const communicationId =
-          manualId ??
+          manual?.id ??
           (
             await manager.getRepository(Communication).save(
               new Communication({
