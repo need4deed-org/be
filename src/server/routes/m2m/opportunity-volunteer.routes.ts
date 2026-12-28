@@ -59,16 +59,19 @@ const emailAlreadySentMessage =
 
 function emailCommunicationDetails(
   emailNote: string | undefined,
-  userId: number | undefined,
+  sender: FastifyRequest["authUser"],
 ) {
-  return { userId, note: emailNote?.trim() || null };
+  return {
+    ...(sender && isStaffRole(sender.role) && { userId: sender.id }),
+    note: emailNote?.trim() || null,
+  };
 }
 
 async function sendSuggestionEmail(
   fastify: FastifyInstance,
   id: number,
   emailNote: string | undefined,
-  userId: number | undefined,
+  sender: FastifyRequest["authUser"],
 ): Promise<MatchEmailOutcome> {
   const opportunityVolunteerRepository =
     fastify.db.opportunityVolunteerRepository;
@@ -98,7 +101,7 @@ async function sendSuggestionEmail(
   const comm = await claimEmailCommunication(
     CommunicationType.FIRST_INQUIRY,
     { volunteerId: ov.volunteerId, opportunityId: ov.opportunityId },
-    emailCommunicationDetails(emailNote, userId),
+    emailCommunicationDetails(emailNote, sender),
   );
   if (!comm) {
     return "already-sent";
@@ -183,7 +186,7 @@ async function sendMatchedEmails(
   fastify: FastifyInstance,
   id: number,
   emailNote: string | undefined,
-  userId: number | undefined,
+  sender: FastifyRequest["authUser"],
 ): Promise<MatchEmailOutcome> {
   const ov = await fastify.db.opportunityVolunteerRepository.findOne({
     where: { id },
@@ -216,7 +219,7 @@ async function sendMatchedEmails(
   const comm = await claimEmailCommunication(
     matchedCommunicationType(ov.opportunity?.type),
     { volunteerId: ov.volunteerId, opportunityId: ov.opportunityId },
-    emailCommunicationDetails(emailNote, userId),
+    emailCommunicationDetails(emailNote, sender),
   );
   if (!comm) {
     return "already-sent";
@@ -429,7 +432,7 @@ export default async function m2mOpportunityVolunteerRoutes(
               fastify,
               opportunityVolunteer.id,
               note,
-              request.authUser?.id,
+              request.authUser,
             ),
         );
       }
@@ -497,11 +500,11 @@ export default async function m2mOpportunityVolunteerRoutes(
       if (nextStatus !== prevStatus) {
         if (nextStatus === OpportunityVolunteerStatusType.PENDING) {
           await deliverMatchEmail("emailSuggestion", id, emailNote, (note) =>
-            sendSuggestionEmail(fastify, id, note, request.authUser?.id),
+            sendSuggestionEmail(fastify, id, note, request.authUser),
           );
         } else if (nextStatus === OpportunityVolunteerStatusType.MATCHED) {
           await deliverMatchEmail("emailMatched", id, emailNote, (note) =>
-            sendMatchedEmails(fastify, id, note, request.authUser?.id),
+            sendMatchedEmails(fastify, id, note, request.authUser),
           );
         }
       }

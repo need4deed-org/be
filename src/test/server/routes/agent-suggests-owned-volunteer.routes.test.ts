@@ -3,6 +3,7 @@ import {
   AgentEngagementStatusType,
   AgentMembershipStatus,
   AgentRoleType,
+  CommunicationType,
   OpportunityStatusType,
   OpportunityType,
   OpportunityVolunteerStatusType,
@@ -279,6 +280,13 @@ describe("NGO suggests its own volunteers (be#1316)", () => {
 
   it("lets an NGO suggest its own volunteer to its own opportunity", async () => {
     await expectSuggested("home", "home", "home");
+    expect(
+      await fastify.db.communicationRepository.findOneByOrFail({
+        volunteerId: volunteers.home.id,
+        opportunityId: opportunities.home.id,
+        communicationType: CommunicationType.FIRST_INQUIRY,
+      }),
+    ).toMatchObject({ userId: null, note: null });
   });
 
   it("lets an NGO suggest its own volunteer to a sharing NGO's opportunity when it shares too", async () => {

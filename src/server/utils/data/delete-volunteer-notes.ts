@@ -1,6 +1,7 @@
 import { EntityTableName } from "need4deed-sdk";
 import { EntityManager } from "typeorm";
 import Comment from "../../../data/entity/comment.entity";
+import Communication from "../../../data/entity/communication.entity";
 import Timeline from "../../../data/entity/timeline.entity";
 
 export async function deleteVolunteerNotes(
@@ -15,4 +16,5 @@ export async function deleteVolunteerNotes(
     entityType: EntityTableName.VOLUNTEER,
     entityId: volunteerId,
   });
+  await manager.update(Communication, { volunteerId }, { note: null });
 }

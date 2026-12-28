@@ -2,6 +2,7 @@ import { FastifyInstance } from "fastify";
 import {
   AgentMembershipStatus,
   AgentRoleType,
+  CommunicationType,
   ContactMethodType,
   ContactType,
   EntityTableName,
@@ -12,6 +13,7 @@ import {
 import { EntityManager, In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import Comment from "../../../data/entity/comment.entity";
+import Communication from "../../../data/entity/communication.entity";
 import Deal from "../../../data/entity/deal.entity";
 import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
@@ -2247,6 +2249,15 @@ describe("DELETE /user/:id deactivates the caller's volunteer profile (be#1044)"
         languageId: de.id,
       }),
     );
+    const emailLog = await fastify.db.communicationRepository.save(
+      new Communication({
+        volunteerId: volunteer.id,
+        contactType: ContactType.TEXT_EMAIL,
+        contactMethod: ContactMethodType.EMAIL,
+        communicationType: CommunicationType.FIRST_INQUIRY,
+        note: "Hi, as we discussed on the phone",
+      }),
+    );
     await manager.update(
       Person,
       { id: volunteer.personId },
@@ -2276,6 +2287,13 @@ describe("DELETE /user/:id deactivates the caller's volunteer profile (be#1044)"
     expect(
       await fastify.db.commentRepository.existsBy({ id: comment.id }),
     ).toBe(false);
+    expect(
+      (
+        await fastify.db.communicationRepository.findOneByOrFail({
+          id: emailLog.id,
+        })
+      ).note,
+    ).toBeNull();
     const account = await fastify.db.userRepository.findOneByOrFail({
       id: user.id,
     });
