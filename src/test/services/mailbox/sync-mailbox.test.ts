@@ -204,6 +204,8 @@ describe("mailbox sync", () => {
       noVolunteer: 0,
       ownCopy: 0,
       attached: 0,
+      opportunityRecorded: 0,
+      opportunityAttached: 0,
       failed: 0,
     });
     const emails = await emailsOf(volunteer.id);
@@ -310,7 +312,7 @@ describe("mailbox sync", () => {
       sentAt: new Date(),
     });
 
-    await sync({
+    const summary = await sync({
       INBOX: {
         uidValidity: "1",
         messages: [
@@ -334,6 +336,7 @@ describe("mailbox sync", () => {
     expect(reply?.text).toBe("Ja, gerne!");
     expect(reply?.inReplyTo).toBe(original);
     expect(reply?.communication?.opportunityId).toBe(opportunity.id);
+    expect(summary).toMatchObject({ recorded: 0, opportunityRecorded: 1 });
   });
 
   it("files a reply from another volunteer under the sender, not the thread", async () => {
@@ -389,6 +392,39 @@ describe("mailbox sync", () => {
       },
     });
     expect(await emailsOf(volunteer.id)).toHaveLength(1);
+  });
+
+  it("counts an email added to a logged row about an opportunity under opportunities", async () => {
+    const logged = await createVolunteer(`opp-row-${suffix}@example.com`);
+    const opportunity = await firstSeeded(fastify.db.opportunityRepository);
+    await fastify.db.communicationRepository.save({
+      contactType: ContactType.TEXT_EMAIL,
+      contactMethod: ContactMethodType.EMAIL,
+      date: new Date("2026-12-15T07:00:00Z"),
+      volunteerId: logged.id,
+      opportunityId: opportunity.id,
+    });
+
+    const summary = await sync({
+      Sent: {
+        uidValidity: "1",
+        messages: [
+          {
+            uid: 1,
+            source: raw({
+              from: coordinators,
+              to: `opp-row-${suffix}@example.com`,
+            }),
+          },
+        ],
+      },
+    });
+
+    expect(summary).toMatchObject({
+      attached: 0,
+      opportunityAttached: 1,
+      recorded: 0,
+    });
   });
 
   it("adds an email to the row a coordinator logged by hand that day, once", async () => {
@@ -565,6 +601,8 @@ describe("mailbox sync", () => {
       noVolunteer: 3,
       ownCopy: 0,
       attached: 0,
+      opportunityRecorded: 0,
+      opportunityAttached: 0,
       failed: 0,
     });
   });

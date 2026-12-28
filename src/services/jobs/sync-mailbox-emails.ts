@@ -36,8 +36,11 @@ const openFromEnv: OpenReader = ({ user, password }) =>
     password,
   });
 
-const describe = (mailbox: string, s: MailboxSyncSummary) =>
+const describeVolunteers = (mailbox: string, s: MailboxSyncSummary) =>
   `${mailbox}: ${s.read} read, ${s.recorded} recorded, ${s.attached} added to rows logged by hand, ${s.duplicate} already there, ${s.noVolunteer} without a volunteer, ${s.ownCopy} copies of our own mail outside Sent skipped, ${s.failed} failed`;
+
+const describeOpportunities = (mailbox: string, s: MailboxSyncSummary) =>
+  `${mailbox}: ${s.opportunityRecorded} recorded, ${s.opportunityAttached} added to rows logged by hand`;
 
 export async function syncMailboxEmails(
   fastify: FastifyInstance,
@@ -62,7 +65,8 @@ export async function syncMailboxEmails(
       .filter(({ importOnly }) => !importOnly)
       .map(({ user }) => user),
   ]);
-  const lines: string[] = [];
+  const volunteerLines: string[] = [];
+  const opportunityLines: string[] = [];
   let isIdle = true;
   for (const account of mailboxes) {
     try {
@@ -74,7 +78,8 @@ export async function syncMailboxEmails(
           sentOnlyAddresses,
           importOnly: account.importOnly,
         });
-        lines.push(describe(account.user, summary));
+        volunteerLines.push(describeVolunteers(account.user, summary));
+        opportunityLines.push(describeOpportunities(account.user, summary));
         isIdle &&= summary.read === 0;
       } finally {
         await reader.close();
@@ -83,14 +88,21 @@ export async function syncMailboxEmails(
       logger.error(
         `mailbox sync: ${account.user} failed: ${err instanceof Error ? err.message : "error"}`,
       );
-      lines.push(`${account.user}: failed, see the logs`);
+      volunteerLines.push(`${account.user}: failed, see the logs`);
       isIdle = false;
     }
   }
-  const report = `Mailbox sync: ${lines.join("; ")}`;
-  logger.info(report);
+  const reports = [
+    `Mailbox sync, volunteers: ${volunteerLines.join("; ")}`,
+    ...(opportunityLines.length
+      ? [`Mailbox sync, opportunities: ${opportunityLines.join("; ")}`]
+      : []),
+  ];
+  reports.forEach((report) => logger.info(report));
   if (isIdle && !reportIdle) {
     return;
   }
-  await fastify.notify.activity(report).catch(() => undefined);
+  for (const report of reports) {
+    await fastify.notify.arrival(report).catch(() => undefined);
+  }
 }
