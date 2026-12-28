@@ -38,6 +38,7 @@ export default function volunteerAppreciationRoutes(
   }>(
     "/",
     {
+      config: { allowPastMatchVisibility: true },
       schema: {
         params: idParamSchema,
         response: {

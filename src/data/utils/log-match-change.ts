@@ -130,6 +130,7 @@ export async function logMatchChange(
     VolunteerAuditLog,
     new VolunteerAuditLog({
       volunteerId,
+      opportunityId: skipOpportunityLog ? null : opportunityId,
       type: "opportunity_status_changed",
       detail,
       match,

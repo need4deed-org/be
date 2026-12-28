@@ -8,10 +8,8 @@ import {
 } from "../../../services/dto/dto-activity-log";
 import { idParamSchema } from "../../schema";
 import { ParamsId } from "../../types";
-import {
-  assertAgentCanReadOpportunity,
-  assertAgentOwnsOpportunity,
-} from "../../utils/data/assert-agent-owns-opportunity";
+import { assertAgentCanManageMatchHours } from "../../utils/data/agent-volunteer-access";
+import { assertAgentCanReadOpportunity } from "../../utils/data/assert-agent-owns-opportunity";
 import { isStaffRole } from "../../utils/data/is-staff-role";
 import { validateActivityLogEntry } from "../../utils/data/validate-activity-log-entry";
 import { assertVolunteerVisible } from "../../utils/pii/volunteer-visibility";
@@ -29,11 +27,16 @@ async function assertCanAccessMatchLog(
     ...(isStaff
       ? {}
       : {
-          relations: { opportunity: true, volunteer: true },
+          relations: { opportunity: { agent: true }, volunteer: true },
           select: {
             id: true,
+            status: true,
             opportunityId: true,
-            opportunity: { id: true, agentId: true },
+            opportunity: {
+              id: true,
+              agentId: true,
+              agent: { id: true, engagementStatus: true },
+            },
             volunteer: { id: true, personId: true },
           },
         }),
@@ -54,11 +57,7 @@ async function assertCanAccessMatchLog(
         ov.opportunity?.agentId,
       );
     } else {
-      await assertAgentOwnsOpportunity(
-        request,
-        ov.opportunityId,
-        ov.opportunity?.agentId,
-      );
+      await assertAgentCanManageMatchHours(request, ov, notFound);
     }
     return;
   }

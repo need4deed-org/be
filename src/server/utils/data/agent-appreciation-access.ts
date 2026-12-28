@@ -1,5 +1,4 @@
 import { FastifyRequest } from "fastify";
-import { OpportunityVolunteerStatusType } from "need4deed-sdk";
 import { FindOptionsWhere, In } from "typeorm";
 import {
   BadRequestError,
@@ -7,14 +6,7 @@ import {
   UnauthorizedError,
 } from "../../../config";
 import Appreciation from "../../../data/entity/volunteer/appreciation.entity";
-import { isInactive } from "./assert-agent-can-create-match";
-import { getActiveAgentMemberships } from "./get-agent-memberships";
-
-const APPRECIABLE_MATCH_STATUSES = [
-  OpportunityVolunteerStatusType.MATCHED,
-  OpportunityVolunteerStatusType.ACTIVE,
-  OpportunityVolunteerStatusType.PAST,
-];
+import { resolveAgentVolunteerAccess } from "./agent-volunteer-access";
 
 export type AgentAppreciationAccess = {
   agentIds: number[];
@@ -28,50 +20,15 @@ export const hasAppreciationAccess = ({
 }: AgentAppreciationAccess) =>
   ownsVolunteer || matchedOpportunityIds.length > 0;
 
-async function getActiveCallerAgentIds(
-  request: FastifyRequest,
-): Promise<number[]> {
-  const personId = request.authUser?.personId;
-  if (personId === null || personId === undefined) {
-    return [];
-  }
-  const memberships = await getActiveAgentMemberships(personId);
-  return [
-    ...new Set(
-      memberships
-        .filter(({ agent }) => !isInactive(agent))
-        .map(({ agentId }) => agentId),
-    ),
-  ];
-}
-
 export async function resolveAgentAppreciationAccess(
   request: FastifyRequest,
   volunteerId: number,
 ): Promise<AgentAppreciationAccess> {
-  const agentIds = await getActiveCallerAgentIds(request);
-  if (agentIds.length === 0) {
-    return { agentIds, ownsVolunteer: false, matchedOpportunityIds: [] };
-  }
-  const { db } = request.server;
-  const [ownsVolunteer, matches] = await Promise.all([
-    db.volunteerRepository.existsBy({
-      id: volunteerId,
-      ownerAgentId: In(agentIds),
-    }),
-    db.opportunityVolunteerRepository.find({
-      select: { id: true, opportunityId: true },
-      where: {
-        volunteerId,
-        status: In(APPRECIABLE_MATCH_STATUSES),
-        opportunity: { agentId: In(agentIds) },
-      },
-    }),
-  ]);
+  const access = await resolveAgentVolunteerAccess(request, volunteerId);
   return {
-    agentIds,
-    ownsVolunteer,
-    matchedOpportunityIds: matches.map(({ opportunityId }) => opportunityId),
+    agentIds: access.directAgentIds,
+    ownsVolunteer: access.ownsDirectly,
+    matchedOpportunityIds: access.directMatchedOpportunityIds,
   };
 }
 

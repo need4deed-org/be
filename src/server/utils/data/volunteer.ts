@@ -152,8 +152,8 @@ async function findLinkedAgents(
 
 export const mockDocumentUrl = `${CDNBaseUrl}/dev/test_pdf.pdf`;
 
-export function getDocumentUrl(_s3Key: string): string {
-  return `${process.env.MOCK_VOLUNTEER_DOC_S3_UPLOAD_URL}/volunteer/1/doc/download?url=${encodeURIComponent(mockDocumentUrl)}`;
+export function getDocumentUrl(_s3Key: string, volunteerId: number): string {
+  return `${process.env.MOCK_VOLUNTEER_DOC_S3_UPLOAD_URL}/volunteer/${volunteerId}/doc/download?url=${encodeURIComponent(mockDocumentUrl)}`;
 }
 
 export async function getVolunteerDocuments(
@@ -168,7 +168,7 @@ export async function getVolunteerDocuments(
       id: doc.id,
       type: doc.type,
       originalName: doc.originalName,
-      url: getDocumentUrl(doc.s3Key),
+      url: getDocumentUrl(doc.s3Key, volunteerId),
       mimeType: doc.mimeType,
       createdAt: doc.createdAt,
     }),

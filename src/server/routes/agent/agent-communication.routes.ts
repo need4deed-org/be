@@ -1,5 +1,6 @@
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
 import { ApiCommunicationPost, UserRole } from "need4deed-sdk";
+import { IsNull } from "typeorm";
 import { NotFoundError } from "../../../config";
 import Communication from "../../../data/entity/communication.entity";
 import { dtoCommunication } from "../../../services";
@@ -39,7 +40,7 @@ export default function agentCommunicationRoutes(
       const communicationRepository = fastify.db.communicationRepository;
       const [communications, count] =
         await communicationRepository.findAndCount({
-          where: { agentId: id },
+          where: { agentId: id, volunteerId: IsNull() },
         });
 
       return reply.status(200).send({
