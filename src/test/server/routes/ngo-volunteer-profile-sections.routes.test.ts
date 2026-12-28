@@ -1475,7 +1475,7 @@ describe("NGO volunteer profile sections", () => {
       }
     });
 
-    it("keeps email bodies, email metadata, and planned reminders staff-only for NGO callers", async () => {
+    it("keeps email bodies, email metadata, email notes, and planned reminders staff-only for NGO callers", async () => {
       const tomorrow = berlinDateOf(new Date(Date.now() + 24 * 60 * 60 * 1000));
       const matchedEmailComm = await fastify.db.communicationRepository.save(
         new Communication({
@@ -1484,6 +1484,7 @@ describe("NGO volunteer profile sections", () => {
           userId: userIds.coordinator,
           contactType: ContactType.TEXT_EMAIL,
           contactMethod: ContactMethodType.EMAIL,
+          note: "Coordinator's private email note",
         }),
       );
       await fastify.db.emailMessageRepository.save(
@@ -1559,6 +1560,7 @@ describe("NGO volunteer profile sections", () => {
         const ngoMatchedRows = ngoMatchedList.json().data as {
           id: number;
           email?: unknown;
+          note?: unknown;
           remindOn?: string | null;
         }[];
         const ngoEmailRow = ngoMatchedRows.find(
@@ -1566,6 +1568,7 @@ describe("NGO volunteer profile sections", () => {
         );
         expect(ngoEmailRow).toBeDefined();
         expect(ngoEmailRow?.email).toBeUndefined();
+        expect(ngoEmailRow?.note).toBeUndefined();
         expect(ngoMatchedRows.map((c) => c.id)).not.toContain(
           matchedPlannedComm.id,
         );
@@ -1579,6 +1582,7 @@ describe("NGO volunteer profile sections", () => {
         const coordRows = coordMatchedList.json().data as {
           id: number;
           email?: { subject: string; direction: string };
+          note?: string;
         }[];
         expect(
           coordRows.find((c) => c.id === matchedEmailComm.id)?.email,
@@ -1586,6 +1590,9 @@ describe("NGO volunteer profile sections", () => {
           subject: "Internal coordinator email subject",
           direction: "sent",
         });
+        expect(coordRows.find((c) => c.id === matchedEmailComm.id)?.note).toBe(
+          "Coordinator's private email note",
+        );
         expect(coordRows.map((c) => c.id)).toContain(matchedPlannedComm.id);
 
         const ngoOwnedList = await inject(

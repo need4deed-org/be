@@ -3,6 +3,7 @@ import {
   AgentEngagementStatusType,
   AgentMembershipStatus,
   AgentRoleType,
+  CommunicationType,
   EMAIL_NOTE_MAX_LENGTH,
   OpportunityMatchStatusType,
   OpportunityStatusType,
@@ -514,6 +515,7 @@ describe("coordinator's email note on suggest / match", () => {
   let ownAddress: Address;
   let ownPostcodeValue: string;
   let coordinatorPerson: Person;
+  let coordinatorUserId: number;
   let coordinatorCookie: string;
 
   beforeAll(async () => {
@@ -553,7 +555,7 @@ describe("coordinator's email note on suggest / match", () => {
       new Person({ firstName: "Test", lastName: "Coordinator" }),
     );
     const email = `coordinator-m2m-note-${suffix}@test.need4deed.org`;
-    await fastify.db.userRepository.save(
+    const coordinatorUser = await fastify.db.userRepository.save(
       new User({
         email,
         password: await hashPassword(PASSWORD),
@@ -562,6 +564,7 @@ describe("coordinator's email note on suggest / match", () => {
         personId: coordinatorPerson.id,
       }),
     );
+    coordinatorUserId = coordinatorUser.id;
     const res = await fastify.inject({
       method: "POST",
       url: "/auth/login",
@@ -572,6 +575,9 @@ describe("coordinator's email note on suggest / match", () => {
 
   afterAll(async () => {
     vi.restoreAllMocks();
+    await fastify.db.communicationRepository.delete({
+      opportunityId: opportunity.id,
+    });
     await fastify.db.userRepository.delete({ personId: coordinatorPerson.id });
     await fastify.db.personRepository.delete({ id: coordinatorPerson.id });
     await fastify.db.opportunityVolunteerRepository.delete({
@@ -666,6 +672,40 @@ describe("coordinator's email note on suggest / match", () => {
         })
       ).status,
     ).toBe(OpportunityVolunteerStatusType.MATCHED);
+
+    const pair = { volunteerId: volunteer.id, opportunityId: opportunity.id };
+    expect(
+      await fastify.db.communicationRepository.findOneByOrFail({
+        ...pair,
+        communicationType: CommunicationType.FIRST_INQUIRY,
+      }),
+    ).toMatchObject({ note: "Suggest note", userId: coordinatorUserId });
+    expect(
+      await fastify.db.communicationRepository.findOneByOrFail({
+        ...pair,
+        communicationType: CommunicationType.MATCHED,
+      }),
+    ).toMatchObject({ note: "Match note", userId: coordinatorUserId });
+
+    const list = await fastify.inject({
+      method: "GET",
+      url: `/volunteer/${volunteer.id}/communication`,
+      cookies: { [accessCookieName]: coordinatorCookie },
+    });
+    expect(list.statusCode, list.body).toBe(200);
+    expect(
+      (list.json().data as { communicationType?: string; note?: string }[])
+        .filter((c) => c.note)
+        .map(({ communicationType, note }) => ({ communicationType, note })),
+    ).toEqual(
+      expect.arrayContaining([
+        {
+          communicationType: CommunicationType.FIRST_INQUIRY,
+          note: "Suggest note",
+        },
+        { communicationType: CommunicationType.MATCHED, note: "Match note" },
+      ]),
+    );
   });
 
   it("rejects a note that no email would carry, leaving the match unchanged", async () => {
@@ -703,6 +743,13 @@ describe("coordinator's email note on suggest / match", () => {
     });
     expect(alreadySent.statusCode).toBe(409);
     expect(alreadySent.json().message).toContain("already sent");
+    expect(
+      await fastify.db.communicationRepository.findBy({
+        volunteerId: volunteer.id,
+        opportunityId: opportunity.id,
+        communicationType: CommunicationType.FIRST_INQUIRY,
+      }),
+    ).toEqual([expect.objectContaining({ note: "Suggest note" })]);
     expect((await patch({ emailNote: "No status" })).statusCode).toBe(400);
     expect(
       (
@@ -814,6 +861,58 @@ describe("coordinator's email note on suggest / match", () => {
         ).volunteerId,
       ).toBe(volunteer.id);
     } finally {
+      await fastify.db.opportunityVolunteerRepository.delete({
+        volunteerId: otherVolunteer.id,
+      });
+      await fastify.db.volunteerRepository.delete({ id: otherVolunteer.id });
+      await fastify.db.dealRepository.delete({ id: otherDeal.id });
+      await fastify.db.personRepository.delete({ id: otherPerson.id });
+    }
+  });
+
+  it("records the sender and no note when the suggestion goes out with a blank note", async () => {
+    const otherDeal = await fastify.db.dealRepository.save(
+      new Deal({ type: DealType.VOLUNTEER, postcodeId: deal.postcodeId }),
+    );
+    const otherPerson = await fastify.db.personRepository.save(
+      new Person({ firstName: "Plain", lastName: "Volunteer" }),
+    );
+    const otherVolunteer = await fastify.db.volunteerRepository.save(
+      new Volunteer({ dealId: otherDeal.id, personId: otherPerson.id }),
+    );
+    const suggestion = vi
+      .spyOn(fastify.notify, "emailSuggestion")
+      .mockResolvedValue(undefined);
+    try {
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/opportunity-volunteer",
+        cookies: { [accessCookieName]: coordinatorCookie },
+        payload: {
+          opportunityId: opportunity.id,
+          volunteerId: otherVolunteer.id,
+          status: OpportunityVolunteerStatusType.PENDING,
+          emailNote: "   ",
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      await vi.waitFor(() =>
+        expect(suggestion).toHaveBeenCalledWith(
+          expect.objectContaining({ volunteerId: otherVolunteer.id }),
+          undefined,
+        ),
+      );
+      expect(
+        await fastify.db.communicationRepository.findOneByOrFail({
+          volunteerId: otherVolunteer.id,
+          opportunityId: opportunity.id,
+          communicationType: CommunicationType.FIRST_INQUIRY,
+        }),
+      ).toMatchObject({ note: null, userId: coordinatorUserId });
+    } finally {
+      await fastify.db.communicationRepository.delete({
+        volunteerId: otherVolunteer.id,
+      });
       await fastify.db.opportunityVolunteerRepository.delete({
         volunteerId: otherVolunteer.id,
       });

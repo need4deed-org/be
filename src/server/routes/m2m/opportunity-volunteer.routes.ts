@@ -57,10 +57,18 @@ type MatchEmailOutcome = "sent" | "already-sent" | "no-match";
 const emailAlreadySentMessage =
   "That email was already sent for this match, so the note would not be delivered.";
 
+function emailCommunicationDetails(
+  emailNote: string | undefined,
+  userId: number | undefined,
+) {
+  return { userId, note: emailNote?.trim() || null };
+}
+
 async function sendSuggestionEmail(
   fastify: FastifyInstance,
   id: number,
   emailNote: string | undefined,
+  userId: number | undefined,
 ): Promise<MatchEmailOutcome> {
   const opportunityVolunteerRepository =
     fastify.db.opportunityVolunteerRepository;
@@ -87,10 +95,11 @@ async function sendSuggestionEmail(
   }
   const isAccompany =
     ov.opportunity?.type === ProfileVolunteeringType.ACCOMPANYING;
-  const comm = await claimEmailCommunication(CommunicationType.FIRST_INQUIRY, {
-    volunteerId: ov.volunteerId,
-    opportunityId: ov.opportunityId,
-  });
+  const comm = await claimEmailCommunication(
+    CommunicationType.FIRST_INQUIRY,
+    { volunteerId: ov.volunteerId, opportunityId: ov.opportunityId },
+    emailCommunicationDetails(emailNote, userId),
+  );
   if (!comm) {
     return "already-sent";
   }
@@ -174,6 +183,7 @@ async function sendMatchedEmails(
   fastify: FastifyInstance,
   id: number,
   emailNote: string | undefined,
+  userId: number | undefined,
 ): Promise<MatchEmailOutcome> {
   const ov = await fastify.db.opportunityVolunteerRepository.findOne({
     where: { id },
@@ -206,6 +216,7 @@ async function sendMatchedEmails(
   const comm = await claimEmailCommunication(
     matchedCommunicationType(ov.opportunity?.type),
     { volunteerId: ov.volunteerId, opportunityId: ov.opportunityId },
+    emailCommunicationDetails(emailNote, userId),
   );
   if (!comm) {
     return "already-sent";
@@ -413,7 +424,13 @@ export default async function m2mOpportunityVolunteerRoutes(
           "emailSuggestion",
           opportunityVolunteer.id,
           emailNote,
-          (note) => sendSuggestionEmail(fastify, opportunityVolunteer.id, note),
+          (note) =>
+            sendSuggestionEmail(
+              fastify,
+              opportunityVolunteer.id,
+              note,
+              request.authUser?.id,
+            ),
         );
       }
 
@@ -480,11 +497,11 @@ export default async function m2mOpportunityVolunteerRoutes(
       if (nextStatus !== prevStatus) {
         if (nextStatus === OpportunityVolunteerStatusType.PENDING) {
           await deliverMatchEmail("emailSuggestion", id, emailNote, (note) =>
-            sendSuggestionEmail(fastify, id, note),
+            sendSuggestionEmail(fastify, id, note, request.authUser?.id),
           );
         } else if (nextStatus === OpportunityVolunteerStatusType.MATCHED) {
           await deliverMatchEmail("emailMatched", id, emailNote, (note) =>
-            sendMatchedEmails(fastify, id, note),
+            sendMatchedEmails(fastify, id, note, request.authUser?.id),
           );
         }
       }
