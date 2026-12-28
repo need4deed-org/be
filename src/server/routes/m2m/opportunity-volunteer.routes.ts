@@ -63,7 +63,7 @@ function emailCommunicationDetails(
 ) {
   return {
     ...(sender && isStaffRole(sender.role) && { userId: sender.id }),
-    note: emailNote?.trim() || null,
+    note: emailNote ?? null,
   };
 }
 
@@ -266,7 +266,7 @@ async function deliverMatchEmail(
     "The status was saved, but the email with your note was not sent";
   let outcome: MatchEmailOutcome;
   try {
-    outcome = await send(emailNote);
+    outcome = await send(emailNote.trim());
   } catch (err) {
     logger.error(`${label} with a note failed (ov ${id}): ${errorName(err)}`);
     throw new EmailNotSentError(
