@@ -11,6 +11,7 @@ import { BadRequestError, NotFoundError } from "../../../config";
 import { dataSource } from "../../../data/data-source";
 import FieldTranslation from "../../../data/entity/field_translation.entity";
 import District from "../../../data/entity/location/district.entity";
+import DealLanguage from "../../../data/entity/m2m/deal-language";
 import Option from "../../../data/entity/option.entity";
 import Language from "../../../data/entity/profile/language.entity";
 import { getRepository } from "../../../data/utils";
@@ -220,14 +221,29 @@ export async function updateOptionList<
         return true;
       });
 
+      const currentLanguages = currentList as unknown as Pick<
+        DealLanguage,
+        "languageId" | "purpose" | "proficiency"
+      >[];
+      const currentProficiency = (item: L) => {
+        const sameLanguage = currentLanguages.filter(
+          (row) => row.languageId === Number(item.id) && row.proficiency,
+        );
+        return (
+          sameLanguage.find((row) => row.purpose === purposeOf(item)) ??
+          sameLanguage[0]
+        )?.proficiency;
+      };
+
       const newList = uniqueList.map((item) => {
         const newItem = new m2mEntity({
           [hostId]: hostIdValue,
           [listItemId]: item.id,
           ...(listName === "language"
             ? {
-                proficiency: (item as unknown as { proficiency: string })
-                  .proficiency,
+                proficiency:
+                  (item as unknown as Partial<Pick<ApiLanguage, "proficiency">>)
+                    .proficiency ?? currentProficiency(item),
                 purpose: purposeOf(item),
               }
             : {}),
