@@ -1,10 +1,11 @@
 import { LanguageMatch, QueryParamsKeys } from "need4deed-sdk";
-import { ArrayOverlap, FindOptionsWhere, In, Raw } from "typeorm";
+import { ArrayOverlap, FindOptionsWhere, Raw } from "typeorm";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { QuerystringVolunteerFiltering } from "../../types";
 import { CallerVisibility } from "../pii/visible-persons";
 import { isSelfOnlyRole } from "../pii/volunteer-visibility";
 import { normalizeStringArrayInput } from "./common";
+import { dealHasAnyOption, dealOptionIds } from "./deal-option-where";
 import { dealIdIn } from "./get-availability-deal-ids";
 import { andIntoWhere } from "./merge-into-where";
 import { platformPoolSql } from "./platform-pool";
@@ -120,46 +121,7 @@ export function getVolunteerWhere(
 export function getVolunteerFilterWhere(
   filter: QuerystringVolunteerFiltering["filter"],
 ): FindOptionsWhere<Volunteer> {
-  const dealFilter: Record<string, unknown> = {};
-  const matchesAllLanguages =
-    filter?.[QueryParamsKeys.LANGUAGE_MATCH] === LanguageMatch.ALL;
-  const languages = [filter?.language ?? []].flat().filter(Boolean);
-  const languageIds = matchesAllLanguages
-    ? [...new Set(languages.map(Number))]
-    : [];
-  if (languages.length && !matchesAllLanguages) {
-    dealFilter.dealLanguage = { language: { id: In(languages) } };
-  }
-  if (filter?.activity) {
-    dealFilter.dealActivity = {
-      activity: { id: normalizeStringArrayInput(filter.activity) },
-    };
-  }
-  if (filter?.skill) {
-    dealFilter.dealSkill = {
-      skill: { id: normalizeStringArrayInput(filter.skill) },
-    };
-  }
-  if (filter?.district) {
-    dealFilter.dealDistrict = {
-      district: { id: normalizeStringArrayInput(filter.district) },
-    };
-  }
-
-  return {
-    ...(languageIds.length
-      ? {
-          dealId: Raw(
-            (column) =>
-              // TypeORM expands ${column} only when a space, "=", ")" or "," follows
-              `(SELECT COUNT(DISTINCT dl.language_id) FROM deal_language dl WHERE dl.language_id = ANY(:selectedLanguageIds) AND dl.deal_id = ${column} ) = :selectedLanguageCount`,
-            {
-              selectedLanguageIds: languageIds,
-              selectedLanguageCount: languageIds.length,
-            },
-          ),
-        }
-      : {}),
+  const where = {
     ...(filter?.type
       ? {
           statusTypes: ArrayOverlap(toVolunteerTypes([filter.type].flat())),
@@ -171,6 +133,34 @@ export function getVolunteerFilterWhere(
     ...(filter?.match
       ? { statusMatch: normalizeStringArrayInput(filter.match) }
       : {}),
-    ...(Object.keys(dealFilter).length ? { deal: dealFilter } : {}),
   } as FindOptionsWhere<Volunteer>;
+
+  const languages = dealOptionIds(filter?.language);
+  if (filter?.[QueryParamsKeys.LANGUAGE_MATCH] === LanguageMatch.ALL) {
+    const languageIds = [...new Set(languages.map(Number))];
+    if (languageIds.length) {
+      andIntoWhere(
+        where,
+        "dealId",
+        Raw(
+          (column) =>
+            // TypeORM expands ${column} only when a space, "=", ")" or "," follows
+            `(SELECT COUNT(DISTINCT dl.language_id) FROM deal_language dl WHERE dl.language_id = ANY(:selectedLanguageIds) AND dl.deal_id = ${column} ) = :selectedLanguageCount`,
+          {
+            selectedLanguageIds: languageIds,
+            selectedLanguageCount: languageIds.length,
+          },
+        ),
+      );
+    }
+  } else if (languages.length) {
+    andIntoWhere(where, "dealId", dealHasAnyOption("language", languages));
+  }
+  for (const option of ["activity", "skill", "district"] as const) {
+    const ids = dealOptionIds(filter?.[option]);
+    if (ids.length) {
+      andIntoWhere(where, "dealId", dealHasAnyOption(option, ids));
+    }
+  }
+  return where;
 }

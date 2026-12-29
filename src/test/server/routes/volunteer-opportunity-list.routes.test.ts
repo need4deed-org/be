@@ -13,12 +13,14 @@ import DealDistrict from "../../../data/entity/m2m/deal-district";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import Person from "../../../data/entity/person.entity";
 import Activity from "../../../data/entity/profile/activity.entity";
+import Skill from "../../../data/entity/profile/skill.entity";
 import User from "../../../data/entity/user.entity";
 import { DealType } from "../../../data/types";
 import { getRepository, hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
 import { randomNumericSuffix } from "../../random";
 import { firstSeeded } from "../../seeded";
+import { captureSql, maxToManyJoins } from "../../sql-capture";
 
 const PASSWORD = "test_password";
 
@@ -33,13 +35,18 @@ describe("GET /volunteer/opportunity activities and location", () => {
   let personId: number;
   let cookie: string;
 
-  const listed = async (query = "") => {
+  const list = async (query = "") => {
     const res = await fastify.inject({
       method: "GET",
       url: `/volunteer/opportunity?limit=100&type=${OpportunityType.REGULAR}&status=${OpportunityStatusType.SEARCHING}&search=${encodeURIComponent(title)}${query}`,
       cookies: { [accessCookieName]: cookie },
     });
     expect(res.statusCode, res.body).toBe(200);
+    return res;
+  };
+
+  const listed = async (query = "") => {
+    const res = await list(query);
     const row = res
       .json()
       .data.find((row: { id: number }) => row.id === opportunityId);
@@ -147,5 +154,27 @@ describe("GET /volunteer/opportunity activities and location", () => {
 
     expect(ids(row.activities)).toEqual(activityIds);
     expect(ids(row.location)).toEqual(districtIds);
+  });
+
+  it("filters by deal activity and district with EXISTS, joining at most one to-many list per query", async () => {
+    let row!: { id: number };
+    const queries = await captureSql(async () => {
+      row = await listed(
+        `&activity=${activityIds[0]}&district=${districtIds[1]}`,
+      );
+    });
+
+    expect(row.id).toBe(opportunityId);
+    expect(queries.join("\n")).toContain("FROM deal_activity j");
+    expect(maxToManyJoins(queries)).toBeLessThanOrEqual(1);
+  });
+
+  it("drops the opportunity when its deal lacks the filtered skill", async () => {
+    const skill = await firstSeeded(getRepository(dataSource, Skill));
+    const res = await list(`&activity=${activityIds[0]}&skill=${skill.id}`);
+
+    expect(res.json().data.map((row: { id: number }) => row.id)).not.toContain(
+      opportunityId,
+    );
   });
 });

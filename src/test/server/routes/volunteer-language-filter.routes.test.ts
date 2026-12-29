@@ -14,10 +14,15 @@ import Deal from "../../../data/entity/deal.entity";
 import Address from "../../../data/entity/location/address.entity";
 import District from "../../../data/entity/location/district.entity";
 import Postcode from "../../../data/entity/location/postcode.entity";
+import DealActivity from "../../../data/entity/m2m/deal-activity";
+import DealDistrict from "../../../data/entity/m2m/deal-district";
 import DealLanguage from "../../../data/entity/m2m/deal-language";
+import DealSkill from "../../../data/entity/m2m/deal-skill";
 import DealTimeslot from "../../../data/entity/m2m/deal-timeslot";
 import DistrictPostcode from "../../../data/entity/m2m/district-postcode";
 import Person from "../../../data/entity/person.entity";
+import Activity from "../../../data/entity/profile/activity.entity";
+import Skill from "../../../data/entity/profile/skill.entity";
 import Timeslot from "../../../data/entity/time/timeslot.entity";
 import User from "../../../data/entity/user.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
@@ -26,6 +31,7 @@ import { getRepository, hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
 import { randomNumericSuffix } from "../../random";
 import { firstSeeded } from "../../seeded";
+import { captureSql, maxToManyJoins } from "../../sql-capture";
 
 const PASSWORD = "test_password";
 type Key = "both" | "germanOnly" | "englishOnly" | "none";
@@ -41,6 +47,8 @@ describe("GET /volunteer language match", () => {
   let mapPostcode: Postcode;
   let mapDistrictPostcode: DistrictPostcode;
   let mapAddress: Address;
+  let activityId: number;
+  let skillId: number;
   const suffix = randomNumericSuffix();
   const search = `LanguageMatch${suffix}`;
   const volunteers = {} as Record<Key, Volunteer>;
@@ -99,6 +107,9 @@ describe("GET /volunteer language match", () => {
       new Address({ postcodeId: mapPostcode.id }),
     );
 
+    activityId = (await firstSeeded(getRepository(dataSource, Activity))).id;
+    skillId = (await firstSeeded(getRepository(dataSource, Skill))).id;
+
     const languages: Record<Key, number[]> = {
       both: [germanId, englishId, frenchId],
       germanOnly: [germanId, germanId],
@@ -118,6 +129,17 @@ describe("GET /volunteer language match", () => {
         new Deal({ type: DealType.VOLUNTEER, postcodeId: postcode.id }),
       );
       deals.push(deal);
+      if (key === "both") {
+        await getRepository(dataSource, DealActivity).save(
+          new DealActivity({ dealId: deal.id, activityId }),
+        );
+        await getRepository(dataSource, DealSkill).save(
+          new DealSkill({ dealId: deal.id, skillId }),
+        );
+        await getRepository(dataSource, DealDistrict).save(
+          new DealDistrict({ dealId: deal.id, districtId: district.id }),
+        );
+      }
       if (key === "both" || key === "germanOnly") {
         await getRepository(dataSource, DealTimeslot).save(
           new DealTimeslot({ dealId: deal.id, timeslotId: mondaySlot.id }),
@@ -263,6 +285,17 @@ describe("GET /volunteer language match", () => {
     const query = `${language(germanId, englishId)}&${mode(LanguageMatch.ALL)}`;
     await expectMatches(`${query}&filter[availability]=days~Monday`, ["both"]);
     await expectMatches(`${query}&filter[availability]=days~Tuesday`, []);
+  });
+
+  it("filters by deal options with EXISTS, joining at most one to-many list per query", async () => {
+    const options = `filter[activity]=${activityId}&filter[skill][]=${skillId}&filter[district]=${district.id}`;
+    const queries = await captureSql(() =>
+      expectMatches(`${language(germanId, englishId)}&${options}`, ["both"]),
+    );
+    expect(queries.join("\n")).toContain("FROM deal_skill j");
+    expect(maxToManyJoins(queries)).toBeLessThanOrEqual(1);
+    await expectMatches(`${language(frenchId)}&${options}`, ["both"]);
+    await expectMatches(`filter[skill]=${skillId}&filter[engagement]=new`, []);
   });
 
   it("returns every language in table mode, even those not selected", async () => {
