@@ -1,16 +1,34 @@
 name: build-bootstrap
 
 on:
-  push:
-    branches: [develop]
-    paths:
-      - data-bootstrap/**
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit SHA of be to build
+        type: string
+        default: develop
+      tag:
+        description: Image tag to push (latest is written only by infra release-prod)
+        type: choice
+        options: [staging-next]
+        default: staging-next
   workflow_call:
+    inputs:
+      ref:
+        description: Branch, tag or commit SHA of be to build
+        type: string
+        default: develop
+      tag:
+        description: Image tag to push (latest for prod releases, staging-next for deploy-aits)
+        type: string
+        default: latest
     outputs:
       digest:
         description: Digest of the pushed bootstrap image
         value: ${{ jobs.build.outputs.digest }}
+      sha:
+        description: be commit the image was built from
+        value: ${{ jobs.build.outputs.sha }}
 
 jobs:
   build:
@@ -20,15 +38,16 @@ jobs:
       packages: write
     outputs:
       digest: ${{ steps.build.outputs.digest }}
+      sha: ${{ steps.sha.outputs.sha }}
     steps:
-      # Explicit repository+ref: a reusable workflow called cross-repo
-      # (infra's release-prod.yaml does) checks out the CALLER's repo by
-      # default, not this one - without this, docker/build-push-action
-      # can't find data-bootstrap/ at all.
+      # Cross-repo callers (infra release-prod) would otherwise check out their own repo.
       - uses: actions/checkout@v4
         with:
           repository: need4deed-org/be
-          ref: develop
+          ref: ${{ inputs.ref || 'develop' }}
+
+      - id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -44,4 +63,6 @@ jobs:
           context: .
           file: data-bootstrap/Dockerfile
           push: true
-          tags: ghcr.io/need4deed-org/bootstrap:latest
+          tags: ghcr.io/need4deed-org/bootstrap:${{ inputs.tag || 'latest' }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.sha.outputs.sha }}
