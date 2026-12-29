@@ -1,5 +1,6 @@
 import { FastifyInstance, FastifyPluginOptions, FastifyRequest } from "fastify";
 import {
+  AgentMembershipStatus,
   ApiVolunteerGet,
   ApiVolunteerGetList,
   Lang,
@@ -80,6 +81,7 @@ import {
 import { resolveCommentReadScope } from "../../utils/data/comment-read-scope";
 import { deleteVolunteerNotes } from "../../utils/data/delete-volunteer-notes";
 import { engagementChangeDetail } from "../../utils/data/engagement-change-detail";
+import { getActiveAgentMemberships } from "../../utils/data/get-agent-memberships";
 import { assertVolunteerNotErased } from "../../utils/data/is-volunteer-deactivated";
 import { getNeed4deedAgentId } from "../../utils/data/need4deed-agent";
 import { findVolunteerIdsActiveFromOnetimer } from "../../utils/data/onetimer-active-period";
@@ -417,6 +419,11 @@ export default async function volunteerRoutes(
       if (!isStaffRole(role) && !canManageAsAgent && !isSelf) {
         throw new UnauthorizedError();
       }
+      const callerMembershipIds = canManageAsAgent
+        ? (await getActiveAgentMemberships(request.authUser!.personId!)).map(
+            (membership) => membership.id,
+          )
+        : [];
       await assertVolunteerNotErased(volunteerRepository.manager, id);
       const { leadFromChanges } = request.body;
       if (leadFromChanges?.length && !isStaffRole(role)) {
@@ -569,29 +576,22 @@ export default async function volunteerRoutes(
           ),
         });
       }
-      let hasContactChange = false;
-      if (personData) {
-        hasContactChange ||= Object.entries(personData).some(
-          ([key, value]) =>
-            key !== "id" && ownPerson?.[key as keyof Person] !== value,
-        );
-      }
-      if (addressData) {
-        hasContactChange ||=
-          Object.entries(addressData).some(
+      const hasContactChange = (
+        person: Person | null,
+        address: Address | null,
+      ) =>
+        (personData !== undefined &&
+          Object.entries(personData).some(
             ([key, value]) =>
-              key !== "id" &&
-              ownPerson?.address?.[key as keyof Address] !== value,
+              key !== "id" && person?.[key as keyof Person] !== value,
+          )) ||
+        (addressData !== undefined &&
+          (Object.entries(addressData).some(
+            ([key, value]) =>
+              key !== "id" && address?.[key as keyof Address] !== value,
           ) ||
-          (resolvedPostcode !== undefined &&
-            resolvedPostcode.id !== ownPerson?.address?.postcodeId);
-      }
-      if (hasContactChange) {
-        auditLogEntries.push({
-          type: "contact_details_changed",
-          detail: "Contact details updated.",
-        });
-      }
+            (resolvedPostcode !== undefined &&
+              resolvedPostcode.id !== address?.postcodeId)));
 
       const applyProfilePatch = async (manager: EntityManager) => {
         // a concurrent DELETE erases the person's PII; patching after it would write it back
@@ -636,11 +636,29 @@ export default async function volunteerRoutes(
           if (isInactive(ownerAgent)) {
             throw new UnauthorizedError("This NGO is inactive.");
           }
-          resetCallerMask(request);
-          const access = await resolveAgentVolunteerAccess(request, id, locked);
-          if (!access.canManageVolunteer) {
+          const lockedMemberships: { id: number }[] = await manager.query(
+            `SELECT "id" FROM "public"."agent_person" WHERE "person_id" = $1 AND "status" = $2 ORDER BY "id" FOR SHARE`,
+            [request.authUser!.personId, AgentMembershipStatus.ACTIVE],
+          );
+          const stillMember = new Set(
+            lockedMemberships.map((membership) => Number(membership.id)),
+          );
+          if (
+            !callerMembershipIds.every((membershipId) =>
+              stillMember.has(membershipId),
+            )
+          ) {
             throw new UnauthorizedError();
           }
+        }
+        const lockedAddress = lockedPerson?.addressId
+          ? await manager.findOneBy(Address, { id: lockedPerson.addressId })
+          : null;
+        if (hasContactChange(lockedPerson, lockedAddress)) {
+          auditLogEntries.push({
+            type: "contact_details_changed",
+            detail: "Contact details updated.",
+          });
         }
         const snapshotBefore = isSelf ? await takeSnapshot(manager) : null;
         if (leadFromChanges?.length) {
