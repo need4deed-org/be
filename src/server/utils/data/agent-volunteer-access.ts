@@ -1,6 +1,7 @@
 import { FastifyRequest } from "fastify";
 import {
   AgentEngagementStatusType,
+  AgentMembershipStatus,
   OpportunityVolunteerStatusType,
   UserRole,
 } from "need4deed-sdk";
@@ -304,16 +305,39 @@ export async function hasActivePastMatch(
 export async function lockCallerAgentAccess(
   manager: EntityManager,
   personId: number,
-): Promise<void> {
+  ownerAgentId: number | null,
+): Promise<Pick<Agent, "id" | "engagementStatus"> | null> {
   await manager.query(
-    `SELECT ap."id" FROM "public"."agent_person" ap
-       JOIN "public"."agent" a ON a."id" = ap."agent_id"
-      WHERE ap."person_id" = $1
-      FOR SHARE OF ap, a`,
+    `SELECT vg.id ${CALLER_GROUP_MEMBERSHIPS_SQL} ORDER BY vg.id FOR SHARE OF vg`,
     [personId],
   );
+  const memberAgentIds: number[] = (
+    await manager.query(
+      `SELECT DISTINCT "agent_id" FROM "public"."agent_person" WHERE "person_id" = $1 AND "status" = $2`,
+      [personId, AgentMembershipStatus.ACTIVE],
+    )
+  ).map((row: { agent_id: number }) => Number(row.agent_id));
+  const agentIds = [
+    ...new Set([
+      ...memberAgentIds,
+      ...(ownerAgentId === null ? [] : [ownerAgentId]),
+    ]),
+  ];
+  const agents: { id: number; engagement_status: string }[] = agentIds.length
+    ? await manager.query(
+        `SELECT "id", "engagement_status" FROM "public"."agent" WHERE "id" = ANY($1) ORDER BY "id" FOR SHARE`,
+        [agentIds],
+      )
+    : [];
   await manager.query(
-    `SELECT vg.id ${CALLER_GROUP_MEMBERSHIPS_SQL} FOR SHARE OF vg`,
-    [personId],
+    `SELECT "id" FROM "public"."agent_person" WHERE "person_id" = $1 AND "status" = $2 ORDER BY "id" FOR SHARE`,
+    [personId, AgentMembershipStatus.ACTIVE],
   );
+  const owner = agents.find((agent) => Number(agent.id) === ownerAgentId);
+  return owner
+    ? {
+        id: Number(owner.id),
+        engagementStatus: owner.engagement_status as Agent["engagementStatus"],
+      }
+    : null;
 }

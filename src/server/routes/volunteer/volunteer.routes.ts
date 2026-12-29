@@ -24,7 +24,6 @@ import DealDistrict from "../../../data/entity/m2m/deal-district";
 import DealLanguage from "../../../data/entity/m2m/deal-language";
 import DealSkill from "../../../data/entity/m2m/deal-skill";
 import DealTimeslot from "../../../data/entity/m2m/deal-timeslot";
-import Agent from "../../../data/entity/opportunity/agent.entity";
 import Person from "../../../data/entity/person.entity";
 import VolunteerAuditLog from "../../../data/entity/volunteer/volunteer-audit-log.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
@@ -588,18 +587,14 @@ export default async function volunteerRoutes(
               resolvedPostcode.id !== address?.postcodeId)));
 
       const applyProfilePatch = async (manager: EntityManager) => {
-        // agent/group rows before the volunteer row: the agent and group delete paths lock in that order
-        let ownerAgent: Agent | null = null;
-        if (canManageAsAgent) {
-          await lockCallerAgentAccess(manager, request.authUser!.personId!);
-          if (volunteer.ownerAgentId !== null) {
-            ownerAgent = await manager.findOne(Agent, {
-              select: { id: true, engagementStatus: true },
-              where: { id: volunteer.ownerAgentId },
-              lock: { mode: "pessimistic_read" },
-            });
-          }
-        }
+        // groups, agents, memberships, then the volunteer: the order the group and agent delete paths lock in
+        const ownerAgent = canManageAsAgent
+          ? await lockCallerAgentAccess(
+              manager,
+              request.authUser!.personId!,
+              volunteer.ownerAgentId,
+            )
+          : null;
         // a concurrent DELETE erases the person's PII; patching after it would write it back
         const locked = await manager.findOne(Volunteer, {
           select: {
@@ -676,7 +671,7 @@ export default async function volunteerRoutes(
             return null;
           }
         };
-        const snapshotBefore = isSelf ? await savepointSnapshot() : null;
+        const snapshotBefore = isSelf ? await savepointSnapshot() : undefined;
         if (leadFromChanges?.length) {
           await changeVolunteerLeadFrom(
             id,
@@ -839,12 +834,15 @@ export default async function volunteerRoutes(
             ),
           );
         }
-        if (snapshotBefore === null) {
+        if (snapshotBefore === undefined) {
           return null;
         }
         const snapshotAfter = await savepointSnapshot();
         return {
-          changed: snapshotAfter !== null && snapshotAfter !== snapshotBefore,
+          changed:
+            snapshotBefore === null ||
+            snapshotAfter === null ||
+            snapshotAfter !== snapshotBefore,
           person: lockedPerson,
         };
       };
