@@ -272,11 +272,6 @@ export function formatScheduleLocalized(
   };
 }
 
-export const RESIDENTS_LANGUAGE_PURPOSES: readonly LangPurpose[] = [
-  LangPurpose.RECIPIENT,
-  LangPurpose.TRANSLATION,
-];
-
 export const dealLanguageKey = (
   languageId: number | string | undefined,
   purpose: LangPurpose | null | undefined,

@@ -149,6 +149,15 @@ describe("parseOpportunity", () => {
     });
   });
 
+  it("clears the main languages when languagesMain is sent empty", () => {
+    const result = parseOpportunity({ languagesMain: [] });
+
+    expect(result.languages).toEqual({
+      purposes: [LangPurpose.GENERAL],
+      items: [],
+    });
+  });
+
   it("leaves languages alone when refugeeLanguage is sent empty", () => {
     const result = parseOpportunity({
       accompanyingDetails: { refugeeLanguage: [] },

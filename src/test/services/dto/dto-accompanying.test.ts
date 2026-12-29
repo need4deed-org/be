@@ -1,4 +1,4 @@
-import { LangPurpose, TranslatedIntoType } from "need4deed-sdk";
+import { TranslatedIntoType } from "need4deed-sdk";
 import { describe, expect, it } from "vitest";
 import Postcode from "../../../data/entity/location/postcode.entity";
 import DealLanguage from "../../../data/entity/m2m/deal-language";
@@ -16,13 +16,9 @@ const buildAccompanying = (overrides: Partial<Accompanying> = {}) =>
     ...overrides,
   });
 
-const buildDealLanguage = (
-  languageId: number,
-  purpose: LangPurpose = LangPurpose.TRANSLATION,
-) =>
+const buildDealLanguage = (languageId: number) =>
   new DealLanguage({
     language: { id: languageId } as DealLanguage["language"],
-    purpose,
   });
 
 describe("dtoOpportunityAccompanying", () => {
@@ -56,16 +52,6 @@ describe("dtoOpportunityAccompanying", () => {
       buildDealLanguage(7),
       null as unknown as DealLanguage,
       buildDealLanguage(9),
-    ]);
-
-    expect(result.refugeeLanguage).toEqual([{ id: 7 }, { id: 9 }]);
-  });
-
-  it("maps refugeeLanguage only from residents' languages, not the main ones", () => {
-    const result = dtoOpportunityAccompanying(buildAccompanying(), TEST_DATE, [
-      buildDealLanguage(1, LangPurpose.GENERAL),
-      buildDealLanguage(7, LangPurpose.RECIPIENT),
-      buildDealLanguage(9, LangPurpose.TRANSLATION),
     ]);
 
     expect(result.refugeeLanguage).toEqual([{ id: 7 }, { id: 9 }]);

@@ -13,7 +13,7 @@ import Language from "../../data/entity/profile/language.entity";
 import { DataId } from "../../server/types";
 import { getEmptyPropsNull } from "../../server/utils/common";
 import { assertMaxTextLength, getDateObj } from "../utils";
-import { dealLanguageKey, RESIDENTS_LANGUAGE_PURPOSES } from "./utils";
+import { dealLanguageKey } from "./utils";
 
 type LanguagePatchItem = { id: number | string; purpose: LangPurpose };
 export type LanguagePatch = {
@@ -122,6 +122,11 @@ export function parseOpportunity(body: ApiOpportunityPatch) {
     languages: parseLanguagePatch(body),
   };
 }
+
+const RESIDENTS_LANGUAGE_PURPOSES = [
+  LangPurpose.RECIPIENT,
+  LangPurpose.TRANSLATION,
+];
 
 function parseLanguagePatch(body: ApiOpportunityPatch): LanguagePatch | null {
   const { languagesMain, languagesResidents } = body;
