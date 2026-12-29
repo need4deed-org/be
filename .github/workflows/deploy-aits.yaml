@@ -80,15 +80,23 @@ jobs:
           username: ubuntu
           key: ${{ secrets.AITS_SSH_KEY }}
           envs: BE_IMAGE,BOOTSTRAP_IMAGE
-          # 220s: startupProbe ceiling (~180s) plus one readiness check.
+          # 300s: dev's startupProbe ceiling; the bootstrap pull and run come on top of a ~160s be cold start.
+          # Undo only a revision this run created, and it can't undo migrations bootstrap already ran.
           script: |
             set -euo pipefail
             for ref in "$BE_IMAGE" "$BOOTSTRAP_IMAGE"; do
               case "$ref" in *@sha256:*) ;; *) echo "bad image ref: $ref"; exit 1 ;; esac
             done
+            generation() { kubectl get deployment/be -n n4d-dev -o jsonpath='{.metadata.generation}'; }
+            before=$(generation)
             kubectl set image deployment/be be="$BE_IMAGE" bootstrap="$BOOTSTRAP_IMAGE" -n n4d-dev
-            kubectl rollout status deployment/be -n n4d-dev --timeout=220s \
-              || { kubectl rollout undo deployment/be -n n4d-dev; exit 1; }
+            after=$(generation)
+            if ! kubectl rollout status deployment/be -n n4d-dev --timeout=300s; then
+              if [ "$before" != "$after" ]; then
+                kubectl rollout undo deployment/be -n n4d-dev
+              fi
+              exit 1
+            fi
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
