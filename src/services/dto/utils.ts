@@ -399,14 +399,19 @@ export const RESIDENTS_LANGUAGE_PURPOSES: readonly LangPurpose[] = [
 export function residentsLanguages(
   dealLanguage: DealLanguage[],
 ): DealLanguage[] {
-  const byLanguage = new Map<number, DealLanguage>();
-  for (const dl of dealLanguage) {
-    if (dl && RESIDENTS_LANGUAGE_PURPOSES.includes(dl.purpose)) {
-      const languageId = dl.language?.id ?? dl.languageId;
-      if (!byLanguage.has(languageId)) {
-        byLanguage.set(languageId, dl);
-      }
+  const seen = new Set<number>();
+  return dealLanguage.filter((dl) => {
+    if (!dl || !RESIDENTS_LANGUAGE_PURPOSES.includes(dl.purpose)) {
+      return false;
     }
-  }
-  return [...byLanguage.values()];
+    const languageId = dl.language?.id ?? dl.languageId;
+    if (languageId === undefined) {
+      return true;
+    }
+    if (seen.has(languageId)) {
+      return false;
+    }
+    seen.add(languageId);
+    return true;
+  });
 }
