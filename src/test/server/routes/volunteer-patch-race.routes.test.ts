@@ -122,27 +122,7 @@ describe("PATCH /volunteer/:id racing other writes", () => {
     fastify = await createServer();
     await fastify.ready();
 
-    const coordinatorPerson = await fastify.db.personRepository.save(
-      new Person({ firstName: "Coordinator", lastName: `Reread${suffix}` }),
-    );
-    personIds.push(coordinatorPerson.id);
-
-    const email = `volunteer-reread-${suffix}@test.need4deed.org`;
-    await fastify.db.userRepository.save(
-      new User({
-        email,
-        password: await hashPassword(PASSWORD),
-        role: UserRole.COORDINATOR,
-        isActive: true,
-        personId: coordinatorPerson.id,
-      }),
-    );
-    const res = await fastify.inject({
-      method: "POST",
-      url: "/auth/login",
-      payload: { email, password: PASSWORD },
-    });
-    cookie = res.cookies.find((c) => c.name === accessCookieName)!.value;
+    cookie = (await login("Coordinator", UserRole.COORDINATOR)).cookie;
   });
 
   afterAll(async () => {
@@ -311,7 +291,10 @@ describe("PATCH /volunteer/:id racing other writes", () => {
       async (manager) => {
         await lockVolunteer(manager, volunteer.id);
         const address = await manager.save(
-          new Address({ street: "Concurrent 1", postcodeId: postcode.id }),
+          new Address({
+            street: `Concurrent ${suffix}`,
+            postcodeId: postcode.id,
+          }),
         );
         concurrentAddressId = address.id;
         addressIds.push(address.id);
@@ -327,7 +310,10 @@ describe("PATCH /volunteer/:id racing other writes", () => {
             id: volunteer.personId,
             firstName: "Addressed",
             email: `reread-addressed-${suffix}@test.need4deed.org`,
-            address: { street: "Patched 2", postcode: { id: postcode.id } },
+            address: {
+              street: `Patched ${suffix}`,
+              postcode: { id: postcode.id },
+            },
           },
         }),
     );
@@ -338,25 +324,27 @@ describe("PATCH /volunteer/:id racing other writes", () => {
     });
     expect(person.addressId).toBe(concurrentAddressId);
     expect(
-      await dataSource.getRepository(Address).existsBy({ street: "Patched 2" }),
+      await dataSource
+        .getRepository(Address)
+        .existsBy({ street: `Patched ${suffix}`, postcodeId: postcode.id }),
     ).toBe(false);
   }, 20000);
 
-  it("refuses an NGO member's patch when the owner NGO was deactivated between the first read and the lock", async () => {
+  async function ngoMemberAndVolunteer(name: string) {
     const ngo = await fastify.db.agentRepository.save(
       new Agent({
-        title: `Reread NGO ${suffix}`,
+        title: `Reread NGO ${name} ${suffix}`,
         engagementStatus: AgentEngagementStatusType.ACTIVE,
       }),
     );
     agentIds.push(ngo.id);
-    const volunteer = await makeVolunteer("NgoOwned");
+    const volunteer = await makeVolunteer(name);
     await fastify.db.volunteerRepository.update(
       { id: volunteer.id },
       { ownerAgentId: ngo.id },
     );
-    const member = await login("Member", UserRole.AGENT);
-    await fastify.db.agentPersonRepository.save(
+    const member = await login(`${name}Member`, UserRole.AGENT);
+    const membership = await fastify.db.agentPersonRepository.save(
       new AgentPerson({
         agentId: ngo.id,
         personId: member.personId,
@@ -364,6 +352,11 @@ describe("PATCH /volunteer/:id racing other writes", () => {
         status: AgentMembershipStatus.ACTIVE,
       }),
     );
+    return { ngo, volunteer, member, membership };
+  }
+
+  it("refuses an NGO member's patch when the owner NGO was deactivated between the first read and the lock", async () => {
+    const { ngo, volunteer, member } = await ngoMemberAndVolunteer("NgoOwned");
 
     const res = await raceWith(
       async (manager) => {
@@ -442,4 +435,28 @@ describe("PATCH /volunteer/:id racing other writes", () => {
       arrival.mockRestore();
     }
   });
+
+  it("refuses an NGO member's patch when their membership ended between the first read and the lock", async () => {
+    const { volunteer, member, membership } =
+      await ngoMemberAndVolunteer("Unmembered");
+
+    const res = await raceWith(
+      async (manager) => {
+        await lockVolunteer(manager, volunteer.id);
+        await manager.delete(AgentPerson, { id: membership.id });
+      },
+      () =>
+        patch(
+          volunteer.id,
+          { statusTypes: [OpportunityType.EVENTS] },
+          member.cookie,
+        ),
+    );
+
+    expect(res.statusCode, res.body).toBe(403);
+    const saved = await fastify.db.volunteerRepository.findOneByOrFail({
+      id: volunteer.id,
+    });
+    expect(saved.statusTypes).not.toEqual([OpportunityType.EVENTS]);
+  }, 20000);
 });

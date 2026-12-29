@@ -636,6 +636,11 @@ export default async function volunteerRoutes(
           if (isInactive(ownerAgent)) {
             throw new UnauthorizedError("This NGO is inactive.");
           }
+          resetCallerMask(request);
+          const access = await resolveAgentVolunteerAccess(request, id, locked);
+          if (!access.canManageVolunteer) {
+            throw new UnauthorizedError();
+          }
         }
         const snapshotBefore = isSelf ? await takeSnapshot(manager) : null;
         if (leadFromChanges?.length) {
@@ -800,12 +805,22 @@ export default async function volunteerRoutes(
             ),
           );
         }
-        return snapshotBefore === null
-          ? null
-          : {
-              changed: snapshotBefore !== (await takeSnapshot(manager)),
-              person: lockedPerson,
-            };
+        if (snapshotBefore === null) {
+          return null;
+        }
+        try {
+          return {
+            changed:
+              snapshotBefore !==
+              (await manager.transaction((savepoint) =>
+                takeSnapshot(savepoint),
+              )),
+            person: lockedPerson,
+          };
+        } catch (error) {
+          logger.error(`Self-edit snapshot failed: ${error}`);
+          return { changed: false, person: lockedPerson };
+        }
       };
 
       const selfEdit = await dataSource.transaction(applyProfilePatch);
