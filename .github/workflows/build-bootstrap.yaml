@@ -8,9 +8,9 @@ on:
         type: string
         default: develop
       tag:
-        description: Image tag to push
+        description: Image tag to push (latest is written only by infra release-prod)
         type: choice
-        options: [staging-next, latest]
+        options: [staging-next]
         default: staging-next
   workflow_call:
     inputs:

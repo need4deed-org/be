@@ -68,8 +68,20 @@ jobs:
     needs: [build-be, build-bootstrap]
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       packages: write
     steps:
+      - name: A rerun must not roll staging back past a newer develop commit
+        if: fromJSON(github.run_attempt) > 1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          head=$(gh api "repos/${GITHUB_REPOSITORY}/commits/develop" --jq .sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::error::develop has moved on to $head; rerun deploy-aits for that commit instead."
+            exit 1
+          fi
+
       - name: Roll out the built images on AITS
         uses: appleboy/ssh-action@v1
         env:
