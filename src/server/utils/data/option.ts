@@ -16,7 +16,10 @@ import Option from "../../../data/entity/option.entity";
 import Language from "../../../data/entity/profile/language.entity";
 import { getRepository } from "../../../data/utils";
 import logger from "../../../logger";
-import { dealLanguageKey } from "../../../services/dto/utils";
+import {
+  dealLanguageKey,
+  RESIDENTS_LANGUAGE_PURPOSES,
+} from "../../../services/dto/utils";
 import {
   getTranslatedEntity,
   isTranslatedEntityType,
@@ -228,7 +231,7 @@ export async function updateOptionList<
       const currentProficiency = (item: L) => {
         const purposes =
           purposeOf(item) === LangPurpose.RECIPIENT
-            ? [LangPurpose.RECIPIENT, LangPurpose.TRANSLATION]
+            ? RESIDENTS_LANGUAGE_PURPOSES
             : [purposeOf(item)];
         const replaced = purposes
           .map((purpose) =>
@@ -238,7 +241,7 @@ export async function updateOptionList<
             ),
           )
           .find(Boolean);
-        return replaced ? replaced.proficiency : undefined;
+        return replaced?.proficiency ?? undefined;
       };
 
       const newList = uniqueList.map((item) => {

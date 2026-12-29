@@ -171,6 +171,18 @@ describe("PATCH /opportunity/:id languages", () => {
     );
   };
 
+  const expectedRows = (rows: [Language, LangPurpose, LangProficiency][]) =>
+    rows
+      .map(([language, purpose, proficiency]) => ({
+        language_id: language.id,
+        purpose,
+        proficiency,
+      }))
+      .sort(
+        (a, b) =>
+          a.purpose.localeCompare(b.purpose) || a.language_id - b.language_id,
+      );
+
   const getLanguages = (withProficiency = false) =>
     fastify.db.dealRepository.manager.query(
       `SELECT language_id, purpose${withProficiency ? ", proficiency" : ""} FROM "public"."deal_language" WHERE deal_id = $1 ORDER BY purpose::text, language_id`,
@@ -292,21 +304,11 @@ describe("PATCH /opportunity/:id languages", () => {
     expect(res.statusCode, res.body).toBe(204);
 
     expect(await getLanguages(true)).toEqual(
-      [
+      expectedRows([
         [german, LangPurpose.GENERAL, LangProficiency.FLUENT],
         [arabic, LangPurpose.RECIPIENT, LangProficiency.NATIVE],
         [english, LangPurpose.RECIPIENT, LangProficiency.BEGINNER],
-      ]
-        .map(([language, purpose, proficiency]) => ({
-          language_id: (language as Language).id,
-          purpose,
-          proficiency,
-        }))
-        .sort(
-          (a, b) =>
-            String(a.purpose).localeCompare(String(b.purpose)) ||
-            a.language_id - b.language_id,
-        ),
+      ]),
     );
   });
 
@@ -323,21 +325,11 @@ describe("PATCH /opportunity/:id languages", () => {
     expect(res.statusCode, res.body).toBe(204);
 
     expect(await getLanguages(true)).toEqual(
-      [
+      expectedRows([
         [german, LangPurpose.GENERAL, LangProficiency.FLUENT],
         [german, LangPurpose.RECIPIENT, LangProficiency.ADVANCED],
         [arabic, LangPurpose.RECIPIENT, LangProficiency.ADVANCED],
-      ]
-        .map(([language, purpose, proficiency]) => ({
-          language_id: (language as Language).id,
-          purpose,
-          proficiency,
-        }))
-        .sort(
-          (a, b) =>
-            String(a.purpose).localeCompare(String(b.purpose)) ||
-            a.language_id - b.language_id,
-        ),
+      ]),
     );
   });
 });
