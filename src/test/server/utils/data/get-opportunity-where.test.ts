@@ -15,15 +15,17 @@ import { QuerystringOpportunityFiltering } from "../../../../server/types";
 import { getOpportunityWhere } from "../../../../server/utils/data/get-opportunity-where";
 import { STAFF_ROLES } from "../../../../server/utils/data/is-staff-role";
 import { berlinDayBoundaries } from "../../../../services/jobs/berlin-dates";
+import { rawParameters, rawSql } from "../../../where-operators";
 
-// getOpportunityWhere only ever returns an array when filter.district is
-// set (be#1018) — every other test here passes no district, so this just
-// narrows the type back to the single-object shape for `.deal` access.
 function asSingle(
   where: FindOptionsWhere<Opportunity> | FindOptionsWhere<Opportunity>[],
 ): FindOptionsWhere<Opportunity> {
   return where as FindOptionsWhere<Opportunity>;
 }
+
+const dealIdParams = (
+  where: FindOptionsWhere<Opportunity> | FindOptionsWhere<Opportunity>[],
+) => rawParameters(asSingle(where).dealId);
 
 describe("getOpportunityWhere", () => {
   it("returns an empty object when neither filter nor appointment params are given", () => {
@@ -108,25 +110,21 @@ describe("getOpportunityWhere", () => {
         district: "2",
       } as never) as FindOptionsWhere<Opportunity>[];
       expect(where).toHaveLength(6);
-      expect(where.slice(0, 4)).toEqual([
-        { title: ILike("%x%"), districtId: "2" },
-        {
-          title: ILike("%x%"),
-          deal: { dealDistrict: { district: { id: "2" } } },
-        },
-        { info: ILike("%x%"), districtId: "2" },
-        {
-          info: ILike("%x%"),
-          deal: { dealDistrict: { district: { id: "2" } } },
-        },
-      ]);
+      expect(where[0]).toEqual({ title: ILike("%x%"), districtId: In([2]) });
+      expect(where[1].title).toEqual(ILike("%x%"));
+      expect(dealIdParams(where[1])).toEqual({ dealDistrictIds: [2] });
+      expect(where[2]).toEqual({ info: ILike("%x%"), districtId: In([2]) });
+      expect(dealIdParams(where[3])).toEqual({ dealDistrictIds: [2] });
     });
   });
 
-  it("applies filter.activity unchanged", () => {
-    expect(getOpportunityWhere({ activity: ["3"] } as never)).toEqual({
-      deal: { dealActivity: { activity: { id: In(["3"]) } } },
-    });
+  it("filters activity with an EXISTS on deal_activity instead of a join", () => {
+    const where = asSingle(getOpportunityWhere({ activity: ["3"] } as never));
+    expect(Object.keys(where)).toEqual(["dealId"]);
+    expect(rawSql(where.dealId, "Opportunity.deal_id")).toEqual([
+      "EXISTS (SELECT 1 FROM deal_activity j WHERE j.deal_id = Opportunity.deal_id AND j.activity_id = ANY(:dealActivityIds))",
+    ]);
+    expect(dealIdParams(where)).toEqual({ dealActivityIds: [3] });
   });
 
   it("filters district markers by agent and match status", () => {
@@ -254,18 +252,24 @@ describe("getOpportunityWhere", () => {
       skill: "4",
     });
 
-    expect(asSingle(where).deal).toEqual({
-      dealLanguage: { language: { id: "1" } },
-      dealActivity: { activity: { id: "3" } },
-      dealSkill: { skill: { id: "4" } },
+    expect(dealIdParams(where)).toEqual({
+      dealLanguageIds: [1],
+      dealActivityIds: [3],
+      dealSkillIds: [4],
     });
   });
 
-  // be#1018: deal.dealDistrict is an optional preference list that's empty
-  // for most opportunities, so filtering on it alone excluded ones that
-  // only had the reliable Opportunity.districtId set. The fix ORs both
-  // sources — which, living on different root relations, TypeORM can only
-  // express as an array of alternative FindOptionsWhere.
+  it("ANDs deal option filters with the availability deal ids", () => {
+    const where = getOpportunityWhere({ skill: "4" }, undefined, undefined, [
+      9,
+    ]);
+
+    expect(dealIdParams(where)).toEqual({
+      availabilityDealIds: [9],
+      dealSkillIds: [4],
+    });
+  });
+
   describe("district filter (be#1018)", () => {
     it("ORs Opportunity.districtId against deal.dealDistrict", () => {
       const where = getOpportunityWhere({
@@ -274,10 +278,14 @@ describe("getOpportunityWhere", () => {
         district: "2",
       });
 
-      expect(where).toEqual([
-        { districtId: "2" },
-        { deal: { dealDistrict: { district: { id: "2" } } } },
+      const branches = where as FindOptionsWhere<Opportunity>[];
+      expect(branches).toHaveLength(2);
+      expect(branches[0]).toEqual({ districtId: In([2]) });
+      expect(Object.keys(branches[1])).toEqual(["dealId"]);
+      expect(rawSql(branches[1].dealId, "o.deal_id")).toEqual([
+        "EXISTS (SELECT 1 FROM deal_district j WHERE j.deal_id = o.deal_id AND j.district_id = ANY(:dealDistrictIds))",
       ]);
+      expect(dealIdParams(branches[1])).toEqual({ dealDistrictIds: [2] });
     });
 
     it("ORs multiple district ids within each branch", () => {
@@ -287,10 +295,11 @@ describe("getOpportunityWhere", () => {
         district: ["2", "5"],
       } as unknown as QuerystringOpportunityFiltering["filter"]);
 
-      expect(where).toEqual([
-        { districtId: In(["2", "5"]) },
-        { deal: { dealDistrict: { district: { id: In(["2", "5"]) } } } },
-      ]);
+      const branches = where as FindOptionsWhere<Opportunity>[];
+      expect(branches[0]).toEqual({ districtId: In([2, 5]) });
+      expect(dealIdParams(branches[1])).toEqual({
+        dealDistrictIds: [2, 5],
+      });
     });
 
     it("carries every other filter identically onto both OR branches", () => {
@@ -304,20 +313,20 @@ describe("getOpportunityWhere", () => {
       });
 
       const otherDealConstraints = {
-        dealLanguage: { language: { id: "1" } },
-        dealActivity: { activity: { id: "3" } },
-        dealSkill: { skill: { id: "4" } },
+        dealLanguageIds: [1],
+        dealActivityIds: [3],
+        dealSkillIds: [4],
       };
+      const branches = where as FindOptionsWhere<Opportunity>[];
 
-      expect(where).toEqual([
-        { districtId: "2", deal: otherDealConstraints },
-        {
-          deal: {
-            ...otherDealConstraints,
-            dealDistrict: { district: { id: "2" } },
-          },
-        },
-      ]);
+      expect(branches).toHaveLength(2);
+      expect(branches[0].districtId).toEqual(In([2]));
+      expect(dealIdParams(branches[0])).toEqual(otherDealConstraints);
+      expect(branches[1].districtId).toBeUndefined();
+      expect(dealIdParams(branches[1])).toEqual({
+        ...otherDealConstraints,
+        dealDistrictIds: [2],
+      });
     });
 
     // Arrays are truthy even when empty — `filter?.district` alone would
@@ -371,33 +380,22 @@ describe("getOpportunityWhere", () => {
       language: ["3", "4"],
     } as unknown as QuerystringOpportunityFiltering["filter"]);
 
-    expect(asSingle(where).deal).toEqual({
-      dealLanguage: { language: { id: In(["3", "4"]) } },
-    });
+    expect(dealIdParams(where)).toEqual({ dealLanguageIds: [3, 4] });
   });
 
   it("applies only the language constraint when nothing else is selected", () => {
     const where = getOpportunityWhere({ type: "", status: "", language: "3" });
 
-    expect(asSingle(where).deal).toEqual({
-      dealLanguage: { language: { id: "3" } },
-    });
+    expect(dealIdParams(where)).toEqual({ dealLanguageIds: [3] });
   });
 
-  // be#888's own repro: activity alone matched 1 row; activity plus a
-  // non-matching language still matched that same 1, because the language
-  // spread silently overwrote the activity spread on the shared `deal` key.
-  // Asserting both constraints survive together is the unit-level proof that
-  // no longer happens.
   it("keeps both activity and language when combined, matching be#888's repro", () => {
     const activityOnly = getOpportunityWhere({
       type: "",
       status: "",
       activity: "3",
     });
-    expect(asSingle(activityOnly).deal).toEqual({
-      dealActivity: { activity: { id: "3" } },
-    });
+    expect(dealIdParams(activityOnly)).toEqual({ dealActivityIds: [3] });
 
     const activityPlusLanguage = getOpportunityWhere({
       type: "",
@@ -405,9 +403,9 @@ describe("getOpportunityWhere", () => {
       activity: "3",
       language: "9",
     });
-    expect(asSingle(activityPlusLanguage).deal).toEqual({
-      dealActivity: { activity: { id: "3" } },
-      dealLanguage: { language: { id: "9" } },
+    expect(dealIdParams(activityPlusLanguage)).toEqual({
+      dealLanguageIds: [9],
+      dealActivityIds: [3],
     });
   });
 
@@ -460,5 +458,28 @@ describe("getOpportunityWhere", () => {
     const sql = rawOp.getSql("op.id");
     expect(sql).toContain("FROM comment c");
     expect(sql).not.toContain("commentSearchStaffRoles");
+  });
+});
+
+describe("deal option id validation", () => {
+  it.each([
+    ["activity", "abc"],
+    ["skill", ["4", "0"]],
+    ["district", "1.5"],
+    ["language", "2147483648"],
+  ])("rejects a malformed %s id with a 400", (option, value) => {
+    expect(() => getOpportunityWhere({ [option]: value } as never)).toThrow(
+      expect.objectContaining({ statusCode: 400 }),
+    );
+  });
+
+  it("accepts any positive int4 id, padded or not", () => {
+    expect(
+      rawParameters(
+        asSingle(
+          getOpportunityWhere({ skill: [" 03", "3.0", "2147483647"] } as never),
+        ).dealId,
+      ),
+    ).toEqual({ dealSkillIds: [3, 2147483647] });
   });
 });

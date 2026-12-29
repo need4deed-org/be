@@ -22,8 +22,10 @@ import {
 } from "../../types";
 import { commentMatch } from "./comment-search-sql";
 import { normalizeStringArrayInput } from "./common";
+import { dealHasAnyOption, dealOptionIds } from "./deal-option-where";
 import { dealIdIn } from "./get-availability-deal-ids";
 import { STAFF_ROLES } from "./is-staff-role";
+import { andIntoWhere } from "./merge-into-where";
 import { dealOptionMatch } from "./option-search-sql";
 import { parseDateOnly } from "./parse-date-only";
 import { escapeLikePattern } from "./person-name-ilike";
@@ -39,6 +41,8 @@ export type OpportunityAppointmentFilter = Pick<
 type SearchField = "title" | "info";
 
 const SEARCH_FIELDS: readonly SearchField[] = ["title", "info"];
+
+const DEAL_OPTION_FILTERS = ["language", "activity", "skill"] as const;
 
 // Mirrors translation/resolve.ts: a translation is only displayed when it is
 // DONE, in the response language, and its sourceHash still matches the
@@ -176,28 +180,6 @@ function getTypeWhere(
     : {};
 }
 
-function getDealWhere(
-  filter: QuerystringOpportunityFiltering["filter"],
-): Record<string, unknown> {
-  const dealFilter: Record<string, unknown> = {};
-  if (hasFilterValue(filter?.language)) {
-    dealFilter.dealLanguage = {
-      language: { id: normalizeStringArrayInput(filter.language) },
-    };
-  }
-  if (hasFilterValue(filter?.activity)) {
-    dealFilter.dealActivity = {
-      activity: { id: normalizeStringArrayInput(filter.activity) },
-    };
-  }
-  if (hasFilterValue(filter?.skill)) {
-    dealFilter.dealSkill = {
-      skill: { id: normalizeStringArrayInput(filter.skill) },
-    };
-  }
-  return dealFilter;
-}
-
 export function getOpportunityWhere(
   filter: QuerystringOpportunityFiltering["filter"],
   appointment?: OpportunityAppointmentFilter,
@@ -205,8 +187,6 @@ export function getOpportunityWhere(
   availabilityDealIds: number[] | null = null,
   searchComments: boolean | number[] = false,
 ): FindOptionsWhere<Opportunity> | FindOptionsWhere<Opportunity>[] {
-  const dealFilter = getDealWhere(filter);
-
   const base = {
     ...(availabilityDealIds ? { dealId: dealIdIn(availabilityDealIds) } : {}),
     ...(hasFilterValue(filter?.agentId)
@@ -228,8 +208,13 @@ export function getOpportunityWhere(
           statusMatch: normalizeStringArrayInput(filter.match),
         }
       : {}),
-    ...(Object.keys(dealFilter).length ? { deal: dealFilter } : {}),
   } as FindOptionsWhere<Opportunity>;
+  for (const option of DEAL_OPTION_FILTERS) {
+    const ids = dealOptionIds(option, filter?.[option]);
+    if (ids.length) {
+      andIntoWhere(base, "dealId", dealHasAnyOption(option, ids));
+    }
+  }
 
   const searchPattern = filter?.search
     ? `%${escapeLikePattern(filter.search)}%`
@@ -244,18 +229,17 @@ export function getOpportunityWhere(
       }))
     : [base];
 
-  if (hasFilterValue(filter?.district)) {
-    const districtIds = normalizeStringArrayInput(filter!.district!);
-    branches = branches.flatMap((branch) => [
-      { ...branch, districtId: districtIds },
-      {
-        ...branch,
-        deal: {
-          ...((branch.deal as Record<string, unknown>) ?? {}),
-          dealDistrict: { district: { id: districtIds } },
-        },
-      },
-    ]) as FindOptionsWhere<Opportunity>[];
+  const districtIds = dealOptionIds("district", filter?.district);
+  if (districtIds.length) {
+    branches = branches.flatMap((branch) => {
+      const viaDeal = { ...branch };
+      andIntoWhere(
+        viaDeal,
+        "dealId",
+        dealHasAnyOption("district", districtIds),
+      );
+      return [{ ...branch, districtId: In(districtIds) }, viaDeal];
+    });
   }
 
   return branches.length === 1 ? branches[0] : branches;

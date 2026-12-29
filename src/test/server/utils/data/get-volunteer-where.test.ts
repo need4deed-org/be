@@ -1,5 +1,4 @@
 import { LanguageMatch, QueryParamsKeys, UserRole } from "need4deed-sdk";
-import { In } from "typeorm";
 import { describe, expect, it } from "vitest";
 import {
   getVolunteerFilterWhere,
@@ -8,6 +7,7 @@ import {
 } from "../../../../server/utils/data/get-volunteer-where";
 import { getVolunteerSearchFragment } from "../../../../server/utils/data/volunteer-search";
 import { CallerVisibility } from "../../../../server/utils/pii/visible-persons";
+import { rawConditions, rawParameters, rawSql } from "../../../where-operators";
 
 const NEED4DEED_AGENT_ID = 106;
 
@@ -102,10 +102,30 @@ describe("volunteer search", () => {
     expect(scope._getSql("Volunteer.id")).toContain("owner_agent_id IS NULL");
   });
 
-  it("keeps filters without a search on the deal", () => {
-    expect(getVolunteerFilterWhere({ district: ["3"] })).toEqual({
-      deal: { dealDistrict: { district: { id: In(["3"]) } } },
+  it("filters deal options with EXISTS subqueries instead of joins", () => {
+    const where = getVolunteerFilterWhere({
+      district: ["3"],
+      activity: "4",
+      skill: ["5", "6"],
     });
+    expect(Object.keys(where)).toEqual(["dealId"]);
+    expect(rawSql(where.dealId, "v.deal_id")).toEqual(
+      ["activity", "skill", "district"].map(
+        (option) =>
+          `EXISTS (SELECT 1 FROM deal_${option} j WHERE j.deal_id = v.deal_id AND j.${option}_id = ANY(:deal${option[0].toUpperCase()}${option.slice(1)}Ids))`,
+      ),
+    );
+    expect(rawParameters(where.dealId)).toEqual({
+      dealActivityIds: [4],
+      dealSkillIds: [5, 6],
+      dealDistrictIds: [3],
+    });
+  });
+
+  it("treats empty deal option arrays as no filter", () => {
+    expect(
+      getVolunteerFilterWhere({ language: [], activity: [], district: [] }),
+    ).toEqual({});
   });
 });
 
@@ -116,17 +136,19 @@ describe("volunteer language match", () => {
   };
 
   it("keeps the original any filter as the default", () => {
-    const expected = {
-      deal: { dealLanguage: { language: { id: In(filter.language) } } },
-    };
-    expect(getVolunteerFilterWhere({ language: filter.language })).toEqual(
-      expected,
-    );
+    const expected = { dealLanguageIds: [3, 5] };
     expect(
-      getVolunteerFilterWhere({
-        ...filter,
-        [QueryParamsKeys.LANGUAGE_MATCH]: LanguageMatch.ANY,
-      }),
+      rawParameters(
+        getVolunteerFilterWhere({ language: filter.language }).dealId,
+      ),
+    ).toEqual(expected);
+    expect(
+      rawParameters(
+        getVolunteerFilterWhere({
+          ...filter,
+          [QueryParamsKeys.LANGUAGE_MATCH]: LanguageMatch.ANY,
+        }).dealId,
+      ),
     ).toEqual(expected);
   });
 
@@ -140,21 +162,14 @@ describe("volunteer language match", () => {
 
   it("combines all-language matching with availability and other deal filters", () => {
     const where = getVolunteerWhere({ ...filter, district: ["7"] }, null, [9]);
-    expect(where.deal).toEqual({
-      dealDistrict: { district: { id: In(["7"]) } },
-    });
-    expect(where.dealId).toMatchObject({
-      _type: "and",
-      _value: [
-        {
-          _objectLiteralParameters: {
-            selectedLanguageIds: [3, 5],
-            selectedLanguageCount: 2,
-          },
-        },
-        { _objectLiteralParameters: { availabilityDealIds: [9] } },
-      ],
-    });
+    expect(where.deal).toBeUndefined();
+    expect(
+      rawConditions(where.dealId).map((raw) => raw.objectLiteralParameters),
+    ).toEqual([
+      { selectedLanguageIds: [3, 5], selectedLanguageCount: 2 },
+      { dealDistrictIds: [7] },
+      { availabilityDealIds: [9] },
+    ]);
   });
 });
 
