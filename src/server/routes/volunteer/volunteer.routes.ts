@@ -24,6 +24,7 @@ import DealDistrict from "../../../data/entity/m2m/deal-district";
 import DealLanguage from "../../../data/entity/m2m/deal-language";
 import DealSkill from "../../../data/entity/m2m/deal-skill";
 import DealTimeslot from "../../../data/entity/m2m/deal-timeslot";
+import Agent from "../../../data/entity/opportunity/agent.entity";
 import Person from "../../../data/entity/person.entity";
 import VolunteerAuditLog from "../../../data/entity/volunteer/volunteer-audit-log.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
@@ -550,9 +551,8 @@ export default async function volunteerRoutes(
         "deal.dealSkill",
         "deal.dealDistrict",
       ];
-      const takeSnapshot = () =>
-        getEntitySnapshot(Volunteer, id, snapshotRelations);
-      const snapshotBefore = isSelf ? await takeSnapshot() : null;
+      const takeSnapshot = (manager: EntityManager) =>
+        getEntitySnapshot(Volunteer, id, snapshotRelations, [], manager);
 
       const auditLogEntries: Partial<VolunteerAuditLog>[] = ownerChange
         ? [ownerChange]
@@ -609,8 +609,15 @@ export default async function volunteerRoutes(
           throw new NotFoundError(`Volunteer (id=${id}) not found.`);
         }
         await assertVolunteerNotErased(manager, id);
+        const lockedPerson = await manager.findOne(Person, {
+          where: { id: volunteer.personId },
+          lock: { mode: "pessimistic_write" },
+        });
         if (
           locked.ownerAgentId !== volunteer.ownerAgentId ||
+          (addressData &&
+            (lockedPerson?.addressId ?? null) !==
+              (ownPerson?.addressId ?? null)) ||
           (volunteerData?.statusEngagement !== undefined &&
             locked.statusEngagement !== volunteer.statusEngagement) ||
           locked.personId !== volunteer.personId
@@ -620,6 +627,17 @@ export default async function volunteerRoutes(
             `Volunteer (id=${id}) changed while saving; reload and retry.`,
           );
         }
+        if (canManageAsAgent && locked.ownerAgentId !== null) {
+          const ownerAgent = await manager.findOne(Agent, {
+            select: { id: true, engagementStatus: true },
+            where: { id: locked.ownerAgentId },
+            lock: { mode: "pessimistic_read" },
+          });
+          if (isInactive(ownerAgent)) {
+            throw new UnauthorizedError("This NGO is inactive.");
+          }
+        }
+        const snapshotBefore = isSelf ? await takeSnapshot(manager) : null;
         if (leadFromChanges?.length) {
           await changeVolunteerLeadFrom(
             id,
@@ -782,12 +800,18 @@ export default async function volunteerRoutes(
             ),
           );
         }
+        return snapshotBefore === null
+          ? null
+          : {
+              changed: snapshotBefore !== (await takeSnapshot(manager)),
+              person: lockedPerson,
+            };
       };
 
-      await dataSource.transaction(applyProfilePatch);
-      if (snapshotBefore !== null) {
+      const selfEdit = await dataSource.transaction(applyProfilePatch);
+      if (selfEdit) {
         await alertOnChange(
-          async () => snapshotBefore !== (await takeSnapshot()),
+          async () => selfEdit.changed,
           async () => {
             if (
               await isNgoOwnedVolunteer(
@@ -799,7 +823,7 @@ export default async function volunteerRoutes(
             }
             const editedName = Object.assign(
               new Person(),
-              ownPerson,
+              selfEdit.person,
               personData,
             ).name;
             fastify.notify.arrival(

@@ -1,5 +1,8 @@
 import { FastifyInstance } from "fastify";
 import {
+  AgentEngagementStatusType,
+  AgentMembershipStatus,
+  AgentRoleType,
   OpportunityType,
   UserRole,
   VolunteerStateEngagementType,
@@ -9,6 +12,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accessCookieName } from "../../../config/constants";
 import { dataSource } from "../../../data/data-source";
 import Deal from "../../../data/entity/deal.entity";
+import Address from "../../../data/entity/location/address.entity";
+import AgentPerson from "../../../data/entity/m2m/agent-person";
+import Agent from "../../../data/entity/opportunity/agent.entity";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
@@ -43,7 +49,45 @@ describe("PATCH /volunteer/:id racing other writes", () => {
   const personIds: number[] = [];
   const dealIds: number[] = [];
   const volunteerIds: number[] = [];
+  const agentIds: number[] = [];
+  const addressIds: number[] = [];
   let cookie: string;
+
+  async function login(firstName: string, role: UserRole, personId?: number) {
+    const id =
+      personId ??
+      (
+        await fastify.db.personRepository.save(
+          new Person({ firstName, lastName: `Reread${suffix}` }),
+        )
+      ).id;
+    personIds.push(id);
+    const email = `reread-${role}-${firstName.toLowerCase()}-${suffix}@test.need4deed.org`;
+    await fastify.db.userRepository.save(
+      new User({
+        email,
+        password: await hashPassword(PASSWORD),
+        role,
+        isActive: true,
+        personId: id,
+      }),
+    );
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email, password: PASSWORD },
+    });
+    return {
+      personId: id,
+      cookie: res.cookies.find((c) => c.name === accessCookieName)!.value,
+    };
+  }
+
+  const lockVolunteer = (manager: EntityManager, volunteerId: number) =>
+    manager.query(
+      `SELECT id FROM "public"."volunteer" WHERE id = $1 FOR UPDATE`,
+      [volunteerId],
+    );
 
   async function makeVolunteer(firstName: string) {
     const person = await fastify.db.personRepository.save(
@@ -66,11 +110,11 @@ describe("PATCH /volunteer/:id racing other writes", () => {
     return volunteer;
   }
 
-  const patch = (volunteerId: number, payload: object) =>
+  const patch = (volunteerId: number, payload: object, as = cookie) =>
     fastify.inject({
       method: "PATCH",
       url: `/volunteer/${volunteerId}`,
-      cookies: { [accessCookieName]: cookie },
+      cookies: { [accessCookieName]: as },
       payload,
     });
 
@@ -103,9 +147,12 @@ describe("PATCH /volunteer/:id racing other writes", () => {
 
   afterAll(async () => {
     await fastify.db.volunteerRepository.delete({ id: In(volunteerIds) });
+    await fastify.db.agentPersonRepository.delete({ agentId: In(agentIds) });
+    await fastify.db.agentRepository.delete({ id: In(agentIds) });
     await fastify.db.dealRepository.delete({ id: In(dealIds) });
     await fastify.db.userRepository.delete({ personId: In(personIds) });
     await fastify.db.personRepository.delete({ id: In(personIds) });
+    await dataSource.getRepository(Address).delete({ id: In(addressIds) });
     await fastify.close();
   });
 
@@ -254,4 +301,145 @@ describe("PATCH /volunteer/:id racing other writes", () => {
       VolunteerStateEngagementType.ACTIVE,
     );
   }, 20000);
+
+  it("answers 409 without creating a second address when one was set between the first read and the lock", async () => {
+    const volunteer = await makeVolunteer("Addressed");
+    const postcode = await firstSeeded(fastify.db.postcodeRepository);
+    let concurrentAddressId = 0;
+
+    const res = await raceWith(
+      async (manager) => {
+        await lockVolunteer(manager, volunteer.id);
+        const address = await manager.save(
+          new Address({ street: "Concurrent 1", postcodeId: postcode.id }),
+        );
+        concurrentAddressId = address.id;
+        addressIds.push(address.id);
+        await manager.update(
+          Person,
+          { id: volunteer.personId },
+          { addressId: address.id },
+        );
+      },
+      () =>
+        patch(volunteer.id, {
+          person: {
+            id: volunteer.personId,
+            firstName: "Addressed",
+            email: `reread-addressed-${suffix}@test.need4deed.org`,
+            address: { street: "Patched 2", postcode: { id: postcode.id } },
+          },
+        }),
+    );
+
+    expect(res.statusCode, res.body).toBe(409);
+    const person = await fastify.db.personRepository.findOneByOrFail({
+      id: volunteer.personId,
+    });
+    expect(person.addressId).toBe(concurrentAddressId);
+    expect(
+      await dataSource.getRepository(Address).existsBy({ street: "Patched 2" }),
+    ).toBe(false);
+  }, 20000);
+
+  it("refuses an NGO member's patch when the owner NGO was deactivated between the first read and the lock", async () => {
+    const ngo = await fastify.db.agentRepository.save(
+      new Agent({
+        title: `Reread NGO ${suffix}`,
+        engagementStatus: AgentEngagementStatusType.ACTIVE,
+      }),
+    );
+    agentIds.push(ngo.id);
+    const volunteer = await makeVolunteer("NgoOwned");
+    await fastify.db.volunteerRepository.update(
+      { id: volunteer.id },
+      { ownerAgentId: ngo.id },
+    );
+    const member = await login("Member", UserRole.AGENT);
+    await fastify.db.agentPersonRepository.save(
+      new AgentPerson({
+        agentId: ngo.id,
+        personId: member.personId,
+        role: AgentRoleType.VOLUNTEER_COORDINATOR,
+        status: AgentMembershipStatus.ACTIVE,
+      }),
+    );
+
+    const res = await raceWith(
+      async (manager) => {
+        await lockVolunteer(manager, volunteer.id);
+        await manager.update(
+          Agent,
+          { id: ngo.id },
+          { engagementStatus: AgentEngagementStatusType.INACTIVE },
+        );
+      },
+      () =>
+        patch(
+          volunteer.id,
+          { statusTypes: [OpportunityType.EVENTS] },
+          member.cookie,
+        ),
+    );
+
+    expect(res.statusCode, res.body).toBe(403);
+    const saved = await fastify.db.volunteerRepository.findOneByOrFail({
+      id: volunteer.id,
+    });
+    expect(saved.statusTypes).not.toEqual([OpportunityType.EVENTS]);
+  }, 20000);
+
+  it("sends no self-edit alert for a staff change that landed while the self-edit waited for the lock", async () => {
+    const volunteer = await makeVolunteer("SelfEdit");
+    await fastify.db.volunteerRepository.update(
+      { id: volunteer.id },
+      { infoAbout: "Unchanged" },
+    );
+    const self = await login(
+      "SelfEdit",
+      UserRole.VOLUNTEER,
+      volunteer.personId,
+    );
+    const arrival = vi.spyOn(fastify.notify, "arrival");
+    try {
+      const res = await raceWith(
+        async (manager) => {
+          await lockVolunteer(manager, volunteer.id);
+          await manager.update(
+            Volunteer,
+            { id: volunteer.id },
+            { statusTypes: [OpportunityType.EVENTS] },
+          );
+        },
+        () => patch(volunteer.id, { infoAbout: "Unchanged" }, self.cookie),
+      );
+
+      expect(res.statusCode, res.body).toBe(200);
+      expect(arrival).not.toHaveBeenCalled();
+    } finally {
+      arrival.mockRestore();
+    }
+  }, 20000);
+
+  it("still sends the self-edit alert for a real self-edit", async () => {
+    const volunteer = await makeVolunteer("SelfChanged");
+    const self = await login(
+      "SelfChanged",
+      UserRole.VOLUNTEER,
+      volunteer.personId,
+    );
+    const arrival = vi.spyOn(fastify.notify, "arrival");
+    try {
+      const res = await patch(
+        volunteer.id,
+        { infoAbout: "Changed by me" },
+        self.cookie,
+      );
+
+      expect(res.statusCode, res.body).toBe(200);
+      expect(arrival).toHaveBeenCalledTimes(1);
+    } finally {
+      arrival.mockRestore();
+    }
+  });
 });
