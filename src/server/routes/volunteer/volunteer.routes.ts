@@ -609,6 +609,20 @@ export default async function volunteerRoutes(
         if (!locked) {
           throw new NotFoundError(`Volunteer (id=${id}) not found.`);
         }
+        if (canManageAsAgent) {
+          if (ownerAgent && isInactive(ownerAgent)) {
+            throw new UnauthorizedError("This NGO is inactive.");
+          }
+          const access = await resolveAgentVolunteerAccess(
+            request,
+            id,
+            locked,
+            manager,
+          );
+          if (!access.canManageVolunteer) {
+            throw new UnauthorizedError();
+          }
+        }
         await assertVolunteerNotErased(manager, id);
         const writesPerson = Boolean(personData || addressData);
         const lockedPerson =
@@ -633,20 +647,6 @@ export default async function volunteerRoutes(
             `volunteer ${id}`,
             `Volunteer (id=${id}) changed while saving; reload and retry.`,
           );
-        }
-        if (canManageAsAgent) {
-          if (ownerAgent && isInactive(ownerAgent)) {
-            throw new UnauthorizedError("This NGO is inactive.");
-          }
-          const access = await resolveAgentVolunteerAccess(
-            request,
-            id,
-            locked,
-            manager,
-          );
-          if (!access.canManageVolunteer) {
-            throw new UnauthorizedError();
-          }
         }
         const lockedAddress =
           addressData && lockedPerson?.addressId
