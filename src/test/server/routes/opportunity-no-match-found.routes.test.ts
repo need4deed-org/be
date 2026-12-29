@@ -219,6 +219,7 @@ describe("no match found (be#1162)", () => {
       const res = await volunteerList(caller, type);
       expect(res.statusCode, res.body).toBe(200);
       expect(titlesOf(res.json().data)).toEqual(expected);
+      expect(res.json().count).toBe(expected.length);
     },
   );
 
