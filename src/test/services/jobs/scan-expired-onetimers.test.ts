@@ -1,5 +1,4 @@
 import {
-  addWorkingDays,
   berlinToday,
   OpportunityStatusType,
   OpportunityType,
@@ -8,6 +7,7 @@ import {
 } from "need4deed-sdk";
 import { describe, expect, it, vi } from "vitest";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
+import { addDays } from "../../../services/jobs/berlin-dates";
 import { scanExpiredOnetimers } from "../../../services/jobs/scan-expired-onetimers";
 import { DAY } from "../../time";
 import { failSaveOf, setupOnetimerJobTest } from "./onetimer-fixtures";
@@ -127,18 +127,41 @@ describe("scanExpiredOnetimers", () => {
   });
 
   it.each([
-    { workingDaysAgo: 1, expected: OpportunityStatusType.SEARCHING },
-    { workingDaysAgo: 2, expected: OpportunityStatusType.INACTIVE },
+    {
+      daysAgo: 1,
+      label: "yesterday",
+      expected: OpportunityStatusType.INACTIVE,
+    },
+    { daysAgo: 0, label: "today", expected: OpportunityStatusType.SEARCHING },
   ])(
-    "counts an opportunity $workingDaysAgo working day(s) ago as $expected",
-    async ({ workingDaysAgo, expected }) => {
-      const date = addWorkingDays(berlinToday(), -workingDaysAgo);
+    "counts an opportunity dated $label as $expected",
+    async ({ daysAgo, expected }) => {
+      const date = addDays(berlinToday(), -daysAgo);
       date.setHours(12);
       const { opportunity } = await ctx.fixtures.onetimer(ctx.agent, { date });
 
       await scanExpiredOnetimers(ctx.fastify);
 
       expect(await ctx.fixtures.opportunityStatus(opportunity)).toBe(expected);
+    },
+  );
+
+  it.each([
+    { day: "Friday", date: "2026-11-13T11:00:00Z" },
+    { day: "Sunday", date: "2026-11-15T11:00:00Z" },
+  ])(
+    "expires a $day opportunity on Monday's run, without waiting a working day",
+    async ({ date }) => {
+      const monday = new Date(2026, 10, 16);
+      const { opportunity } = await ctx.fixtures.onetimer(ctx.agent, {
+        date: new Date(date),
+      });
+
+      await scanExpiredOnetimers(ctx.fastify, monday);
+
+      expect(await ctx.fixtures.opportunityStatus(opportunity)).toBe(
+        OpportunityStatusType.INACTIVE,
+      );
     },
   );
 
@@ -283,17 +306,17 @@ describe("scanExpiredOnetimers", () => {
     );
   });
 
-  it("cuts off at Berlin midnight of the previous working day, on a UTC server too", async () => {
+  it("cuts off at Berlin midnight of today, on a UTC server too", async () => {
     const serverTimeZone = process.env.TZ;
     process.env.TZ = "UTC";
     try {
       const friday = new Date(2026, 10, 13);
       const { opportunity: kept } = await ctx.fixtures.onetimer(ctx.agent, {
-        date: new Date("2026-11-11T23:30:00Z"),
+        date: new Date("2026-11-12T23:30:00Z"),
       });
       const { opportunity: expiredBefore } = await ctx.fixtures.onetimer(
         ctx.agent,
-        { date: new Date("2026-11-11T22:30:00Z") },
+        { date: new Date("2026-11-12T22:30:00Z") },
       );
 
       await scanExpiredOnetimers(ctx.fastify, friday);

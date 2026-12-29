@@ -1,6 +1,5 @@
 import { FastifyInstance } from "fastify";
 import {
-  addWorkingDays,
   berlinToday,
   OpportunityStatusType,
   OpportunityVolunteerStatusType,
@@ -46,7 +45,7 @@ export async function scanExpiredOnetimers(
   fastify: FastifyInstance,
   today: Date = berlinToday(),
 ): Promise<void> {
-  const { startOfDay: cutoff } = berlinDayBoundaries(addWorkingDays(today, -1));
+  const { startOfDay: cutoff } = berlinDayBoundaries(today);
 
   const candidates = await buildOnetimerOpportunityQuery(fastify)
     .andWhere("opportunity.status NOT IN (:...terminalStatuses)", {
