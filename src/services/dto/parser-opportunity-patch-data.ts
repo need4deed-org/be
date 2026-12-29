@@ -13,7 +13,7 @@ import Language from "../../data/entity/profile/language.entity";
 import { DataId } from "../../server/types";
 import { getEmptyPropsNull } from "../../server/utils/common";
 import { assertMaxTextLength, getDateObj } from "../utils";
-import { dealLanguageKey } from "./utils";
+import { dealLanguageKey, MAIN_COMMUNICATION_ISO_CODES } from "./utils";
 
 type LanguagePatchItem = { id: number | string; purpose: LangPurpose };
 export type LanguagePatch = {
@@ -56,8 +56,8 @@ export async function assertValidMainCommunicationLanguages(
     );
   }
   const isoCodes = new Set(languages.map((l) => l.isoCode));
-  const isOnlyGermanOrEnglish = [...isoCodes].every(
-    (code) => code === "de" || code === "en",
+  const isOnlyGermanOrEnglish = [...isoCodes].every((code) =>
+    MAIN_COMMUNICATION_ISO_CODES.includes(code),
   );
 
   if (!isOnlyGermanOrEnglish) {
@@ -131,7 +131,9 @@ const RESIDENTS_LANGUAGE_PURPOSES = [
 function parseLanguagePatch(body: ApiOpportunityPatch): LanguagePatch | null {
   const { languagesMain, languagesResidents } = body;
   const refugeeLanguage = body.accompanyingDetails?.refugeeLanguage;
-  const sendsResidents = !!languagesResidents || !!refugeeLanguage?.length;
+  const clearsResidentsInPlace = !!refugeeLanguage && !body.opportunity_type;
+  const sendsResidents =
+    !!languagesResidents || !!refugeeLanguage?.length || clearsResidentsInPlace;
   if (!languagesMain && !sendsResidents) {
     return null;
   }
@@ -148,8 +150,8 @@ function parseLanguagePatch(body: ApiOpportunityPatch): LanguagePatch | null {
     ],
     items: dedupeLanguages([
       ...withPurpose(languagesMain, LangPurpose.GENERAL),
-      ...withPurpose(languagesResidents, LangPurpose.TRANSLATION),
-      ...withPurpose(refugeeLanguage, LangPurpose.TRANSLATION),
+      ...withPurpose(languagesResidents, LangPurpose.RECIPIENT),
+      ...withPurpose(refugeeLanguage, LangPurpose.RECIPIENT),
     ]),
   };
 }

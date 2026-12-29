@@ -1,7 +1,13 @@
-import { ApiOpportunityAccompanyingDetails, OptionById } from "need4deed-sdk";
+import {
+  ApiOpportunityAccompanyingDetails,
+  LangPurpose,
+  OptionById,
+} from "need4deed-sdk";
 import DealLanguage from "../../data/entity/m2m/deal-language";
 import Accompanying from "../../data/entity/opportunity/accompanying.entity";
 import { formatAppointmentDateTime } from "../utils";
+
+const RESIDENTS_PURPOSES = [LangPurpose.RECIPIENT, LangPurpose.TRANSLATION];
 
 export function dtoOpportunityAccompanying(
   accompanying: Accompanying,
@@ -20,7 +26,11 @@ export function dtoOpportunityAccompanying(
         refugeeName: accompanying.name,
         appointmentLanguage: accompanying.languageToTranslate,
         refugeeLanguage: [
-          ...new Set(dealLanguage.filter(Boolean).map((pl) => pl.language.id)),
+          ...new Set(
+            dealLanguage
+              .filter((pl) => pl && RESIDENTS_PURPOSES.includes(pl.purpose))
+              .map((pl) => pl.language.id),
+          ),
         ].map((id): OptionById => ({ id })),
         ...(accompanying.postcode?.value
           ? { appointmentPostcode: accompanying.postcode.value }

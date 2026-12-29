@@ -73,15 +73,18 @@ describe("legacy deal parsers", () => {
   });
 
   it.each([
-    [OpportunityLegacyType.ACCOMPANYING, LangPurpose.RECIPIENT],
-    [OpportunityLegacyType.VOLUNTEERING, LangPurpose.GENERAL],
+    [OpportunityLegacyType.ACCOMPANYING, "de", LangPurpose.RECIPIENT],
+    [OpportunityLegacyType.ACCOMPANYING, "ar", LangPurpose.RECIPIENT],
+    [OpportunityLegacyType.VOLUNTEERING, "de", LangPurpose.GENERAL],
+    [OpportunityLegacyType.VOLUNTEERING, "en", LangPurpose.GENERAL],
+    [OpportunityLegacyType.VOLUNTEERING, "ar", LangPurpose.RECIPIENT],
   ])(
-    "saves a legacy %s opportunity's languages as %s",
-    async (opportunityType, purpose) => {
+    "saves a legacy %s opportunity's language %s as %s",
+    async (opportunityType, isoCode, purpose) => {
       const deal = await dealParserOpportunity(
         {
           opportunity_type: opportunityType,
-          languages: ["de"],
+          languages: [isoCode],
         } as unknown as OpportunityLegacyFormData,
         "10115",
       );

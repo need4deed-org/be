@@ -388,3 +388,5 @@ export function getNameFields(name: string) {
     middleName: names.join(" ") || undefined,
   };
 }
+
+export const MAIN_COMMUNICATION_ISO_CODES = ["de", "en"];

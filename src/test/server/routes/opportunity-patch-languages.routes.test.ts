@@ -148,7 +148,7 @@ describe("PATCH /opportunity/:id languages", () => {
     );
     expect(rows).toEqual([
       { language_id: german.id, purpose: LangPurpose.GENERAL },
-      { language_id: german.id, purpose: LangPurpose.TRANSLATION },
+      { language_id: german.id, purpose: LangPurpose.RECIPIENT },
     ]);
   });
 
@@ -209,7 +209,7 @@ describe("PATCH /opportunity/:id languages", () => {
 
     expect(await getLanguages()).toEqual([
       { language_id: german.id, purpose: LangPurpose.GENERAL },
-      { language_id: english.id, purpose: LangPurpose.TRANSLATION },
+      { language_id: english.id, purpose: LangPurpose.RECIPIENT },
     ]);
   });
 
@@ -221,6 +221,21 @@ describe("PATCH /opportunity/:id languages", () => {
     ]);
 
     const res = await patch({ languagesResidents: [] });
+    expect(res.statusCode, res.body).toBe(204);
+
+    expect(await getLanguages()).toEqual([
+      { language_id: german.id, purpose: LangPurpose.GENERAL },
+    ]);
+  });
+
+  it("clears only the residents' languages when refugeeLanguage is sent empty", async () => {
+    await setLanguages([
+      [german, LangPurpose.GENERAL],
+      [arabic, LangPurpose.RECIPIENT],
+      [english, LangPurpose.TRANSLATION],
+    ]);
+
+    const res = await patch({ accompanyingDetails: { refugeeLanguage: [] } });
     expect(res.statusCode, res.body).toBe(204);
 
     expect(await getLanguages()).toEqual([
