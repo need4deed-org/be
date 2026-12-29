@@ -120,7 +120,7 @@ export function matchScore(
   const languagePurposes =
     opportunity.type === OpportunityType.ACCOMPANYING
       ? RESIDENTS_LANGUAGE_PURPOSES
-      : [LangPurpose.GENERAL];
+      : [LangPurpose.GENERAL, ...RESIDENTS_LANGUAGE_PURPOSES];
   const opportunityLanguages = new Set(
     (opportunity.deal?.dealLanguage ?? [])
       .filter((dealLanguage) => languagePurposes.includes(dealLanguage.purpose))

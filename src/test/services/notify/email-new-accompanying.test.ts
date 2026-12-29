@@ -94,11 +94,11 @@ describe("sendEmailNewAccompanying", () => {
         deal: {
           dealLanguage: [
             {
-              language: { title: "German", translation: "Deutsch" },
+              language: { id: 1, title: "German", translation: "Deutsch" },
               purpose: LangPurpose.RECIPIENT,
             },
             {
-              language: { title: "English", translation: undefined },
+              language: { id: 2, title: "English", translation: undefined },
               purpose: LangPurpose.TRANSLATION,
             },
           ],
@@ -119,11 +119,11 @@ describe("sendEmailNewAccompanying", () => {
         deal: {
           dealLanguage: [
             {
-              language: { title: "German", translation: "Deutsch" },
+              language: { id: 1, title: "German", translation: "Deutsch" },
               purpose: LangPurpose.GENERAL,
             },
             {
-              language: { title: "Arabic", translation: "Arabisch" },
+              language: { id: 3, title: "Arabic", translation: "Arabisch" },
               purpose: LangPurpose.RECIPIENT,
             },
           ],

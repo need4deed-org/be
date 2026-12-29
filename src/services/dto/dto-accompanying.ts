@@ -20,11 +20,9 @@ export function dtoOpportunityAccompanying(
         refugeeNumber: accompanying.phone,
         refugeeName: accompanying.name,
         appointmentLanguage: accompanying.languageToTranslate,
-        refugeeLanguage: [
-          ...new Set(
-            residentsLanguages(dealLanguage).map((pl) => pl.language.id),
-          ),
-        ].map((id): OptionById => ({ id })),
+        refugeeLanguage: residentsLanguages(dealLanguage).map(
+          (pl): OptionById => ({ id: pl.language.id }),
+        ),
         ...(accompanying.postcode?.value
           ? { appointmentPostcode: accompanying.postcode.value }
           : {}),

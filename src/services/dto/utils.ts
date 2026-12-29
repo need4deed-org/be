@@ -396,7 +396,17 @@ export const RESIDENTS_LANGUAGE_PURPOSES: readonly LangPurpose[] = [
   LangPurpose.TRANSLATION,
 ];
 
-export const residentsLanguages = (dealLanguage: DealLanguage[]) =>
-  dealLanguage.filter(
-    (dl) => dl && RESIDENTS_LANGUAGE_PURPOSES.includes(dl.purpose),
-  );
+export function residentsLanguages(
+  dealLanguage: DealLanguage[],
+): DealLanguage[] {
+  const byLanguage = new Map<number, DealLanguage>();
+  for (const dl of dealLanguage) {
+    if (dl && RESIDENTS_LANGUAGE_PURPOSES.includes(dl.purpose)) {
+      const languageId = dl.language?.id ?? dl.languageId;
+      if (!byLanguage.has(languageId)) {
+        byLanguage.set(languageId, dl);
+      }
+    }
+  }
+  return [...byLanguage.values()];
+}

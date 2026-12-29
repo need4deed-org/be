@@ -44,6 +44,7 @@ describe("RetagOpportunityResidentsLanguages migration", () => {
         [deal, "ru", LangPurpose.GENERAL],
         [deal, "ru", LangPurpose.TRANSLATION],
         [deal, "uk", LangPurpose.TRANSLATION],
+        [deal, "uk", LangPurpose.GENERAL, LangProficiency.NATIVE],
         [deal, "tr", LangPurpose.GENERAL],
         [deal, "tr", LangPurpose.TRANSLATION],
         [deal, "tr", LangPurpose.RECIPIENT],
@@ -88,7 +89,7 @@ describe("RetagOpportunityResidentsLanguages migration", () => {
         "fa:recipient:native",
         "ru:recipient:advanced",
         "tr:recipient:advanced",
-        "uk:recipient:advanced",
+        "uk:recipient:native",
       ]);
       expect(await kept(outOfScope.id)).toEqual([
         "ar:general:advanced",
