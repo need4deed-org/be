@@ -1,6 +1,5 @@
 import { FastifyInstance, FastifyPluginOptions, FastifyRequest } from "fastify";
 import {
-  AgentMembershipStatus,
   ApiVolunteerGet,
   ApiVolunteerGetList,
   Lang,
@@ -75,13 +74,13 @@ import {
   volunteerCommuteIdWhere,
 } from "../../utils";
 import {
+  agentAccessBasis,
   hasActivePastMatch,
   resolveAgentVolunteerAccess,
 } from "../../utils/data/agent-volunteer-access";
 import { resolveCommentReadScope } from "../../utils/data/comment-read-scope";
 import { deleteVolunteerNotes } from "../../utils/data/delete-volunteer-notes";
 import { engagementChangeDetail } from "../../utils/data/engagement-change-detail";
-import { getActiveAgentMemberships } from "../../utils/data/get-agent-memberships";
 import { assertVolunteerNotErased } from "../../utils/data/is-volunteer-deactivated";
 import { getNeed4deedAgentId } from "../../utils/data/need4deed-agent";
 import { findVolunteerIdsActiveFromOnetimer } from "../../utils/data/onetimer-active-period";
@@ -419,11 +418,14 @@ export default async function volunteerRoutes(
       if (!isStaffRole(role) && !canManageAsAgent && !isSelf) {
         throw new UnauthorizedError();
       }
-      const callerMembershipIds = canManageAsAgent
-        ? (await getActiveAgentMemberships(request.authUser!.personId!)).map(
-            (membership) => membership.id,
+      const accessBasis = canManageAsAgent
+        ? await agentAccessBasis(
+            volunteerRepository.manager,
+            request.authUser!.personId!,
+            volunteer.ownerAgentId,
+            false,
           )
-        : [];
+        : null;
       await assertVolunteerNotErased(volunteerRepository.manager, id);
       const { leadFromChanges } = request.body;
       if (leadFromChanges?.length && !isStaffRole(role)) {
@@ -609,10 +611,16 @@ export default async function volunteerRoutes(
           throw new NotFoundError(`Volunteer (id=${id}) not found.`);
         }
         await assertVolunteerNotErased(manager, id);
-        const lockedPerson = await manager.findOne(Person, {
-          where: { id: volunteer.personId },
-          lock: { mode: "pessimistic_write" },
-        });
+        const writesPerson = Boolean(personData || addressData);
+        const lockedPerson =
+          writesPerson || isSelf
+            ? await manager.findOne(Person, {
+                where: { id: volunteer.personId },
+                ...(writesPerson
+                  ? { lock: { mode: "pessimistic_write" as const } }
+                  : {}),
+              })
+            : null;
         if (
           locked.ownerAgentId !== volunteer.ownerAgentId ||
           (addressData &&
@@ -636,25 +644,27 @@ export default async function volunteerRoutes(
           if (isInactive(ownerAgent)) {
             throw new UnauthorizedError("This NGO is inactive.");
           }
-          const lockedMemberships: { id: number }[] = await manager.query(
-            `SELECT "id" FROM "public"."agent_person" WHERE "person_id" = $1 AND "status" = $2 ORDER BY "id" FOR SHARE`,
-            [request.authUser!.personId, AgentMembershipStatus.ACTIVE],
+          const lockedBasis = await agentAccessBasis(
+            manager,
+            request.authUser!.personId!,
+            locked.ownerAgentId,
+            true,
           );
-          const stillMember = new Set(
-            lockedMemberships.map((membership) => Number(membership.id)),
-          );
-          if (
-            !callerMembershipIds.every((membershipId) =>
-              stillMember.has(membershipId),
-            )
-          ) {
-            throw new UnauthorizedError();
+          if (lockedBasis !== accessBasis) {
+            throw new ConflictError(
+              `volunteer ${id}`,
+              `Access to volunteer (id=${id}) changed while saving; reload and retry.`,
+            );
           }
         }
-        const lockedAddress = lockedPerson?.addressId
-          ? await manager.findOneBy(Address, { id: lockedPerson.addressId })
-          : null;
-        if (hasContactChange(lockedPerson, lockedAddress)) {
+        const lockedAddress =
+          writesPerson && lockedPerson?.addressId
+            ? await manager.findOne(Address, {
+                where: { id: lockedPerson.addressId },
+                lock: { mode: "pessimistic_write" },
+              })
+            : null;
+        if (writesPerson && hasContactChange(lockedPerson, lockedAddress)) {
           auditLogEntries.push({
             type: "contact_details_changed",
             detail: "Contact details updated.",

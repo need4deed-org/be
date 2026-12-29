@@ -1,10 +1,11 @@
 import { FastifyRequest } from "fastify";
 import {
   AgentEngagementStatusType,
+  AgentMembershipStatus,
   OpportunityVolunteerStatusType,
   UserRole,
 } from "need4deed-sdk";
-import { In, Not } from "typeorm";
+import { EntityManager, In, Not } from "typeorm";
 import { NotFoundError, UnauthorizedError } from "../../../config";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
@@ -281,4 +282,29 @@ export async function hasActivePastMatch(
       },
     },
   });
+}
+
+export async function agentAccessBasis(
+  manager: EntityManager,
+  personId: number,
+  ownerAgentId: number | null,
+  lock: boolean,
+): Promise<string> {
+  const forShare = lock ? "FOR SHARE OF ap, a" : "";
+  const memberships = await manager.query(
+    `SELECT ap."id", ap."agent_id", ap."role"::text AS "role", a."engagement_status"::text AS "status", a."organization_id"
+       FROM "public"."agent_person" ap
+       JOIN "public"."agent" a ON a."id" = ap."agent_id"
+      WHERE ap."person_id" = $1 AND ap."status" = $2
+      ORDER BY ap."id" ${forShare}`,
+    [personId, AgentMembershipStatus.ACTIVE],
+  );
+  const owner =
+    ownerAgentId === null
+      ? []
+      : await manager.query(
+          `SELECT "engagement_status"::text AS "status", "organization_id" FROM "public"."agent" WHERE "id" = $1 ${lock ? "FOR SHARE" : ""}`,
+          [ownerAgentId],
+        );
+  return JSON.stringify({ memberships, owner });
 }

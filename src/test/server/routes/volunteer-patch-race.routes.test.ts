@@ -436,7 +436,7 @@ describe("PATCH /volunteer/:id racing other writes", () => {
     }
   });
 
-  it("refuses an NGO member's patch when their membership ended between the first read and the lock", async () => {
+  it("answers 409 when the NGO member's membership ended between the first read and the lock", async () => {
     const { volunteer, member, membership } =
       await ngoMemberAndVolunteer("Unmembered");
 
@@ -453,7 +453,35 @@ describe("PATCH /volunteer/:id racing other writes", () => {
         ),
     );
 
-    expect(res.statusCode, res.body).toBe(403);
+    expect(res.statusCode, res.body).toBe(409);
+    const saved = await fastify.db.volunteerRepository.findOneByOrFail({
+      id: volunteer.id,
+    });
+    expect(saved.statusTypes).not.toEqual([OpportunityType.EVENTS]);
+  }, 20000);
+
+  it("answers 409 when the NGO member's role changed between the first read and the lock", async () => {
+    const { volunteer, member, membership } =
+      await ngoMemberAndVolunteer("Demoted");
+
+    const res = await raceWith(
+      async (manager) => {
+        await lockVolunteer(manager, volunteer.id);
+        await manager.update(
+          AgentPerson,
+          { id: membership.id },
+          { role: AgentRoleType.SOCIAL_WORKER },
+        );
+      },
+      () =>
+        patch(
+          volunteer.id,
+          { statusTypes: [OpportunityType.EVENTS] },
+          member.cookie,
+        ),
+    );
+
+    expect(res.statusCode, res.body).toBe(409);
     const saved = await fastify.db.volunteerRepository.findOneByOrFail({
       id: volunteer.id,
     });
