@@ -17,10 +17,16 @@ type CommunicationIds = {
   userId?: number;
 };
 
+type EmailCommunicationDetails = {
+  userId?: number;
+  note?: string | null;
+};
+
 export async function logEmailCommunication(
   repo: Repository<Communication>,
   communicationType: CommunicationType,
   ids: CommunicationIds,
+  details: EmailCommunicationDetails = {},
 ): Promise<Communication> {
   return repo.save(
     new Communication({
@@ -28,13 +34,15 @@ export async function logEmailCommunication(
       contactMethod: ContactMethodType.EMAIL,
       communicationType,
       ...ids,
+      ...details,
     }),
   );
 }
 
 export async function claimEmailCommunication(
   communicationType: CommunicationType,
-  ids: CommunicationIds,
+  ids: Omit<CommunicationIds, "userId">,
+  details: EmailCommunicationDetails = {},
 ): Promise<Communication | undefined> {
   return dataSource.transaction(async (manager) => {
     await manager.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
@@ -44,7 +52,7 @@ export async function claimEmailCommunication(
     if (await repo.existsBy({ ...ids, communicationType })) {
       return undefined;
     }
-    return logEmailCommunication(repo, communicationType, ids);
+    return logEmailCommunication(repo, communicationType, ids, details);
   });
 }
 

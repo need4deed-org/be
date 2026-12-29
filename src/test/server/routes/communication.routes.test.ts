@@ -354,6 +354,28 @@ describe("communication routes", () => {
     expect(data).not.toHaveProperty("volunteerId");
   });
 
+  it("POST /agent/:id/communication saves only the contact fields, not a note or another owner", async () => {
+    const res = await fastify.inject({
+      method: "POST",
+      url: `/agent/${agent.id}/communication`,
+      payload: {
+        contactType: ContactType.CALL,
+        contactMethod: ContactMethodType.PHONE,
+        date: new Date().toISOString(),
+        note: "Smuggled note",
+        volunteerId: volunteer.id,
+      },
+      cookies: { [accessCookieName]: cookie },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(
+      await fastify.db.communicationRepository.findOneByOrFail({
+        id: res.json().data.id,
+      }),
+    ).toMatchObject({ note: null, volunteerId: null, agentId: agent.id });
+  });
+
   describe("briefing", () => {
     const statusOf = async () =>
       (

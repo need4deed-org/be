@@ -57,10 +57,21 @@ type MatchEmailOutcome = "sent" | "already-sent" | "no-match";
 const emailAlreadySentMessage =
   "That email was already sent for this match, so the note would not be delivered.";
 
+function emailCommunicationDetails(
+  emailNote: string | undefined,
+  sender: FastifyRequest["authUser"],
+) {
+  return {
+    ...(sender && isStaffRole(sender.role) && { userId: sender.id }),
+    note: emailNote ?? null,
+  };
+}
+
 async function sendSuggestionEmail(
   fastify: FastifyInstance,
   id: number,
   emailNote: string | undefined,
+  sender: FastifyRequest["authUser"],
 ): Promise<MatchEmailOutcome> {
   const opportunityVolunteerRepository =
     fastify.db.opportunityVolunteerRepository;
@@ -87,10 +98,11 @@ async function sendSuggestionEmail(
   }
   const isAccompany =
     ov.opportunity?.type === ProfileVolunteeringType.ACCOMPANYING;
-  const comm = await claimEmailCommunication(CommunicationType.FIRST_INQUIRY, {
-    volunteerId: ov.volunteerId,
-    opportunityId: ov.opportunityId,
-  });
+  const comm = await claimEmailCommunication(
+    CommunicationType.FIRST_INQUIRY,
+    { volunteerId: ov.volunteerId, opportunityId: ov.opportunityId },
+    emailCommunicationDetails(emailNote, sender),
+  );
   if (!comm) {
     return "already-sent";
   }
@@ -174,6 +186,7 @@ async function sendMatchedEmails(
   fastify: FastifyInstance,
   id: number,
   emailNote: string | undefined,
+  sender: FastifyRequest["authUser"],
 ): Promise<MatchEmailOutcome> {
   const ov = await fastify.db.opportunityVolunteerRepository.findOne({
     where: { id },
@@ -206,6 +219,7 @@ async function sendMatchedEmails(
   const comm = await claimEmailCommunication(
     matchedCommunicationType(ov.opportunity?.type),
     { volunteerId: ov.volunteerId, opportunityId: ov.opportunityId },
+    emailCommunicationDetails(emailNote, sender),
   );
   if (!comm) {
     return "already-sent";
@@ -252,7 +266,7 @@ async function deliverMatchEmail(
     "The status was saved, but the email with your note was not sent";
   let outcome: MatchEmailOutcome;
   try {
-    outcome = await send(emailNote);
+    outcome = await send(emailNote.trim());
   } catch (err) {
     logger.error(`${label} with a note failed (ov ${id}): ${errorName(err)}`);
     throw new EmailNotSentError(
@@ -413,7 +427,13 @@ export default async function m2mOpportunityVolunteerRoutes(
           "emailSuggestion",
           opportunityVolunteer.id,
           emailNote,
-          (note) => sendSuggestionEmail(fastify, opportunityVolunteer.id, note),
+          (note) =>
+            sendSuggestionEmail(
+              fastify,
+              opportunityVolunteer.id,
+              note,
+              request.authUser,
+            ),
         );
       }
 
@@ -480,11 +500,11 @@ export default async function m2mOpportunityVolunteerRoutes(
       if (nextStatus !== prevStatus) {
         if (nextStatus === OpportunityVolunteerStatusType.PENDING) {
           await deliverMatchEmail("emailSuggestion", id, emailNote, (note) =>
-            sendSuggestionEmail(fastify, id, note),
+            sendSuggestionEmail(fastify, id, note, request.authUser),
           );
         } else if (nextStatus === OpportunityVolunteerStatusType.MATCHED) {
           await deliverMatchEmail("emailMatched", id, emailNote, (note) =>
-            sendMatchedEmails(fastify, id, note),
+            sendMatchedEmails(fastify, id, note, request.authUser),
           );
         }
       }

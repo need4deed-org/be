@@ -756,6 +756,7 @@
               "type": ["string", "null"],
               "format": "date"
             },
+            "note": { "type": "string" },
             "email": {
               "type": "object",
               "required": ["subject", "direction"],

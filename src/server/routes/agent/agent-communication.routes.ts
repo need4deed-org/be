@@ -63,11 +63,16 @@ export default function agentCommunicationRoutes(
     },
     async (request, reply) => {
       const agentId = Number(request.params.id);
-      rejectAgentReminder(request.body.remindOn);
+      const { contactType, contactMethod, communicationType, date, remindOn } =
+        request.body;
+      rejectAgentReminder(remindOn);
 
       const communicationRepository = fastify.db.communicationRepository;
       const communication = await communicationRepository.save({
-        ...request.body,
+        contactType,
+        contactMethod,
+        communicationType,
+        date,
         userId: request.authUser!.id,
         agentId,
       });

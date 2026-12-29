@@ -60,6 +60,11 @@ export default function volunteerCommunicationRoutes(
           communication.email = byCommunication.get(communication.id);
         });
       }
+      if (!isStaff) {
+        communications.forEach((communication) => {
+          communication.note = null;
+        });
+      }
 
       let visible = communications;
       if (agentAccess) {

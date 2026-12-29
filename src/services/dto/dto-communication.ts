@@ -17,6 +17,7 @@ export function dtoCommunication(
     agentId: communication.agentId ?? undefined,
     userId: communication.userId,
     remindOn: communication.remindOn ?? null,
+    ...(communication.note && { note: communication.note }),
     ...(email && {
       email: { subject: email.subject, direction: email.direction },
     }),

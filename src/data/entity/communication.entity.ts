@@ -54,6 +54,9 @@ export default class Communication {
   @Column({ type: "timestamptz", nullable: true })
   reminderSentAt?: Date | null;
 
+  @Column({ type: "text", nullable: true })
+  note?: string | null;
+
   @ManyToOne(() => Volunteer, {
     nullable: true,
     onDelete: "CASCADE",
