@@ -7,7 +7,7 @@ import {
   OpportunityType,
   UserRole,
 } from "need4deed-sdk";
-import { EntityManager } from "typeorm";
+import { EntityManager, FindOptionsWhere, In } from "typeorm";
 import {
   BadRequestError,
   NotFoundError,
@@ -585,7 +585,8 @@ async function writeDealLists(
   const update = <M extends { id: number }, L extends { id: number | string }>(
     m2mEntity: new () => M,
     list: L[],
-  ) => updateOptionList(dealId, m2mEntity, list, "deal", manager);
+    scope?: FindOptionsWhere<M>,
+  ) => updateOptionList(dealId, m2mEntity, list, "deal", manager, scope);
 
   if (
     ctx.body.opportunity_type === OpportunityType.ACCOMPANYING &&
@@ -616,7 +617,9 @@ async function writeDealLists(
   }
 
   if (languages) {
-    const success = await update(DealLanguage, languages);
+    const success = await update(DealLanguage, languages.items, {
+      purpose: In(languages.purposes),
+    });
     if (!success) {
       throw new BadRequestError(
         `Languages for opportunity (deal_id:${dealId}) not updated.`,

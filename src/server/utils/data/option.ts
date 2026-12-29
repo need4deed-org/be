@@ -163,6 +163,7 @@ export async function updateOptionList<
   list: L[],
   rootEntity: string = "deal",
   entityManager = dataSource.manager,
+  scope: FindOptionsWhere<M> = {},
 ): Promise<boolean> {
   const {
     relations,
@@ -192,6 +193,7 @@ export async function updateOptionList<
       const hostIdValue = host === rootEntity ? root.id : root[host].id;
 
       const where = {
+        ...scope,
         [hostId]: hostIdValue,
       } as FindOptionsWhere<M>;
 

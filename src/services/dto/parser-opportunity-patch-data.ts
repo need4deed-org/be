@@ -16,6 +16,10 @@ import { assertMaxTextLength, getDateObj } from "../utils";
 import { dealLanguageKey } from "./utils";
 
 type LanguagePatchItem = { id: number | string; purpose: LangPurpose };
+export type LanguagePatch = {
+  purposes: LangPurpose[];
+  items: LanguagePatchItem[];
+};
 
 export function assertOpportunityTextLengths(
   patch: Partial<Opportunity>,
@@ -111,23 +115,41 @@ export function parseOpportunity(body: ApiOpportunityPatch) {
             accompanyingDetails.appointmentTime || "00:00",
           )
         : undefined,
-      languages: dedupeLanguages([
-        ...(body?.languagesMain || []).map((l) => ({
-          id: l.id,
-          purpose: LangPurpose.GENERAL,
-        })),
-        ...(body?.languagesResidents || []).map((l) => ({
-          id: l.id,
-          purpose: LangPurpose.TRANSLATION,
-        })),
-        ...(accompanyingDetails?.refugeeLanguage || []).map((l) => ({
-          id: l.id,
-          purpose: LangPurpose.TRANSLATION,
-        })),
-      ]) as DataId[],
       skills: (body?.skills || []) as DataId[],
       activities: (body?.activities || []) as DataId[],
       schedule: (body.schedule || []) as DataId[],
     }),
+    languages: parseLanguagePatch(body),
+  };
+}
+
+const RESIDENTS_LANGUAGE_PURPOSES = [
+  LangPurpose.RECIPIENT,
+  LangPurpose.TRANSLATION,
+];
+
+function parseLanguagePatch(body: ApiOpportunityPatch): LanguagePatch | null {
+  const { languagesMain, languagesResidents } = body;
+  const refugeeLanguage = body.accompanyingDetails?.refugeeLanguage;
+  const sendsResidents = !!languagesResidents || !!refugeeLanguage?.length;
+  if (!languagesMain && !sendsResidents) {
+    return null;
+  }
+
+  const withPurpose = (
+    list: { id: number | string }[] | undefined,
+    purpose: LangPurpose,
+  ) => (list ?? []).map(({ id }) => ({ id, purpose }));
+
+  return {
+    purposes: [
+      ...(languagesMain ? [LangPurpose.GENERAL] : []),
+      ...(sendsResidents ? RESIDENTS_LANGUAGE_PURPOSES : []),
+    ],
+    items: dedupeLanguages([
+      ...withPurpose(languagesMain, LangPurpose.GENERAL),
+      ...withPurpose(languagesResidents, LangPurpose.TRANSLATION),
+      ...withPurpose(refugeeLanguage, LangPurpose.TRANSLATION),
+    ]),
   };
 }
