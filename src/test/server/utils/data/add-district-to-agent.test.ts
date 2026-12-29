@@ -1,10 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type Agent from "../../../../data/entity/opportunity/agent.entity";
 import { getDistrictFromPostcode } from "../../../../data/utils/get-district";
-import {
-  getDistrictToAgentHandler,
-  syncAgentDistrictFromPostcode,
-} from "../../../../server/utils";
+import { syncAgentDistrictFromPostcode } from "../../../../server/utils";
 
 vi.mock("../../../../data/utils/get-district", () => ({
   getDistrictFromPostcode: vi.fn(),
@@ -47,7 +44,7 @@ describe("syncAgentDistrictFromPostcode", () => {
     expect(result.districtId).toBe(7);
   });
 
-  it("overwrites an existing, already-set districtId — unlike addDistrictToAgent", async () => {
+  it("overwrites an existing, already-set districtId", async () => {
     const district = makeDistrict({ id: 9 });
     mockedGetDistrictFromPostcode.mockResolvedValue(district as any);
 
@@ -99,40 +96,5 @@ describe("syncAgentDistrictFromPostcode", () => {
 
     expect(result.districtId).toBeNull();
     expect(result.district).toBeNull();
-  });
-});
-
-// Regression guard: addDistrictToAgent (read-time helper) must keep its
-// original fill-only-if-empty behavior — the new write-time
-// syncAgentDistrictFromPostcode is deliberately a separate function rather
-// than a behavior change to this one, since GET routes rely on it never
-// overwriting an already-set district on every page load.
-describe("getDistrictToAgentHandler — addDistrictToAgent unchanged", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it("does not overwrite an already-set districtId", async () => {
-    const { addDistrictToAgent } = getDistrictToAgentHandler();
-    const agent = makeAgent({ districtId: 1 });
-
-    await addDistrictToAgent(agent);
-
-    expect(mockedGetDistrictFromPostcode).not.toHaveBeenCalled();
-    expect(agent.districtId).toBe(1);
-  });
-
-  it("fills district when districtId is unset and a district resolves", async () => {
-    const district = makeDistrict({ id: 3 });
-    mockedGetDistrictFromPostcode.mockResolvedValue(district as any);
-
-    const { addDistrictToAgent, updates } = getDistrictToAgentHandler();
-    const agent = makeAgent({ address: { postcode: {} } as any });
-
-    const result = await addDistrictToAgent(agent);
-
-    expect(result.district).toBe(district);
-    expect(result.districtId).toBe(district.id);
-    expect(updates).toContain(agent);
   });
 });

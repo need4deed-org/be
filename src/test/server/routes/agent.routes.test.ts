@@ -427,6 +427,18 @@ describe("PATCH /agent/:id organization details", () => {
       expect(updated.districtId).toBe(districtA.id);
     });
 
+    it("is found by filter[district] without ever having been fetched", async () => {
+      const res = await fastify.inject({
+        method: "GET",
+        url: `/agent?filter[district]=${districtA.id}`,
+        cookies: { [accessCookieName]: coordinatorCookie },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data.map((a: { id: number }) => a.id)).toEqual([
+        agent.id,
+      ]);
+    });
+
     it("recomputes district when the postcode changes on a subsequent PATCH", async () => {
       const res = await fastify.inject({
         method: "PATCH",

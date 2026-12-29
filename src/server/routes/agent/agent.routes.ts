@@ -50,7 +50,6 @@ import {
   assertRoleIn,
   createAddress,
   getAgentListWhereForCaller,
-  getDistrictToAgentHandler,
   getSkipTake,
   isStaffRole,
   patchOrReplaceAddress,
@@ -58,7 +57,6 @@ import {
   syncAgentDistrictFromPostcode,
   updateAgentLanguages,
   updateAgentServices,
-  updateBackfilledColumn,
 } from "../../utils";
 import { getAgentTagCandidates } from "../../utils/data/get-agent-tag-candidates";
 import { VOLUNTEER_GROUP_LOCK_KEY } from "../../utils/data/link-agent-organization";
@@ -176,18 +174,14 @@ export default async function agentRoutes(
           : undefined,
       });
 
-      const { addDistrictToAgent, updates } = getDistrictToAgentHandler();
-      const agentsDistrict = await Promise.all(agents.map(addDistrictToAgent));
-      await addAgentTypeServiceTranslations(agentsDistrict);
-
-      await updateBackfilledColumn(agentRepository, updates, "districtId");
+      await addAgentTypeServiceTranslations(agents);
 
       if (visibility) {
-        maskPii(agentsDistrict, visibility);
+        maskPii(agents, visibility);
       }
 
       const neededDistrictIds = new Map(
-        agentsDistrict.map((agent) => [
+        agents.map((agent) => [
           agent.id,
           getAgentDistrictIdNeedingCentroid(agent),
         ]),
@@ -200,7 +194,7 @@ export default async function agentRoutes(
         ),
       ]);
 
-      const data = agentsDistrict.map((agent) => {
+      const data = agents.map((agent) => {
         const districtId = neededDistrictIds.get(agent.id);
         return dtoAgentGetList(
           agent,
@@ -299,12 +293,8 @@ export default async function agentRoutes(
 
       assertAgentVisible(agent, request.authUser?.role);
 
-      const { addDistrictToAgent, updates } = getDistrictToAgentHandler();
-      const agentDistrict = await addDistrictToAgent(agent);
-      const agentComments = await addComments2Entity(agentDistrict);
+      const agentComments = await addComments2Entity(agent);
       await addAgentTypeServiceTranslations([agentComments]);
-
-      await updateBackfilledColumn(agentRepository, updates, "districtId");
 
       await maskForCaller(request, agentComments);
 

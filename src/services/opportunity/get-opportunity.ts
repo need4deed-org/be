@@ -9,7 +9,6 @@ import {
   addAgentTypeServiceTranslations,
   addComments2Entity,
   assertAgentCanReadOpportunity,
-  getDistrictToAgentHandler,
   getDistrictToOpportunityHandler,
   getOpportunityOrphanageAgent,
   updateBackfilledColumn,
@@ -83,18 +82,7 @@ export async function getOpportunityForCaller(
       `Opportunity (id:${id}) has no agent, adding to orphanage agent.`,
     );
   }
-  const { addDistrictToAgent, updates: districtUpdates } =
-    getDistrictToAgentHandler(true);
-  Object.assign(
-    opportunityComments.agent,
-    await addDistrictToAgent(opportunityComments.agent),
-  );
   await addAgentTypeServiceTranslations([opportunityComments.agent]);
-
-  if (districtUpdates.length) {
-    const agentRepository = fastify.db.agentRepository;
-    await agentRepository.save(districtUpdates);
-  }
 
   const { addDistrictToOpportunity, updates: opportunityUpdates } =
     getDistrictToOpportunityHandler();
