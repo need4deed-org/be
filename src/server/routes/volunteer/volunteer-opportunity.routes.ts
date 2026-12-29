@@ -12,7 +12,7 @@ import {
   ReplyDataCount,
 } from "../../types";
 import {
-  applyOwnedVolunteerScope,
+  applyVolunteerOpportunityScope,
   getCategoryToDealHandler,
   getOpportunityListWhere,
   getSkipTake,
@@ -82,7 +82,7 @@ export default async function volunteerOpportunityRoutes(
           agentId: In(scopedAgentIds),
         });
       }
-      await applyOwnedVolunteerScope(request, where);
+      await applyVolunteerOpportunityScope(request, where);
 
       const opportunityRepository = fastify.db.opportunityRepository;
 
