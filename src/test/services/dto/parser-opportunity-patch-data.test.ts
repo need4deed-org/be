@@ -1,6 +1,7 @@
 import {
   ApiOpportunityPatch,
   LangPurpose,
+  OpportunityType,
   TranslatedIntoType,
 } from "need4deed-sdk";
 import { Repository } from "typeorm";
@@ -78,7 +79,7 @@ describe("parseOpportunity", () => {
     expect(result.languages).toBeNull();
   });
 
-  it("maps refugeeLanguage to languages with TRANSLATION purpose", () => {
+  it("maps refugeeLanguage to languages with RECIPIENT purpose", () => {
     const result = parseOpportunity({
       accompanyingDetails: {
         refugeeLanguage: [{ id: 5 }, { id: 6 }],
@@ -88,8 +89,8 @@ describe("parseOpportunity", () => {
     expect(result.languages).toEqual({
       purposes: [LangPurpose.RECIPIENT, LangPurpose.TRANSLATION],
       items: [
-        { id: 5, purpose: LangPurpose.TRANSLATION },
-        { id: 6, purpose: LangPurpose.TRANSLATION },
+        { id: 5, purpose: LangPurpose.RECIPIENT },
+        { id: 6, purpose: LangPurpose.RECIPIENT },
       ],
     });
   });
@@ -103,12 +104,12 @@ describe("parseOpportunity", () => {
     });
 
     expect(result.languages?.items).toEqual([
-      { id: 5, purpose: LangPurpose.TRANSLATION },
-      { id: 7, purpose: LangPurpose.TRANSLATION },
+      { id: 5, purpose: LangPurpose.RECIPIENT },
+      { id: 7, purpose: LangPurpose.RECIPIENT },
     ]);
   });
 
-  it("keeps same id under different purposes (GENERAL + TRANSLATION)", () => {
+  it("keeps same id under different purposes (GENERAL + RECIPIENT)", () => {
     const result = parseOpportunity({
       languagesMain: [{ id: 5, title: "German" }],
       accompanyingDetails: {
@@ -124,7 +125,7 @@ describe("parseOpportunity", () => {
       ],
       items: [
         { id: 5, purpose: LangPurpose.GENERAL },
-        { id: 5, purpose: LangPurpose.TRANSLATION },
+        { id: 5, purpose: LangPurpose.RECIPIENT },
       ],
     });
   });
@@ -158,13 +159,43 @@ describe("parseOpportunity", () => {
     });
   });
 
-  it("leaves languages alone when refugeeLanguage is sent empty", () => {
-    const result = parseOpportunity({
-      accompanyingDetails: { refugeeLanguage: [] },
-    });
+  it.each([undefined, OpportunityType.ACCOMPANYING])(
+    "clears an accompanying opportunity's residents' languages when refugeeLanguage is sent empty (opportunity_type %s)",
+    (opportunityType) => {
+      const result = parseOpportunity(
+        {
+          opportunity_type: opportunityType,
+          accompanyingDetails: { refugeeLanguage: [] },
+        },
+        OpportunityType.ACCOMPANYING,
+      );
 
-    expect(result.languages).toBeNull();
-  });
+      expect(result.languages).toEqual({
+        purposes: [LangPurpose.RECIPIENT, LangPurpose.TRANSLATION],
+        items: [],
+      });
+    },
+  );
+
+  it.each([
+    [undefined, undefined],
+    [undefined, OpportunityType.REGULAR],
+    [OpportunityType.ACCOMPANYING, OpportunityType.REGULAR],
+    [OpportunityType.REGULAR, OpportunityType.ACCOMPANYING],
+  ])(
+    "leaves languages alone when refugeeLanguage is sent empty with opportunity_type %s on a %s opportunity",
+    (opportunityType, currentType) => {
+      const result = parseOpportunity(
+        {
+          opportunity_type: opportunityType,
+          accompanyingDetails: { refugeeLanguage: [] },
+        },
+        currentType,
+      );
+
+      expect(result.languages).toBeNull();
+    },
+  );
 
   it("skips in-place agent edit when agent.id is sent (relink intent)", () => {
     const result = parseOpportunity({

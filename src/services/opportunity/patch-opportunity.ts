@@ -688,7 +688,7 @@ export async function patchOpportunity(
     fastify.db.languageRepository,
   );
 
-  const parsed = parseOpportunity(body);
+  const parsed = parseOpportunity(body, opportunity.type);
   const agentLinkId = body.agent?.id;
   const contactLinkId = body.contact?.id;
 

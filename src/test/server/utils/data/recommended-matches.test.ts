@@ -1,4 +1,4 @@
-import { OpportunityType } from "need4deed-sdk";
+import { LangPurpose, OpportunityType } from "need4deed-sdk";
 import { describe, expect, it } from "vitest";
 import {
   isGermanOpportunity,
@@ -61,6 +61,25 @@ describe("isGermanOpportunity", () => {
 });
 
 describe("matchScore", () => {
+  it.each([
+    [OpportunityType.REGULAR, LangPurpose.GENERAL, 2],
+    [OpportunityType.REGULAR, LangPurpose.RECIPIENT, 2],
+    [OpportunityType.ACCOMPANYING, LangPurpose.RECIPIENT, 2],
+    [OpportunityType.ACCOMPANYING, LangPurpose.GENERAL, 0],
+  ])("scores a %s opportunity's %s language", (type, purpose, score) => {
+    const opportunity = {
+      type,
+      deal: {
+        dealTimeslot: [],
+        dealLanguage: [{ languageId: 5, purpose }],
+      },
+    };
+    const volunteer = {
+      deal: { dealLanguage: [{ languageId: 5 }], dealTimeslot: [] },
+    };
+    expect(matchScore(opportunity as any, volunteer as any)).toBe(score);
+  });
+
   it("scores the appointment district of an accompanying opportunity", () => {
     const opportunity = {
       type: OpportunityType.ACCOMPANYING,

@@ -388,3 +388,30 @@ export function getNameFields(name: string) {
     middleName: names.join(" ") || undefined,
   };
 }
+
+export const MAIN_COMMUNICATION_ISO_CODES: readonly string[] = ["de", "en"];
+
+export const RESIDENTS_LANGUAGE_PURPOSES: readonly LangPurpose[] = [
+  LangPurpose.RECIPIENT,
+  LangPurpose.TRANSLATION,
+];
+
+export function residentsLanguages(
+  dealLanguage: DealLanguage[],
+): DealLanguage[] {
+  const seen = new Set<number>();
+  return dealLanguage.filter((dl) => {
+    if (!dl || !RESIDENTS_LANGUAGE_PURPOSES.includes(dl.purpose)) {
+      return false;
+    }
+    const languageId = dl.language?.id ?? dl.languageId;
+    if (languageId === undefined) {
+      return true;
+    }
+    if (seen.has(languageId)) {
+      return false;
+    }
+    seen.add(languageId);
+    return true;
+  });
+}

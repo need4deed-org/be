@@ -11,7 +11,10 @@ import DealLanguage from "../../../data/entity/m2m/deal-language";
 import Language from "../../../data/entity/profile/language.entity";
 import { dealParserOpportunity } from "../../../services/dto/parser-deal-opportunity";
 import { dealParser } from "../../../services/dto/parser-deal-volunteer";
-import { uniqueDealLanguages } from "../../../services/dto/utils";
+import {
+  residentsLanguages,
+  uniqueDealLanguages,
+} from "../../../services/dto/utils";
 
 const language = (id: number) => Object.assign(new Language(), { id });
 
@@ -53,6 +56,37 @@ describe("uniqueDealLanguages", () => {
   });
 });
 
+describe("residentsLanguages", () => {
+  it("keeps residents' purposes, one row per language", () => {
+    const rows = [
+      new DealLanguage({ language: language(1), purpose: LangPurpose.GENERAL }),
+      new DealLanguage({
+        language: language(2),
+        purpose: LangPurpose.RECIPIENT,
+      }),
+      new DealLanguage({
+        language: language(2),
+        purpose: LangPurpose.TRANSLATION,
+      }),
+      new DealLanguage({
+        language: language(3),
+        purpose: LangPurpose.TRANSLATION,
+      }),
+    ];
+
+    expect(residentsLanguages(rows)).toEqual([rows[1], rows[3]]);
+  });
+
+  it("keeps rows without a language id", () => {
+    const rows = [
+      new DealLanguage({ purpose: LangPurpose.RECIPIENT }),
+      new DealLanguage({ purpose: LangPurpose.RECIPIENT }),
+    ];
+
+    expect(residentsLanguages(rows)).toEqual(rows);
+  });
+});
+
 describe("legacy deal parsers", () => {
   beforeAll(async () => {
     if (!dataSource.isInitialized) {
@@ -73,15 +107,18 @@ describe("legacy deal parsers", () => {
   });
 
   it.each([
-    [OpportunityLegacyType.ACCOMPANYING, LangPurpose.RECIPIENT],
-    [OpportunityLegacyType.VOLUNTEERING, LangPurpose.GENERAL],
+    [OpportunityLegacyType.ACCOMPANYING, "de", LangPurpose.RECIPIENT],
+    [OpportunityLegacyType.ACCOMPANYING, "ar", LangPurpose.RECIPIENT],
+    [OpportunityLegacyType.VOLUNTEERING, "de", LangPurpose.GENERAL],
+    [OpportunityLegacyType.VOLUNTEERING, "en", LangPurpose.GENERAL],
+    [OpportunityLegacyType.VOLUNTEERING, "ar", LangPurpose.RECIPIENT],
   ])(
-    "saves a legacy %s opportunity's languages as %s",
-    async (opportunityType, purpose) => {
+    "saves a legacy %s opportunity's language %s as %s",
+    async (opportunityType, isoCode, purpose) => {
       const deal = await dealParserOpportunity(
         {
           opportunity_type: opportunityType,
-          languages: ["de"],
+          languages: [isoCode],
         } as unknown as OpportunityLegacyFormData,
         "10115",
       );

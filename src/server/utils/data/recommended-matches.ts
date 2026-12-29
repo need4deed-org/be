@@ -12,7 +12,10 @@ import {
   getOpportunityDescription,
   getOpportunityLocation,
 } from "../../../services/dto/dto-opportunity";
-import { getAvailability } from "../../../services/dto/utils";
+import {
+  getAvailability,
+  RESIDENTS_LANGUAGE_PURPOSES,
+} from "../../../services/dto/utils";
 
 const GERMAN_SUPPORT_CATEGORY = "de-lng-support";
 const GERMAN_MENTION = /\b(german(?!y\b)|deutsch(?!land))/i;
@@ -116,8 +119,8 @@ export function matchScore(
 ): number {
   const languagePurposes =
     opportunity.type === OpportunityType.ACCOMPANYING
-      ? [LangPurpose.RECIPIENT, LangPurpose.TRANSLATION]
-      : [LangPurpose.GENERAL];
+      ? RESIDENTS_LANGUAGE_PURPOSES
+      : [LangPurpose.GENERAL, ...RESIDENTS_LANGUAGE_PURPOSES];
   const opportunityLanguages = new Set(
     (opportunity.deal?.dealLanguage ?? [])
       .filter((dealLanguage) => languagePurposes.includes(dealLanguage.purpose))

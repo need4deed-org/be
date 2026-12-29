@@ -1,4 +1,4 @@
-import { TranslatedIntoType } from "need4deed-sdk";
+import { LangPurpose, TranslatedIntoType } from "need4deed-sdk";
 import { describe, expect, it } from "vitest";
 import Postcode from "../../../data/entity/location/postcode.entity";
 import DealLanguage from "../../../data/entity/m2m/deal-language";
@@ -16,9 +16,13 @@ const buildAccompanying = (overrides: Partial<Accompanying> = {}) =>
     ...overrides,
   });
 
-const buildDealLanguage = (languageId: number) =>
+const buildDealLanguage = (
+  languageId: number,
+  purpose = LangPurpose.RECIPIENT,
+) =>
   new DealLanguage({
     language: { id: languageId } as DealLanguage["language"],
+    purpose,
   });
 
 describe("dtoOpportunityAccompanying", () => {
@@ -59,9 +63,19 @@ describe("dtoOpportunityAccompanying", () => {
 
   it("lists a refugee language once when it has two purposes", () => {
     const result = dtoOpportunityAccompanying(buildAccompanying(), TEST_DATE, [
-      buildDealLanguage(7),
-      buildDealLanguage(7),
+      buildDealLanguage(7, LangPurpose.RECIPIENT),
+      buildDealLanguage(7, LangPurpose.TRANSLATION),
       buildDealLanguage(9),
+    ]);
+
+    expect(result.refugeeLanguage).toEqual([{ id: 7 }, { id: 9 }]);
+  });
+
+  it("leaves main communication languages out of refugeeLanguage", () => {
+    const result = dtoOpportunityAccompanying(buildAccompanying(), TEST_DATE, [
+      buildDealLanguage(1, LangPurpose.GENERAL),
+      buildDealLanguage(7, LangPurpose.TRANSLATION),
+      buildDealLanguage(9, LangPurpose.RECIPIENT),
     ]);
 
     expect(result.refugeeLanguage).toEqual([{ id: 7 }, { id: 9 }]);

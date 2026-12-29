@@ -18,7 +18,7 @@ import { DealType } from "../../data/types";
 import { getPostcode } from "../../data/utils";
 import { getLanguageTitle, getProfileEntityByTitle } from "../../server/utils";
 import { buildDealTimeslots } from "./build-deal-timeslots";
-import { uniqueDealLanguages } from "./utils";
+import { MAIN_COMMUNICATION_ISO_CODES, uniqueDealLanguages } from "./utils";
 
 export async function dealParserOpportunity(
   formData: OpportunityLegacyFormData,
@@ -62,9 +62,10 @@ export async function dealParserOpportunity(
       .map((l) => ({
         isoCode: l,
         purpose:
-          formData.opportunity_type === OpportunityLegacyType.ACCOMPANYING
-            ? LangPurpose.RECIPIENT
-            : LangPurpose.GENERAL,
+          formData.opportunity_type !== OpportunityLegacyType.ACCOMPANYING &&
+          MAIN_COMMUNICATION_ISO_CODES.includes(l)
+            ? LangPurpose.GENERAL
+            : LangPurpose.RECIPIENT,
       }))
       .map(async ({ isoCode, purpose }) => ({
         title: await getLanguageTitle(isoCode),

@@ -1,4 +1,4 @@
-import { TranslatedIntoType } from "need4deed-sdk";
+import { LangPurpose, TranslatedIntoType } from "need4deed-sdk";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchJsonFromUrl } from "../../../data/utils";
 import { sendEmailNewAccompanying } from "../../../services/notify/events/email-new-accompanying";
@@ -93,8 +93,14 @@ describe("sendEmailNewAccompanying", () => {
       buildOpportunity({
         deal: {
           dealLanguage: [
-            { language: { title: "German", translation: "Deutsch" } },
-            { language: { title: "English", translation: undefined } },
+            {
+              language: { id: 1, title: "German", translation: "Deutsch" },
+              purpose: LangPurpose.RECIPIENT,
+            },
+            {
+              language: { id: 2, title: "English", translation: undefined },
+              purpose: LangPurpose.TRANSLATION,
+            },
           ],
         },
       }),
@@ -103,6 +109,30 @@ describe("sendEmailNewAccompanying", () => {
     const msg = send.mock.calls[0][0];
     expect(msg.text).toContain(
       "Sprachen: Deutsch/Englisch-Deutsch, Deutsch/Englisch-English",
+    );
+  });
+
+  it("leaves the opportunity's main communication languages out of the pairs", async () => {
+    await sendEmailNewAccompanying(
+      email,
+      buildOpportunity({
+        deal: {
+          dealLanguage: [
+            {
+              language: { id: 1, title: "German", translation: "Deutsch" },
+              purpose: LangPurpose.GENERAL,
+            },
+            {
+              language: { id: 3, title: "Arabic", translation: "Arabisch" },
+              purpose: LangPurpose.RECIPIENT,
+            },
+          ],
+        },
+      }),
+    );
+
+    expect(send.mock.calls[0][0].text).toContain(
+      "Sprachen: Deutsch/Englisch-Arabisch\n",
     );
   });
 
