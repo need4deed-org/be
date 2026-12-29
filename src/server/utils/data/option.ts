@@ -226,13 +226,19 @@ export async function updateOptionList<
         "languageId" | "purpose" | "proficiency"
       >[];
       const currentProficiency = (item: L) => {
-        const sameLanguage = currentLanguages.filter(
-          (row) => row.languageId === Number(item.id) && row.proficiency,
-        );
-        return (
-          sameLanguage.find((row) => row.purpose === purposeOf(item)) ??
-          sameLanguage[0]
-        )?.proficiency;
+        const purposes =
+          purposeOf(item) === LangPurpose.RECIPIENT
+            ? [LangPurpose.RECIPIENT, LangPurpose.TRANSLATION]
+            : [purposeOf(item)];
+        const replaced = purposes
+          .map((purpose) =>
+            currentLanguages.find(
+              (row) =>
+                row.languageId === Number(item.id) && row.purpose === purpose,
+            ),
+          )
+          .find(Boolean);
+        return replaced ? replaced.proficiency : undefined;
       };
 
       const newList = uniqueList.map((item) => {
@@ -258,7 +264,7 @@ export async function updateOptionList<
     return true;
   } catch (error) {
     logger.warn(
-      `Error ${error.message} updating list: ${m2mEntity.name} for volunteer id=${rootId}`,
+      `Error ${error.message} updating list: ${m2mEntity.name} for ${rootEntity} id=${rootId}`,
     );
     return false;
   }

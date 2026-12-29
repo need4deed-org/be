@@ -171,15 +171,9 @@ describe("PATCH /opportunity/:id languages", () => {
     );
   };
 
-  const getProficiencies = () =>
+  const getLanguages = (withProficiency = false) =>
     fastify.db.dealRepository.manager.query(
-      `SELECT language_id, purpose, proficiency FROM "public"."deal_language" WHERE deal_id = $1 ORDER BY purpose::text, language_id`,
-      [deal!.id],
-    );
-
-  const getLanguages = () =>
-    fastify.db.dealRepository.manager.query(
-      `SELECT language_id, purpose FROM "public"."deal_language" WHERE deal_id = $1 ORDER BY purpose::text, language_id`,
+      `SELECT language_id, purpose${withProficiency ? ", proficiency" : ""} FROM "public"."deal_language" WHERE deal_id = $1 ORDER BY purpose::text, language_id`,
       [deal!.id],
     );
 
@@ -283,7 +277,7 @@ describe("PATCH /opportunity/:id languages", () => {
     }
   });
 
-  it("keeps the proficiency of re-sent languages, also across purposes", async () => {
+  it("keeps the proficiency of re-sent languages, including translation re-saved as recipient", async () => {
     await setLanguages([
       [german, LangPurpose.GENERAL, LangProficiency.FLUENT],
       [arabic, LangPurpose.RECIPIENT, LangProficiency.NATIVE],
@@ -291,54 +285,59 @@ describe("PATCH /opportunity/:id languages", () => {
     ]);
 
     const res = await patch({
+      accompanyingDetails: {
+        refugeeLanguage: [{ id: arabic.id }, { id: english.id }],
+      },
+    });
+    expect(res.statusCode, res.body).toBe(204);
+
+    expect(await getLanguages(true)).toEqual(
+      [
+        [german, LangPurpose.GENERAL, LangProficiency.FLUENT],
+        [arabic, LangPurpose.RECIPIENT, LangProficiency.NATIVE],
+        [english, LangPurpose.RECIPIENT, LangProficiency.BEGINNER],
+      ]
+        .map(([language, purpose, proficiency]) => ({
+          language_id: (language as Language).id,
+          purpose,
+          proficiency,
+        }))
+        .sort(
+          (a, b) =>
+            String(a.purpose).localeCompare(String(b.purpose)) ||
+            a.language_id - b.language_id,
+        ),
+    );
+  });
+
+  it("gives a language new to a purpose the default proficiency", async () => {
+    await setLanguages([[german, LangPurpose.GENERAL, LangProficiency.FLUENT]]);
+
+    const res = await patch({
       languagesMain: [{ id: german.id, title: german.title }],
       languagesResidents: [
-        { id: arabic.id, title: arabic.title },
-        { id: english.id, title: english.title },
         { id: german.id, title: german.title },
+        { id: arabic.id, title: arabic.title },
       ],
     });
     expect(res.statusCode, res.body).toBe(204);
 
-    expect(await getProficiencies()).toEqual([
-      {
-        language_id: german.id,
-        purpose: LangPurpose.GENERAL,
-        proficiency: LangProficiency.FLUENT,
-      },
-      ...[
-        [english, LangProficiency.BEGINNER],
-        [arabic, LangProficiency.NATIVE],
-        [german, LangProficiency.FLUENT],
+    expect(await getLanguages(true)).toEqual(
+      [
+        [german, LangPurpose.GENERAL, LangProficiency.FLUENT],
+        [german, LangPurpose.RECIPIENT, LangProficiency.ADVANCED],
+        [arabic, LangPurpose.RECIPIENT, LangProficiency.ADVANCED],
       ]
-        .map(([language, proficiency]) => ({
+        .map(([language, purpose, proficiency]) => ({
           language_id: (language as Language).id,
-          purpose: LangPurpose.RECIPIENT,
+          purpose,
           proficiency,
         }))
-        .sort((a, b) => a.language_id - b.language_id),
-    ]);
-  });
-
-  it("gives a newly added language the default proficiency", async () => {
-    await setLanguages([[german, LangPurpose.GENERAL, LangProficiency.FLUENT]]);
-
-    const res = await patch({
-      languagesResidents: [{ id: arabic.id, title: arabic.title }],
-    });
-    expect(res.statusCode, res.body).toBe(204);
-
-    expect(await getProficiencies()).toEqual([
-      {
-        language_id: german.id,
-        purpose: LangPurpose.GENERAL,
-        proficiency: LangProficiency.FLUENT,
-      },
-      {
-        language_id: arabic.id,
-        purpose: LangPurpose.RECIPIENT,
-        proficiency: LangProficiency.ADVANCED,
-      },
-    ]);
+        .sort(
+          (a, b) =>
+            String(a.purpose).localeCompare(String(b.purpose)) ||
+            a.language_id - b.language_id,
+        ),
+    );
   });
 });
