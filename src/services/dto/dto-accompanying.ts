@@ -19,9 +19,9 @@ export function dtoOpportunityAccompanying(
         refugeeNumber: accompanying.phone,
         refugeeName: accompanying.name,
         appointmentLanguage: accompanying.languageToTranslate,
-        refugeeLanguage: dealLanguage
-          .filter(Boolean)
-          .map((pl): OptionById => ({ id: pl.language.id })),
+        refugeeLanguage: [
+          ...new Set(dealLanguage.filter(Boolean).map((pl) => pl.language.id)),
+        ].map((id): OptionById => ({ id })),
         ...(accompanying.postcode?.value
           ? { appointmentPostcode: accompanying.postcode.value }
           : {}),

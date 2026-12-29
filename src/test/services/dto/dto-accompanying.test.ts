@@ -57,6 +57,16 @@ describe("dtoOpportunityAccompanying", () => {
     expect(result.refugeeLanguage).toEqual([{ id: 7 }, { id: 9 }]);
   });
 
+  it("lists a refugee language once when it has two purposes", () => {
+    const result = dtoOpportunityAccompanying(buildAccompanying(), TEST_DATE, [
+      buildDealLanguage(7),
+      buildDealLanguage(7),
+      buildDealLanguage(9),
+    ]);
+
+    expect(result.refugeeLanguage).toEqual([{ id: 7 }, { id: 9 }]);
+  });
+
   it("omits appointmentPostcode when accompanying.postcode is absent", () => {
     const result = dtoOpportunityAccompanying(buildAccompanying(), TEST_DATE);
 
