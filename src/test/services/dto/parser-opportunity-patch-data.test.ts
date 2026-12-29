@@ -159,25 +159,43 @@ describe("parseOpportunity", () => {
     });
   });
 
-  it("clears the residents' languages when refugeeLanguage is sent empty outside a type switch", () => {
-    const result = parseOpportunity({
-      accompanyingDetails: { refugeeLanguage: [] },
-    });
+  it.each([undefined, OpportunityType.ACCOMPANYING])(
+    "clears an accompanying opportunity's residents' languages when refugeeLanguage is sent empty (opportunity_type %s)",
+    (opportunityType) => {
+      const result = parseOpportunity(
+        {
+          opportunity_type: opportunityType,
+          accompanyingDetails: { refugeeLanguage: [] },
+        },
+        OpportunityType.ACCOMPANYING,
+      );
 
-    expect(result.languages).toEqual({
-      purposes: [LangPurpose.RECIPIENT, LangPurpose.TRANSLATION],
-      items: [],
-    });
-  });
+      expect(result.languages).toEqual({
+        purposes: [LangPurpose.RECIPIENT, LangPurpose.TRANSLATION],
+        items: [],
+      });
+    },
+  );
 
-  it("leaves languages alone when a type switch sends refugeeLanguage empty", () => {
-    const result = parseOpportunity({
-      opportunity_type: OpportunityType.ACCOMPANYING,
-      accompanyingDetails: { refugeeLanguage: [] },
-    });
+  it.each([
+    [undefined, undefined],
+    [undefined, OpportunityType.REGULAR],
+    [OpportunityType.ACCOMPANYING, OpportunityType.REGULAR],
+    [OpportunityType.REGULAR, OpportunityType.ACCOMPANYING],
+  ])(
+    "leaves languages alone when refugeeLanguage is sent empty with opportunity_type %s on a %s opportunity",
+    (opportunityType, currentType) => {
+      const result = parseOpportunity(
+        {
+          opportunity_type: opportunityType,
+          accompanyingDetails: { refugeeLanguage: [] },
+        },
+        currentType,
+      );
 
-    expect(result.languages).toBeNull();
-  });
+      expect(result.languages).toBeNull();
+    },
+  );
 
   it("skips in-place agent edit when agent.id is sent (relink intent)", () => {
     const result = parseOpportunity({

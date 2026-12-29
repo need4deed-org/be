@@ -228,11 +228,10 @@ describe("PATCH /opportunity/:id languages", () => {
     ]);
   });
 
-  it("clears only the residents' languages when refugeeLanguage is sent empty", async () => {
+  it("keeps the residents' languages when a non-accompanying opportunity gets an empty refugeeLanguage", async () => {
     await setLanguages([
       [german, LangPurpose.GENERAL],
       [arabic, LangPurpose.RECIPIENT],
-      [english, LangPurpose.TRANSLATION],
     ]);
 
     const res = await patch({ accompanyingDetails: { refugeeLanguage: [] } });
@@ -240,6 +239,33 @@ describe("PATCH /opportunity/:id languages", () => {
 
     expect(await getLanguages()).toEqual([
       { language_id: german.id, purpose: LangPurpose.GENERAL },
+      { language_id: arabic.id, purpose: LangPurpose.RECIPIENT },
     ]);
+  });
+
+  it("clears only the residents' languages when an accompanying opportunity gets an empty refugeeLanguage", async () => {
+    await fastify.db.opportunityRepository.update(opportunity!.id, {
+      type: OpportunityType.ACCOMPANYING,
+    });
+    try {
+      await setLanguages([
+        [german, LangPurpose.GENERAL],
+        [arabic, LangPurpose.RECIPIENT],
+        [english, LangPurpose.TRANSLATION],
+      ]);
+
+      const res = await patch({
+        accompanyingDetails: { refugeeLanguage: [] },
+      });
+      expect(res.statusCode, res.body).toBe(204);
+
+      expect(await getLanguages()).toEqual([
+        { language_id: german.id, purpose: LangPurpose.GENERAL },
+      ]);
+    } finally {
+      await fastify.db.opportunityRepository.update(opportunity!.id, {
+        type: OpportunityType.REGULAR,
+      });
+    }
   });
 });

@@ -41,7 +41,10 @@ function buildOv(opportunityOver: Record<string, unknown> = {}) {
       onetimer: { date: new Date("2026-03-05T13:30:00.000Z") },
       deal: {
         dealLanguage: [
-          { language: { title: "Arabic", translation: "Arabisch" } },
+          {
+            language: { title: "Arabic", translation: "Arabisch" },
+            purpose: "recipient",
+          },
         ],
       },
       ...opportunityOver,

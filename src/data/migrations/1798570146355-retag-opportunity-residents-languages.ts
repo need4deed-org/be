@@ -9,14 +9,17 @@ export class RetagOpportunityResidentsLanguages1798570146355
 
   static retagSql(dealIds = OPPORTUNITY_DEALS): string[] {
     const table = `"public"."deal_language"`;
-    const residentsSource = `(
-      dl."purpose" = 'translation'
-      OR (dl."purpose" = 'general' AND dl."language_id" NOT IN (SELECT "id" FROM "public"."language" WHERE "iso_code" IN ('de', 'en')))
+    const isResidents = (alias: string) => `(
+      ${alias}."purpose" = 'translation'
+      OR (${alias}."purpose" = 'general' AND ${alias}."language_id" NOT IN (SELECT "id" FROM "public"."language" WHERE "iso_code" IN ('de', 'en')))
     )`;
+    const sameLanguage = (alias: string) =>
+      `${alias}."deal_id" = dl."deal_id" AND ${alias}."language_id" = dl."language_id"`;
     return [
-      `DELETE FROM ${table} dl WHERE dl."deal_id" IN (${dealIds}) AND ${residentsSource} AND EXISTS (SELECT 1 FROM ${table} r WHERE r."deal_id" = dl."deal_id" AND r."language_id" = dl."language_id" AND r."purpose" = 'recipient')`,
-      `DELETE FROM ${table} dl WHERE dl."deal_id" IN (${dealIds}) AND dl."purpose" = 'general' AND ${residentsSource} AND EXISTS (SELECT 1 FROM ${table} t WHERE t."deal_id" = dl."deal_id" AND t."language_id" = dl."language_id" AND t."purpose" = 'translation')`,
-      `UPDATE ${table} dl SET "purpose" = 'recipient' WHERE dl."deal_id" IN (${dealIds}) AND ${residentsSource}`,
+      `UPDATE ${table} dl SET "proficiency" = (SELECT s."proficiency" FROM ${table} s WHERE ${sameLanguage("s")} AND s."id" <> dl."id" AND s."proficiency" IS NOT NULL AND ${isResidents("s")} ORDER BY s."id" LIMIT 1) WHERE dl."deal_id" IN (${dealIds}) AND dl."proficiency" IS NULL AND dl."purpose" IN ('recipient', 'translation')`,
+      `DELETE FROM ${table} dl WHERE dl."deal_id" IN (${dealIds}) AND ${isResidents("dl")} AND EXISTS (SELECT 1 FROM ${table} r WHERE ${sameLanguage("r")} AND r."purpose" = 'recipient')`,
+      `DELETE FROM ${table} dl WHERE dl."deal_id" IN (${dealIds}) AND dl."purpose" = 'general' AND ${isResidents("dl")} AND EXISTS (SELECT 1 FROM ${table} t WHERE ${sameLanguage("t")} AND t."purpose" = 'translation')`,
+      `UPDATE ${table} dl SET "purpose" = 'recipient' WHERE dl."deal_id" IN (${dealIds}) AND ${isResidents("dl")}`,
     ];
   }
 

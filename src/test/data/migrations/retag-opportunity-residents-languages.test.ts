@@ -1,4 +1,4 @@
-import { LangPurpose } from "need4deed-sdk";
+import { LangProficiency, LangPurpose } from "need4deed-sdk";
 import { beforeAll, describe, expect, it } from "vitest";
 import { dataSource } from "../../../data/data-source";
 import Deal from "../../../data/entity/deal.entity";
@@ -35,12 +35,12 @@ describe("RetagOpportunityResidentsLanguages migration", () => {
         new Deal({ type: DealType.OPPORTUNITY, postcodeId: postcode.id }),
       ]);
 
-      const rows: [Deal, string, LangPurpose][] = [
+      const rows: [Deal, string, LangPurpose, LangProficiency?][] = [
         [deal, "de", LangPurpose.GENERAL],
         [deal, "en", LangPurpose.GENERAL],
         [deal, "ar", LangPurpose.GENERAL],
-        [deal, "fa", LangPurpose.GENERAL],
-        [deal, "fa", LangPurpose.RECIPIENT],
+        [deal, "fa", LangPurpose.GENERAL, LangProficiency.NATIVE],
+        [deal, "fa", LangPurpose.RECIPIENT, null as unknown as LangProficiency],
         [deal, "ru", LangPurpose.GENERAL],
         [deal, "ru", LangPurpose.TRANSLATION],
         [deal, "uk", LangPurpose.TRANSLATION],
@@ -52,8 +52,13 @@ describe("RetagOpportunityResidentsLanguages migration", () => {
       ];
       await manager.save(
         rows.map(
-          ([{ id: dealId }, isoCode, purpose]) =>
-            new DealLanguage({ dealId, languageId: lang(isoCode), purpose }),
+          ([{ id: dealId }, isoCode, purpose, proficiency]) =>
+            new DealLanguage({
+              dealId,
+              languageId: lang(isoCode),
+              purpose,
+              proficiency,
+            }),
         ),
       );
 
@@ -70,21 +75,24 @@ describe("RetagOpportunityResidentsLanguages migration", () => {
             relations: { language: true },
           })
         )
-          .map(({ language, purpose }) => `${language.isoCode}:${purpose}`)
+          .map(
+            ({ language, purpose, proficiency }) =>
+              `${language.isoCode}:${purpose}:${proficiency}`,
+          )
           .sort();
 
       expect(await kept(deal.id)).toEqual([
-        "ar:recipient",
-        "de:general",
-        "en:general",
-        "fa:recipient",
-        "ru:recipient",
-        "tr:recipient",
-        "uk:recipient",
+        "ar:recipient:advanced",
+        "de:general:advanced",
+        "en:general:advanced",
+        "fa:recipient:native",
+        "ru:recipient:advanced",
+        "tr:recipient:advanced",
+        "uk:recipient:advanced",
       ]);
       expect(await kept(outOfScope.id)).toEqual([
-        "ar:general",
-        "uk:translation",
+        "ar:general:advanced",
+        "uk:translation:advanced",
       ]);
     } finally {
       await queryRunner.rollbackTransaction();

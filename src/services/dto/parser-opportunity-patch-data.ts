@@ -3,6 +3,7 @@ import {
   LangPurpose,
   OPPORTUNITY_DESCRIPTION_MAX_LENGTH,
   OPPORTUNITY_TITLE_MAX_LENGTH,
+  OpportunityType,
 } from "need4deed-sdk";
 import { In, Repository } from "typeorm";
 import { BadRequestError } from "../../config";
@@ -13,7 +14,11 @@ import Language from "../../data/entity/profile/language.entity";
 import { DataId } from "../../server/types";
 import { getEmptyPropsNull } from "../../server/utils/common";
 import { assertMaxTextLength, getDateObj } from "../utils";
-import { dealLanguageKey, MAIN_COMMUNICATION_ISO_CODES } from "./utils";
+import {
+  dealLanguageKey,
+  MAIN_COMMUNICATION_ISO_CODES,
+  RESIDENTS_LANGUAGE_PURPOSES,
+} from "./utils";
 
 type LanguagePatchItem = { id: number | string; purpose: LangPurpose };
 export type LanguagePatch = {
@@ -79,7 +84,10 @@ function dedupeLanguages(items: LanguagePatchItem[]): LanguagePatchItem[] {
   });
 }
 
-export function parseOpportunity(body: ApiOpportunityPatch) {
+export function parseOpportunity(
+  body: ApiOpportunityPatch,
+  currentType?: OpportunityType,
+) {
   if (!body) {
     throw new BadRequestError("invalid body for parseOpportunity.");
   }
@@ -119,19 +127,20 @@ export function parseOpportunity(body: ApiOpportunityPatch) {
       activities: (body?.activities || []) as DataId[],
       schedule: (body.schedule || []) as DataId[],
     }),
-    languages: parseLanguagePatch(body),
+    languages: parseLanguagePatch(body, currentType),
   };
 }
 
-const RESIDENTS_LANGUAGE_PURPOSES = [
-  LangPurpose.RECIPIENT,
-  LangPurpose.TRANSLATION,
-];
-
-function parseLanguagePatch(body: ApiOpportunityPatch): LanguagePatch | null {
+function parseLanguagePatch(
+  body: ApiOpportunityPatch,
+  currentType?: OpportunityType,
+): LanguagePatch | null {
   const { languagesMain, languagesResidents } = body;
   const refugeeLanguage = body.accompanyingDetails?.refugeeLanguage;
-  const clearsResidentsInPlace = !!refugeeLanguage && !body.opportunity_type;
+  const staysAccompanying =
+    currentType === OpportunityType.ACCOMPANYING &&
+    (body.opportunity_type ?? currentType) === currentType;
+  const clearsResidentsInPlace = !!refugeeLanguage && staysAccompanying;
   const sendsResidents =
     !!languagesResidents || !!refugeeLanguage?.length || clearsResidentsInPlace;
   if (!languagesMain && !sendsResidents) {

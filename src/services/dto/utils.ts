@@ -389,4 +389,14 @@ export function getNameFields(name: string) {
   };
 }
 
-export const MAIN_COMMUNICATION_ISO_CODES = ["de", "en"];
+export const MAIN_COMMUNICATION_ISO_CODES: readonly string[] = ["de", "en"];
+
+export const RESIDENTS_LANGUAGE_PURPOSES: readonly LangPurpose[] = [
+  LangPurpose.RECIPIENT,
+  LangPurpose.TRANSLATION,
+];
+
+export const residentsLanguages = (dealLanguage: DealLanguage[]) =>
+  dealLanguage.filter(
+    (dl) => dl && RESIDENTS_LANGUAGE_PURPOSES.includes(dl.purpose),
+  );
