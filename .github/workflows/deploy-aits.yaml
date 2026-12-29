@@ -5,22 +5,35 @@ on:
     branches: [develop]
   workflow_dispatch:
 
+permissions: {}
+
+concurrency:
+  group: deploy-aits
+  cancel-in-progress: false
+
 jobs:
-  build-and-deploy:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      # The published digests feed prod releases, so they must come from develop.
+      - name: Manual runs must start from develop
+        if: github.ref != 'refs/heads/develop'
+        run: |
+          echo "::error::Run deploy-aits from develop ('Use workflow from')."
+          exit 1
+
+  build-be:
+    needs: guard
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
-
-      # github.sha is already this repo's HEAD here (unlike fe/be's own
-      # reusable workflows, which get cross-repo-called and need an explicit
-      # git rev-parse) - resolving it explicitly anyway keeps this in sync
-      # with how build-fe.yaml does it, and avoids relying on github.sha
-      # continuing to mean the same thing if this job's trigger ever changes.
-      - id: sha
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        with:
+          ref: ${{ github.sha }}
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -29,42 +42,76 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push image
+      - name: Build and push be image
         id: build
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
-          tags: ghcr.io/need4deed-org/be:develop
+          tags: ghcr.io/need4deed-org/be:staging-next
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
           build-args: |
-            GIT_COMMIT_SHA=${{ steps.sha.outputs.sha }}
+            GIT_COMMIT_SHA=${{ github.sha }}
 
-      - name: Publish develop digest for prod release pipeline
-        # Fails the job before the AITS rollout on purpose, so AITS never runs a be that prod releases can't see
-        run: gh variable set BE_DEVELOP_DIGEST --repo need4deed-org/infra --body "${{ steps.build.outputs.digest }}"
-        env:
-          GH_TOKEN: ${{ secrets.PAT }}
+  build-bootstrap:
+    needs: guard
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build-bootstrap.yaml
+    with:
+      ref: ${{ github.sha }}
+      tag: staging-next
 
-      - name: Roll out new image on AITS
+  deploy:
+    needs: [build-be, build-bootstrap]
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Roll out the built images on AITS
         uses: appleboy/ssh-action@v1
+        env:
+          BE_IMAGE: ghcr.io/need4deed-org/be@${{ needs.build-be.outputs.digest }}
+          BOOTSTRAP_IMAGE: ghcr.io/need4deed-org/bootstrap@${{ needs.build-bootstrap.outputs.digest }}
         with:
           host: ${{ secrets.AITS_HOST }}
           username: ubuntu
           key: ${{ secrets.AITS_SSH_KEY }}
-          # rollout restart alone only proves the request was accepted, not that
-          # the new pod actually came up (be#868: a stuck/unschedulable pod left
-          # this reporting green for ~24h while AITS kept serving the old image).
-          # rollout status fails (and fails this step) if it doesn't roll out
-          # within the timeout.
+          envs: BE_IMAGE,BOOTSTRAP_IMAGE
+          # 220s: startupProbe ceiling (~180s) plus one readiness check.
           script: |
-            set -e
-            kubectl rollout restart deployment/be -n n4d-dev
-            # 120s was too tight for a legitimately slow-but-healthy cold start
-            # (observed ~85s just to bring up TypeORM/Fastify under this
-            # container's cpu limit) — the rollout succeeded but CI still
-            # reported failure. infra/base/be/deployment.yaml's startupProbe
-            # now absorbs that variance (worst case ~180s before it gives up),
-            # so this only needs to clear that ceiling plus one readiness
-            # check — not open all the way to 300s, which would blunt be#868's
-            # fast-fail on a genuinely stuck/unschedulable rollout.
-            kubectl rollout status deployment/be -n n4d-dev --timeout=220s
+            set -euo pipefail
+            for ref in "$BE_IMAGE" "$BOOTSTRAP_IMAGE"; do
+              case "$ref" in *@sha256:*) ;; *) echo "bad image ref: $ref"; exit 1 ;; esac
+            done
+            kubectl set image deployment/be be="$BE_IMAGE" bootstrap="$BOOTSTRAP_IMAGE" -n n4d-dev
+            kubectl rollout status deployment/be -n n4d-dev --timeout=220s \
+              || { kubectl rollout undo deployment/be -n n4d-dev; exit 1; }
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Promote the rolled-out builds to :staging
+        env:
+          BE_DIGEST: ${{ needs.build-be.outputs.digest }}
+          BOOTSTRAP_DIGEST: ${{ needs.build-bootstrap.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create -t ghcr.io/need4deed-org/be:staging "ghcr.io/need4deed-org/be@${BE_DIGEST}"
+          docker buildx imagetools create -t ghcr.io/need4deed-org/bootstrap:staging "ghcr.io/need4deed-org/bootstrap@${BOOTSTRAP_DIGEST}"
+
+      - name: Publish the staged digests for prod releases
+        env:
+          GH_TOKEN: ${{ secrets.PAT }}
+          BE_DIGEST: ${{ needs.build-be.outputs.digest }}
+          BOOTSTRAP_DIGEST: ${{ needs.build-bootstrap.outputs.digest }}
+        run: |
+          set -euo pipefail
+          gh variable set BE_DEVELOP_DIGEST --repo need4deed-org/infra --body "$BE_DIGEST"
+          gh variable set BOOTSTRAP_DEVELOP_DIGEST --repo need4deed-org/infra --body "$BOOTSTRAP_DIGEST"
