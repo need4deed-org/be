@@ -74,8 +74,8 @@ import {
   volunteerCommuteIdWhere,
 } from "../../utils";
 import {
-  agentAccessBasis,
   hasActivePastMatch,
+  lockCallerAgentAccess,
   resolveAgentVolunteerAccess,
 } from "../../utils/data/agent-volunteer-access";
 import { resolveCommentReadScope } from "../../utils/data/comment-read-scope";
@@ -418,14 +418,6 @@ export default async function volunteerRoutes(
       if (!isStaffRole(role) && !canManageAsAgent && !isSelf) {
         throw new UnauthorizedError();
       }
-      const accessBasis = canManageAsAgent
-        ? await agentAccessBasis(
-            volunteerRepository.manager,
-            request.authUser!.personId!,
-            volunteer.ownerAgentId,
-            false,
-          )
-        : null;
       await assertVolunteerNotErased(volunteerRepository.manager, id);
       const { leadFromChanges } = request.body;
       if (leadFromChanges?.length && !isStaffRole(role)) {
@@ -644,17 +636,15 @@ export default async function volunteerRoutes(
           if (isInactive(ownerAgent)) {
             throw new UnauthorizedError("This NGO is inactive.");
           }
-          const lockedBasis = await agentAccessBasis(
+          await lockCallerAgentAccess(manager, request.authUser!.personId!);
+          const access = await resolveAgentVolunteerAccess(
+            request,
+            id,
+            locked,
             manager,
-            request.authUser!.personId!,
-            locked.ownerAgentId,
-            true,
           );
-          if (lockedBasis !== accessBasis) {
-            throw new ConflictError(
-              `volunteer ${id}`,
-              `Access to volunteer (id=${id}) changed while saving; reload and retry.`,
-            );
+          if (!access.canManageVolunteer) {
+            throw new UnauthorizedError();
           }
         }
         const lockedAddress =

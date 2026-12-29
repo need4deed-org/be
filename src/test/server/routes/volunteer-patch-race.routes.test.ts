@@ -15,8 +15,10 @@ import Deal from "../../../data/entity/deal.entity";
 import Address from "../../../data/entity/location/address.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import Agent from "../../../data/entity/opportunity/agent.entity";
+import Organization from "../../../data/entity/organization.entity";
 import Person from "../../../data/entity/person.entity";
 import User from "../../../data/entity/user.entity";
+import VolunteerGroup from "../../../data/entity/volunteer-group.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
 import { hashPassword } from "../../../data/utils";
@@ -51,6 +53,8 @@ describe("PATCH /volunteer/:id racing other writes", () => {
   const volunteerIds: number[] = [];
   const agentIds: number[] = [];
   const addressIds: number[] = [];
+  const organizationIds: number[] = [];
+  const groupIds: number[] = [];
   let cookie: string;
 
   async function login(firstName: string, role: UserRole, personId?: number) {
@@ -128,7 +132,9 @@ describe("PATCH /volunteer/:id racing other writes", () => {
   afterAll(async () => {
     await fastify.db.volunteerRepository.delete({ id: In(volunteerIds) });
     await fastify.db.agentPersonRepository.delete({ agentId: In(agentIds) });
+    await fastify.db.volunteerGroupRepository.delete({ id: In(groupIds) });
     await fastify.db.agentRepository.delete({ id: In(agentIds) });
+    await fastify.db.organizationRepository.delete({ id: In(organizationIds) });
     await fastify.db.dealRepository.delete({ id: In(dealIds) });
     await fastify.db.userRepository.delete({ personId: In(personIds) });
     await fastify.db.personRepository.delete({ id: In(personIds) });
@@ -436,7 +442,7 @@ describe("PATCH /volunteer/:id racing other writes", () => {
     }
   });
 
-  it("answers 409 when the NGO member's membership ended between the first read and the lock", async () => {
+  it("refuses an NGO member's patch when their membership ended between the first read and the lock", async () => {
     const { volunteer, member, membership } =
       await ngoMemberAndVolunteer("Unmembered");
 
@@ -453,35 +459,52 @@ describe("PATCH /volunteer/:id racing other writes", () => {
         ),
     );
 
-    expect(res.statusCode, res.body).toBe(409);
+    expect(res.statusCode, res.body).toBe(403);
     const saved = await fastify.db.volunteerRepository.findOneByOrFail({
       id: volunteer.id,
     });
     expect(saved.statusTypes).not.toEqual([OpportunityType.EVENTS]);
   }, 20000);
 
-  it("answers 409 when the NGO member's role changed between the first read and the lock", async () => {
-    const { volunteer, member, membership } =
-      await ngoMemberAndVolunteer("Demoted");
+  it("refuses a group manager's patch when the group was removed between the first read and the lock", async () => {
+    const organization = await fastify.db.organizationRepository.save(
+      new Organization({ title: `Reread Org ${suffix}` }),
+    );
+    organizationIds.push(organization.id);
+    const { ngo: managerNgo, member: manager } =
+      await ngoMemberAndVolunteer("GroupManager");
+    await fastify.db.agentPersonRepository.update(
+      { agentId: managerNgo.id },
+      { role: AgentRoleType.MANAGER },
+    );
+    const { ngo: siblingNgo, volunteer } =
+      await ngoMemberAndVolunteer("GroupSibling");
+    await fastify.db.agentRepository.update(
+      { id: In([managerNgo.id, siblingNgo.id]) },
+      { organizationId: organization.id },
+    );
+    const group = await fastify.db.volunteerGroupRepository.save(
+      new VolunteerGroup({
+        title: `Reread Group ${suffix}`,
+        organizationId: organization.id,
+      }),
+    );
+    groupIds.push(group.id);
 
     const res = await raceWith(
-      async (manager) => {
-        await lockVolunteer(manager, volunteer.id);
-        await manager.update(
-          AgentPerson,
-          { id: membership.id },
-          { role: AgentRoleType.SOCIAL_WORKER },
-        );
+      async (txManager) => {
+        await lockVolunteer(txManager, volunteer.id);
+        await txManager.delete(VolunteerGroup, { id: group.id });
       },
       () =>
         patch(
           volunteer.id,
           { statusTypes: [OpportunityType.EVENTS] },
-          member.cookie,
+          manager.cookie,
         ),
     );
 
-    expect(res.statusCode, res.body).toBe(409);
+    expect(res.statusCode, res.body).toBe(403);
     const saved = await fastify.db.volunteerRepository.findOneByOrFail({
       id: volunteer.id,
     });

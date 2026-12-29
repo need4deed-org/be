@@ -5,6 +5,7 @@ import {
   AgentRoleType,
   UserRole,
 } from "need4deed-sdk";
+import { EntityManager } from "typeorm";
 import { UnauthorizedError } from "../../../config";
 import { getCallerAgentIds } from "./get-caller-agent-ids";
 import { isStaffRole } from "./is-staff-role";
@@ -27,8 +28,9 @@ type GroupMembershipRow = {
 
 export async function resolveGroupCoordinatorScope(
   request: FastifyRequest,
+  txManager?: EntityManager,
 ): Promise<GroupCoordinatorScope | null> {
-  if (request.groupCoordinatorScope !== undefined) {
+  if (request.groupCoordinatorScope !== undefined && !txManager) {
     return request.groupCoordinatorScope;
   }
 
@@ -38,7 +40,8 @@ export async function resolveGroupCoordinatorScope(
     return null;
   }
 
-  const manager = request.server?.db?.volunteerGroupRepository?.manager;
+  const manager =
+    txManager ?? request.server?.db?.volunteerGroupRepository?.manager;
   if (!manager) {
     request.groupCoordinatorScope = null;
     return null;
@@ -111,7 +114,7 @@ export async function resolveGroupCoordinatorScope(
           [[...orgIds]],
         ) as Promise<{ id: number; organization_id: number }[]>)
       : Promise.resolve([]),
-    getCallerAgentIds(request, user.personId),
+    getCallerAgentIds(request, user.personId, txManager),
   ]);
 
   for (const agent of orgAgents) {

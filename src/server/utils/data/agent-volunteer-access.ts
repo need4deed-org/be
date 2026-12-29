@@ -1,12 +1,12 @@
 import { FastifyRequest } from "fastify";
 import {
   AgentEngagementStatusType,
-  AgentMembershipStatus,
   OpportunityVolunteerStatusType,
   UserRole,
 } from "need4deed-sdk";
 import { EntityManager, In, Not } from "typeorm";
 import { NotFoundError, UnauthorizedError } from "../../../config";
+import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { resolveVolunteerVisibility } from "../pii/volunteer-visibility";
@@ -18,7 +18,10 @@ import {
   resolveGroupCoordinatorScope,
 } from "./group-scope";
 import { isStaffRole } from "./is-staff-role";
-import { getNeed4deedAgentId } from "./need4deed-agent";
+import {
+  getNeed4deedAgentId,
+  resolveNeed4deedAgentId,
+} from "./need4deed-agent";
 import { ngoOwnerId, withoutPlatformAgent } from "./platform-pool";
 
 export const MATCHED_VOLUNTEER_STATUSES = [
@@ -42,12 +45,17 @@ export type AgentVolunteerAccess = {
 
 export async function getActiveCallerAgentIds(
   request: FastifyRequest,
+  manager?: EntityManager,
 ): Promise<number[]> {
   const personId = request.authUser?.personId;
   if (personId === null || personId === undefined) {
     return [];
   }
-  const memberships = await getActiveAgentMemberships(personId);
+  const memberships = await getActiveAgentMemberships(
+    personId,
+    undefined,
+    manager,
+  );
   return [
     ...new Set(
       memberships
@@ -61,14 +69,22 @@ export async function resolveAgentVolunteerAccess(
   request: FastifyRequest,
   volunteerId: number,
   preloadedVolunteer?: Pick<Volunteer, "ownerAgentId"> | null,
+  manager?: EntityManager,
 ): Promise<AgentVolunteerAccess> {
   const [directAgentIds, groupScope, need4deedAgentId] = await Promise.all([
-    getActiveCallerAgentIds(request),
-    resolveGroupCoordinatorScope(request),
-    getNeed4deedAgentId(request),
+    getActiveCallerAgentIds(request, manager),
+    resolveGroupCoordinatorScope(request, manager),
+    manager ? resolveNeed4deedAgentId(manager) : getNeed4deedAgentId(request),
   ]);
 
-  const { db } = request.server;
+  const db = manager
+    ? {
+        agentRepository: manager.getRepository(Agent),
+        volunteerRepository: manager.getRepository(Volunteer),
+        opportunityVolunteerRepository:
+          manager.getRepository(OpportunityVolunteer),
+      }
+    : request.server.db;
   const activeGroupAgentIds = groupScope?.groupAgentIds.length
     ? (
         await db.agentRepository.find({
@@ -284,27 +300,25 @@ export async function hasActivePastMatch(
   });
 }
 
-export async function agentAccessBasis(
+export async function lockCallerAgentAccess(
   manager: EntityManager,
   personId: number,
-  ownerAgentId: number | null,
-  lock: boolean,
-): Promise<string> {
-  const forShare = lock ? "FOR SHARE OF ap, a" : "";
-  const memberships = await manager.query(
-    `SELECT ap."id", ap."agent_id", ap."role"::text AS "role", a."engagement_status"::text AS "status", a."organization_id"
-       FROM "public"."agent_person" ap
+): Promise<void> {
+  await manager.query(
+    `SELECT ap."id" FROM "public"."agent_person" ap
        JOIN "public"."agent" a ON a."id" = ap."agent_id"
-      WHERE ap."person_id" = $1 AND ap."status" = $2
-      ORDER BY ap."id" ${forShare}`,
-    [personId, AgentMembershipStatus.ACTIVE],
+      WHERE ap."person_id" = $1
+      FOR SHARE OF ap, a`,
+    [personId],
   );
-  const owner =
-    ownerAgentId === null
-      ? []
-      : await manager.query(
-          `SELECT "engagement_status"::text AS "status", "organization_id" FROM "public"."agent" WHERE "id" = $1 ${lock ? "FOR SHARE" : ""}`,
-          [ownerAgentId],
-        );
-  return JSON.stringify({ memberships, owner });
+  await manager.query(
+    `SELECT vg."id" FROM "public"."volunteer_group" vg
+       JOIN "public"."agent" a
+         ON vg."agent_id" = a."id"
+         OR (vg."organization_id" IS NOT NULL AND vg."organization_id" = a."organization_id")
+       JOIN "public"."agent_person" ap ON ap."agent_id" = a."id"
+      WHERE ap."person_id" = $1
+      FOR SHARE OF vg`,
+    [personId],
+  );
 }

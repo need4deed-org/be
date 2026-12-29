@@ -1,11 +1,13 @@
 import { FastifyRequest } from "fastify";
+import { EntityManager } from "typeorm";
 import { getActiveAgentMemberships } from "./get-agent-memberships";
 
 export async function getCallerAgentIds(
   request: FastifyRequest,
   personId: number | null | undefined,
+  manager?: EntityManager,
 ): Promise<number[]> {
-  if (request.callerAgentIds) {
+  if (request.callerAgentIds && !manager) {
     return request.callerAgentIds;
   }
 
@@ -13,7 +15,11 @@ export async function getCallerAgentIds(
     return [];
   }
 
-  const memberships = await getActiveAgentMemberships(personId);
+  const memberships = await getActiveAgentMemberships(
+    personId,
+    undefined,
+    manager,
+  );
   const agentIds = [...new Set(memberships.map((m) => m.agentId))];
 
   request.callerAgentIds = agentIds;
