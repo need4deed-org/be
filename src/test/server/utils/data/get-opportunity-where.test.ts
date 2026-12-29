@@ -466,10 +466,20 @@ describe("deal option id validation", () => {
     ["activity", "abc"],
     ["skill", ["4", "0"]],
     ["district", "1.5"],
-    ["language", "1234567890"],
+    ["language", "2147483648"],
   ])("rejects a malformed %s id with a 400", (option, value) => {
     expect(() => getOpportunityWhere({ [option]: value } as never)).toThrow(
       expect.objectContaining({ statusCode: 400 }),
     );
+  });
+
+  it("accepts any positive int4 id, padded or not", () => {
+    expect(
+      rawParameters(
+        asSingle(
+          getOpportunityWhere({ skill: [" 03", "3.0", "2147483647"] } as never),
+        ).dealId,
+      ),
+    ).toEqual({ dealSkillIds: [3, 2147483647] });
   });
 });

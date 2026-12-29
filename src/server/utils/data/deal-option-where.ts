@@ -3,18 +3,18 @@ import { BadRequestError } from "../../../config";
 
 export type DealOption = "language" | "activity" | "skill" | "district";
 
-const OPTION_ID = /^[1-9][0-9]{0,8}$/;
+const MAX_INT4 = 2147483647;
 
 export function dealOptionIds(option: DealOption, value: unknown): number[] {
   const ids = [value ?? []]
     .flat()
-    .map(String)
-    .filter((id) => id !== "");
-  const invalid = ids.find((id) => !OPTION_ID.test(id));
-  if (invalid !== undefined) {
+    .map((id) => String(id).trim())
+    .filter((id) => id !== "")
+    .map(Number);
+  if (ids.some((id) => !Number.isInteger(id) || id < 1 || id > MAX_INT4)) {
     throw new BadRequestError(`Invalid ${option} id`);
   }
-  return [...new Set(ids.map(Number))];
+  return [...new Set(ids)];
 }
 
 export function dealHasAnyOption(
