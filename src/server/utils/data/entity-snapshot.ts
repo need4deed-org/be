@@ -1,4 +1,4 @@
-import { FindOptionsWhere } from "typeorm";
+import { EntityManager, FindOptionsWhere } from "typeorm";
 import { dataSource } from "../../../data/data-source";
 import { getRepository } from "../../../data/utils";
 import logger from "../../../logger";
@@ -28,8 +28,12 @@ export async function getEntitySnapshot<E extends { id: number }>(
   id: number,
   relations: string[],
   ignoredKeys: string[] = [],
+  manager?: EntityManager,
 ): Promise<string> {
-  const row = await getRepository(dataSource, entity).findOne({
+  const repository = manager
+    ? manager.getRepository(entity)
+    : getRepository(dataSource, entity);
+  const row = await repository.findOne({
     where: { id } as FindOptionsWhere<E>,
     relations,
     relationLoadStrategy: "query",

@@ -74,6 +74,7 @@ import {
 } from "../../utils";
 import {
   hasActivePastMatch,
+  lockCallerAgentAccess,
   resolveAgentVolunteerAccess,
 } from "../../utils/data/agent-volunteer-access";
 import { resolveCommentReadScope } from "../../utils/data/comment-read-scope";
@@ -550,9 +551,8 @@ export default async function volunteerRoutes(
         "deal.dealSkill",
         "deal.dealDistrict",
       ];
-      const takeSnapshot = () =>
-        getEntitySnapshot(Volunteer, id, snapshotRelations);
-      const snapshotBefore = isSelf ? await takeSnapshot() : null;
+      const takeSnapshot = (manager: EntityManager) =>
+        getEntitySnapshot(Volunteer, id, snapshotRelations, [], manager);
 
       const auditLogEntries: Partial<VolunteerAuditLog>[] = ownerChange
         ? [ownerChange]
@@ -569,31 +569,32 @@ export default async function volunteerRoutes(
           ),
         });
       }
-      let hasContactChange = false;
-      if (personData) {
-        hasContactChange ||= Object.entries(personData).some(
-          ([key, value]) =>
-            key !== "id" && ownPerson?.[key as keyof Person] !== value,
-        );
-      }
-      if (addressData) {
-        hasContactChange ||=
-          Object.entries(addressData).some(
+      const hasContactChange = (
+        person: Person | null,
+        address: Address | null,
+      ) =>
+        (personData !== undefined &&
+          Object.entries(personData).some(
             ([key, value]) =>
-              key !== "id" &&
-              ownPerson?.address?.[key as keyof Address] !== value,
+              key !== "id" && person?.[key as keyof Person] !== value,
+          )) ||
+        (addressData !== undefined &&
+          (Object.entries(addressData).some(
+            ([key, value]) =>
+              key !== "id" && address?.[key as keyof Address] !== value,
           ) ||
-          (resolvedPostcode !== undefined &&
-            resolvedPostcode.id !== ownPerson?.address?.postcodeId);
-      }
-      if (hasContactChange) {
-        auditLogEntries.push({
-          type: "contact_details_changed",
-          detail: "Contact details updated.",
-        });
-      }
+            (resolvedPostcode !== undefined &&
+              resolvedPostcode.id !== address?.postcodeId)));
 
       const applyProfilePatch = async (manager: EntityManager) => {
+        // groups, agents, memberships, then the volunteer: the order the group and agent delete paths lock in
+        const ownerAgent = canManageAsAgent
+          ? await lockCallerAgentAccess(
+              manager,
+              request.authUser!.personId!,
+              volunteer.ownerAgentId,
+            )
+          : null;
         // a concurrent DELETE erases the person's PII; patching after it would write it back
         const locked = await manager.findOne(Volunteer, {
           select: {
@@ -608,9 +609,36 @@ export default async function volunteerRoutes(
         if (!locked) {
           throw new NotFoundError(`Volunteer (id=${id}) not found.`);
         }
+        if (canManageAsAgent) {
+          if (ownerAgent && isInactive(ownerAgent)) {
+            throw new UnauthorizedError("This NGO is inactive.");
+          }
+          const access = await resolveAgentVolunteerAccess(
+            request,
+            id,
+            locked,
+            manager,
+          );
+          if (!access.canManageVolunteer) {
+            throw new UnauthorizedError();
+          }
+        }
         await assertVolunteerNotErased(manager, id);
+        const writesPerson = Boolean(personData || addressData);
+        const lockedPerson =
+          writesPerson || isSelf
+            ? await manager.findOne(Person, {
+                where: { id: volunteer.personId },
+                ...(writesPerson
+                  ? { lock: { mode: "pessimistic_write" as const } }
+                  : {}),
+              })
+            : null;
         if (
           locked.ownerAgentId !== volunteer.ownerAgentId ||
+          (addressData &&
+            (lockedPerson?.addressId ?? null) !==
+              (ownPerson?.addressId ?? null)) ||
           (volunteerData?.statusEngagement !== undefined &&
             locked.statusEngagement !== volunteer.statusEngagement) ||
           locked.personId !== volunteer.personId
@@ -620,6 +648,30 @@ export default async function volunteerRoutes(
             `Volunteer (id=${id}) changed while saving; reload and retry.`,
           );
         }
+        const lockedAddress =
+          addressData && lockedPerson?.addressId
+            ? await manager.findOne(Address, {
+                where: { id: lockedPerson.addressId },
+                lock: { mode: "pessimistic_write" },
+              })
+            : null;
+        if (writesPerson && hasContactChange(lockedPerson, lockedAddress)) {
+          auditLogEntries.push({
+            type: "contact_details_changed",
+            detail: "Contact details updated.",
+          });
+        }
+        const savepointSnapshot = async () => {
+          try {
+            return await manager.transaction((savepoint) =>
+              takeSnapshot(savepoint),
+            );
+          } catch (error) {
+            logger.error(`Self-edit snapshot failed: ${error}`);
+            return null;
+          }
+        };
+        const snapshotBefore = isSelf ? await savepointSnapshot() : undefined;
         if (leadFromChanges?.length) {
           await changeVolunteerLeadFrom(
             id,
@@ -782,12 +834,23 @@ export default async function volunteerRoutes(
             ),
           );
         }
+        if (snapshotBefore === undefined) {
+          return null;
+        }
+        const snapshotAfter = await savepointSnapshot();
+        return {
+          changed:
+            snapshotBefore === null ||
+            snapshotAfter === null ||
+            snapshotAfter !== snapshotBefore,
+          person: lockedPerson,
+        };
       };
 
-      await dataSource.transaction(applyProfilePatch);
-      if (snapshotBefore !== null) {
+      const selfEdit = await dataSource.transaction(applyProfilePatch);
+      if (selfEdit) {
         await alertOnChange(
-          async () => snapshotBefore !== (await takeSnapshot()),
+          async () => selfEdit.changed,
           async () => {
             if (
               await isNgoOwnedVolunteer(
@@ -799,7 +862,7 @@ export default async function volunteerRoutes(
             }
             const editedName = Object.assign(
               new Person(),
-              ownPerson,
+              selfEdit.person,
               personData,
             ).name;
             fastify.notify.arrival(

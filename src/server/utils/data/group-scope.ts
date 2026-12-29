@@ -5,6 +5,7 @@ import {
   AgentRoleType,
   UserRole,
 } from "need4deed-sdk";
+import { EntityManager } from "typeorm";
 import { UnauthorizedError } from "../../../config";
 import { getCallerAgentIds } from "./get-caller-agent-ids";
 import { isStaffRole } from "./is-staff-role";
@@ -18,6 +19,14 @@ export interface GroupCoordinatorScope {
   groupAgentSets: number[][];
 }
 
+export const CALLER_GROUP_MEMBERSHIPS_SQL = `
+  FROM volunteer_group vg
+  JOIN agent a
+    ON vg.agent_id = a.id
+    OR (vg.organization_id IS NOT NULL AND vg.organization_id = a.organization_id)
+  JOIN agent_person ap ON ap.agent_id = a.id
+ WHERE ap.person_id = $1`;
+
 type GroupMembershipRow = {
   group_id: number;
   agent_id: number | null;
@@ -27,8 +36,9 @@ type GroupMembershipRow = {
 
 export async function resolveGroupCoordinatorScope(
   request: FastifyRequest,
+  txManager?: EntityManager,
 ): Promise<GroupCoordinatorScope | null> {
-  if (request.groupCoordinatorScope !== undefined) {
+  if (request.groupCoordinatorScope !== undefined && !txManager) {
     return request.groupCoordinatorScope;
   }
 
@@ -38,7 +48,8 @@ export async function resolveGroupCoordinatorScope(
     return null;
   }
 
-  const manager = request.server?.db?.volunteerGroupRepository?.manager;
+  const manager =
+    txManager ?? request.server?.db?.volunteerGroupRepository?.manager;
   if (!manager) {
     request.groupCoordinatorScope = null;
     return null;
@@ -46,12 +57,7 @@ export async function resolveGroupCoordinatorScope(
 
   const rows: GroupMembershipRow[] = await manager.query(
     `SELECT vg.id AS group_id, vg.agent_id, vg.organization_id, ap.role::text AS role
-       FROM volunteer_group vg
-       JOIN agent a
-         ON vg.agent_id = a.id
-         OR (vg.organization_id IS NOT NULL AND vg.organization_id = a.organization_id)
-       JOIN agent_person ap ON ap.agent_id = a.id
-      WHERE ap.person_id = $1
+      ${CALLER_GROUP_MEMBERSHIPS_SQL}
         AND ap.status::text = $2
         AND a.engagement_status::text != $3`,
     [
@@ -111,7 +117,7 @@ export async function resolveGroupCoordinatorScope(
           [[...orgIds]],
         ) as Promise<{ id: number; organization_id: number }[]>)
       : Promise.resolve([]),
-    getCallerAgentIds(request, user.personId),
+    getCallerAgentIds(request, user.personId, txManager),
   ]);
 
   for (const agent of orgAgents) {
