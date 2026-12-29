@@ -19,6 +19,14 @@ export interface GroupCoordinatorScope {
   groupAgentSets: number[][];
 }
 
+export const CALLER_GROUP_MEMBERSHIPS_SQL = `
+  FROM volunteer_group vg
+  JOIN agent a
+    ON vg.agent_id = a.id
+    OR (vg.organization_id IS NOT NULL AND vg.organization_id = a.organization_id)
+  JOIN agent_person ap ON ap.agent_id = a.id
+ WHERE ap.person_id = $1`;
+
 type GroupMembershipRow = {
   group_id: number;
   agent_id: number | null;
@@ -49,12 +57,7 @@ export async function resolveGroupCoordinatorScope(
 
   const rows: GroupMembershipRow[] = await manager.query(
     `SELECT vg.id AS group_id, vg.agent_id, vg.organization_id, ap.role::text AS role
-       FROM volunteer_group vg
-       JOIN agent a
-         ON vg.agent_id = a.id
-         OR (vg.organization_id IS NOT NULL AND vg.organization_id = a.organization_id)
-       JOIN agent_person ap ON ap.agent_id = a.id
-      WHERE ap.person_id = $1
+      ${CALLER_GROUP_MEMBERSHIPS_SQL}
         AND ap.status::text = $2
         AND a.engagement_status::text != $3`,
     [

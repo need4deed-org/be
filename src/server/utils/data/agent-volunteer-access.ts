@@ -14,6 +14,7 @@ import { isInactive } from "./assert-agent-can-create-match";
 import { getActiveAgentMemberships } from "./get-agent-memberships";
 import { getCallerAgentIds } from "./get-caller-agent-ids";
 import {
+  CALLER_GROUP_MEMBERSHIPS_SQL,
   isAgentAdminInGroupScope,
   resolveGroupCoordinatorScope,
 } from "./group-scope";
@@ -312,13 +313,7 @@ export async function lockCallerAgentAccess(
     [personId],
   );
   await manager.query(
-    `SELECT vg."id" FROM "public"."volunteer_group" vg
-       JOIN "public"."agent" a
-         ON vg."agent_id" = a."id"
-         OR (vg."organization_id" IS NOT NULL AND vg."organization_id" = a."organization_id")
-       JOIN "public"."agent_person" ap ON ap."agent_id" = a."id"
-      WHERE ap."person_id" = $1
-      FOR SHARE OF vg`,
+    `SELECT vg.id ${CALLER_GROUP_MEMBERSHIPS_SQL} FOR SHARE OF vg`,
     [personId],
   );
 }

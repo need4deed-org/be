@@ -588,6 +588,18 @@ export default async function volunteerRoutes(
               resolvedPostcode.id !== address?.postcodeId)));
 
       const applyProfilePatch = async (manager: EntityManager) => {
+        // agent/group rows before the volunteer row: the agent and group delete paths lock in that order
+        let ownerAgent: Agent | null = null;
+        if (canManageAsAgent) {
+          await lockCallerAgentAccess(manager, request.authUser!.personId!);
+          if (volunteer.ownerAgentId !== null) {
+            ownerAgent = await manager.findOne(Agent, {
+              select: { id: true, engagementStatus: true },
+              where: { id: volunteer.ownerAgentId },
+              lock: { mode: "pessimistic_read" },
+            });
+          }
+        }
         // a concurrent DELETE erases the person's PII; patching after it would write it back
         const locked = await manager.findOne(Volunteer, {
           select: {
@@ -627,16 +639,10 @@ export default async function volunteerRoutes(
             `Volunteer (id=${id}) changed while saving; reload and retry.`,
           );
         }
-        if (canManageAsAgent && locked.ownerAgentId !== null) {
-          const ownerAgent = await manager.findOne(Agent, {
-            select: { id: true, engagementStatus: true },
-            where: { id: locked.ownerAgentId },
-            lock: { mode: "pessimistic_read" },
-          });
-          if (isInactive(ownerAgent)) {
+        if (canManageAsAgent) {
+          if (ownerAgent && isInactive(ownerAgent)) {
             throw new UnauthorizedError("This NGO is inactive.");
           }
-          await lockCallerAgentAccess(manager, request.authUser!.personId!);
           const access = await resolveAgentVolunteerAccess(
             request,
             id,
@@ -648,7 +654,7 @@ export default async function volunteerRoutes(
           }
         }
         const lockedAddress =
-          writesPerson && lockedPerson?.addressId
+          addressData && lockedPerson?.addressId
             ? await manager.findOne(Address, {
                 where: { id: lockedPerson.addressId },
                 lock: { mode: "pessimistic_write" },
@@ -660,7 +666,17 @@ export default async function volunteerRoutes(
             detail: "Contact details updated.",
           });
         }
-        const snapshotBefore = isSelf ? await takeSnapshot(manager) : null;
+        const savepointSnapshot = async () => {
+          try {
+            return await manager.transaction((savepoint) =>
+              takeSnapshot(savepoint),
+            );
+          } catch (error) {
+            logger.error(`Self-edit snapshot failed: ${error}`);
+            return null;
+          }
+        };
+        const snapshotBefore = isSelf ? await savepointSnapshot() : null;
         if (leadFromChanges?.length) {
           await changeVolunteerLeadFrom(
             id,
@@ -826,19 +842,11 @@ export default async function volunteerRoutes(
         if (snapshotBefore === null) {
           return null;
         }
-        try {
-          return {
-            changed:
-              snapshotBefore !==
-              (await manager.transaction((savepoint) =>
-                takeSnapshot(savepoint),
-              )),
-            person: lockedPerson,
-          };
-        } catch (error) {
-          logger.error(`Self-edit snapshot failed: ${error}`);
-          return { changed: false, person: lockedPerson };
-        }
+        const snapshotAfter = await savepointSnapshot();
+        return {
+          changed: snapshotAfter !== null && snapshotAfter !== snapshotBefore,
+          person: lockedPerson,
+        };
       };
 
       const selfEdit = await dataSource.transaction(applyProfilePatch);
