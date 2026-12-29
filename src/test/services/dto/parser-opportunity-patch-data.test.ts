@@ -85,10 +85,13 @@ describe("parseOpportunity", () => {
       },
     });
 
-    expect(result.languages).toEqual([
-      { id: 5, purpose: LangPurpose.TRANSLATION },
-      { id: 6, purpose: LangPurpose.TRANSLATION },
-    ]);
+    expect(result.languages).toEqual({
+      purposes: [LangPurpose.RECIPIENT, LangPurpose.TRANSLATION],
+      items: [
+        { id: 5, purpose: LangPurpose.TRANSLATION },
+        { id: 6, purpose: LangPurpose.TRANSLATION },
+      ],
+    });
   });
 
   it("deduplicates refugeeLanguage against languagesResidents (same purpose, same id)", () => {
@@ -99,7 +102,7 @@ describe("parseOpportunity", () => {
       },
     });
 
-    expect(result.languages).toEqual([
+    expect(result.languages?.items).toEqual([
       { id: 5, purpose: LangPurpose.TRANSLATION },
       { id: 7, purpose: LangPurpose.TRANSLATION },
     ]);
@@ -113,10 +116,45 @@ describe("parseOpportunity", () => {
       },
     });
 
-    expect(result.languages).toEqual([
-      { id: 5, purpose: LangPurpose.GENERAL },
-      { id: 5, purpose: LangPurpose.TRANSLATION },
-    ]);
+    expect(result.languages).toEqual({
+      purposes: [
+        LangPurpose.GENERAL,
+        LangPurpose.RECIPIENT,
+        LangPurpose.TRANSLATION,
+      ],
+      items: [
+        { id: 5, purpose: LangPurpose.GENERAL },
+        { id: 5, purpose: LangPurpose.TRANSLATION },
+      ],
+    });
+  });
+
+  it("replaces only the main languages when only languagesMain is sent", () => {
+    const result = parseOpportunity({
+      languagesMain: [{ id: 5, title: "German" }],
+    });
+
+    expect(result.languages).toEqual({
+      purposes: [LangPurpose.GENERAL],
+      items: [{ id: 5, purpose: LangPurpose.GENERAL }],
+    });
+  });
+
+  it("clears the residents' languages when languagesResidents is sent empty", () => {
+    const result = parseOpportunity({ languagesResidents: [] });
+
+    expect(result.languages).toEqual({
+      purposes: [LangPurpose.RECIPIENT, LangPurpose.TRANSLATION],
+      items: [],
+    });
+  });
+
+  it("leaves languages alone when refugeeLanguage is sent empty", () => {
+    const result = parseOpportunity({
+      accompanyingDetails: { refugeeLanguage: [] },
+    });
+
+    expect(result.languages).toBeNull();
   });
 
   it("skips in-place agent edit when agent.id is sent (relink intent)", () => {

@@ -8,6 +8,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accessCookieName } from "../../../config/constants";
 import Deal from "../../../data/entity/deal.entity";
+import DealLanguage from "../../../data/entity/m2m/deal-language";
 import Agent from "../../../data/entity/opportunity/agent.entity";
 import OpportunityAuditLog from "../../../data/entity/opportunity/opportunity-audit-log.entity";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
@@ -28,6 +29,8 @@ describe("PATCH /opportunity/:id languages", () => {
   let deal: Deal | undefined;
   let opportunity: Opportunity | undefined;
   let german: Language;
+  let english: Language;
+  let arabic: Language;
   const suffix = randomNumericSuffix();
   const email = `coordinator-patch-languages-${suffix}@test.need4deed.org`;
 
@@ -37,6 +40,12 @@ describe("PATCH /opportunity/:id languages", () => {
 
     german = await fastify.db.languageRepository.findOneByOrFail({
       isoCode: "de",
+    });
+    english = await fastify.db.languageRepository.findOneByOrFail({
+      isoCode: "en",
+    });
+    arabic = await fastify.db.languageRepository.findOneByOrFail({
+      isoCode: "ar",
     });
     agent = await fastify.db.agentRepository.save(
       new Agent({ title: `Patch languages NGO ${suffix}` }),
@@ -140,6 +149,82 @@ describe("PATCH /opportunity/:id languages", () => {
     expect(rows).toEqual([
       { language_id: german.id, purpose: LangPurpose.GENERAL },
       { language_id: german.id, purpose: LangPurpose.TRANSLATION },
+    ]);
+  });
+
+  const setLanguages = async (rows: [Language, LangPurpose][]) => {
+    const manager = fastify.db.dealRepository.manager;
+    await manager.delete(DealLanguage, { dealId: deal!.id });
+    await manager.save(
+      rows.map(
+        ([language, purpose]) =>
+          new DealLanguage({ dealId: deal!.id, language, purpose }),
+      ),
+    );
+  };
+
+  const getLanguages = () =>
+    fastify.db.dealRepository.manager.query(
+      `SELECT language_id, purpose FROM "public"."deal_language" WHERE deal_id = $1 ORDER BY purpose::text, language_id`,
+      [deal!.id],
+    );
+
+  const patch = (payload: Record<string, unknown>) =>
+    fastify.inject({
+      method: "PATCH",
+      url: `/opportunity/${opportunity!.id}`,
+      cookies: { [accessCookieName]: cookie },
+      payload,
+    });
+
+  it("keeps the residents' languages when only languagesMain is sent", async () => {
+    await setLanguages([
+      [german, LangPurpose.GENERAL],
+      [arabic, LangPurpose.RECIPIENT],
+      [german, LangPurpose.TRANSLATION],
+    ]);
+
+    const res = await patch({
+      languagesMain: [{ id: english.id, title: english.title }],
+    });
+    expect(res.statusCode, res.body).toBe(204);
+
+    expect(await getLanguages()).toEqual([
+      { language_id: english.id, purpose: LangPurpose.GENERAL },
+      { language_id: arabic.id, purpose: LangPurpose.RECIPIENT },
+      { language_id: german.id, purpose: LangPurpose.TRANSLATION },
+    ]);
+  });
+
+  it("keeps the main languages when only refugeeLanguage is sent", async () => {
+    await setLanguages([
+      [german, LangPurpose.GENERAL],
+      [arabic, LangPurpose.RECIPIENT],
+    ]);
+
+    const res = await patch({
+      accompanyingDetails: { refugeeLanguage: [{ id: english.id }] },
+    });
+    expect(res.statusCode, res.body).toBe(204);
+
+    expect(await getLanguages()).toEqual([
+      { language_id: german.id, purpose: LangPurpose.GENERAL },
+      { language_id: english.id, purpose: LangPurpose.TRANSLATION },
+    ]);
+  });
+
+  it("clears only the residents' languages when languagesResidents is sent empty", async () => {
+    await setLanguages([
+      [german, LangPurpose.GENERAL],
+      [arabic, LangPurpose.RECIPIENT],
+      [english, LangPurpose.TRANSLATION],
+    ]);
+
+    const res = await patch({ languagesResidents: [] });
+    expect(res.statusCode, res.body).toBe(204);
+
+    expect(await getLanguages()).toEqual([
+      { language_id: german.id, purpose: LangPurpose.GENERAL },
     ]);
   });
 });
