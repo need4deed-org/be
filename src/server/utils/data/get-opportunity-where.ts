@@ -210,7 +210,7 @@ export function getOpportunityWhere(
       : {}),
   } as FindOptionsWhere<Opportunity>;
   for (const option of DEAL_OPTION_FILTERS) {
-    const ids = dealOptionIds(filter?.[option]);
+    const ids = dealOptionIds(option, filter?.[option]);
     if (ids.length) {
       andIntoWhere(base, "dealId", dealHasAnyOption(option, ids));
     }
@@ -229,7 +229,7 @@ export function getOpportunityWhere(
       }))
     : [base];
 
-  const districtIds = dealOptionIds(filter?.district);
+  const districtIds = dealOptionIds("district", filter?.district);
   if (districtIds.length) {
     branches = branches.flatMap((branch) => {
       const viaDeal = { ...branch };
@@ -238,7 +238,7 @@ export function getOpportunityWhere(
         "dealId",
         dealHasAnyOption("district", districtIds),
       );
-      return [{ ...branch, districtId: In(districtIds.map(Number)) }, viaDeal];
+      return [{ ...branch, districtId: In(districtIds) }, viaDeal];
     });
   }
 

@@ -112,9 +112,9 @@ describe("getOpportunityWhere", () => {
       expect(where).toHaveLength(6);
       expect(where[0]).toEqual({ title: ILike("%x%"), districtId: In([2]) });
       expect(where[1].title).toEqual(ILike("%x%"));
-      expect(dealIdParams(where[1])).toEqual({ dealDistrictIds: ["2"] });
+      expect(dealIdParams(where[1])).toEqual({ dealDistrictIds: [2] });
       expect(where[2]).toEqual({ info: ILike("%x%"), districtId: In([2]) });
-      expect(dealIdParams(where[3])).toEqual({ dealDistrictIds: ["2"] });
+      expect(dealIdParams(where[3])).toEqual({ dealDistrictIds: [2] });
     });
   });
 
@@ -124,7 +124,7 @@ describe("getOpportunityWhere", () => {
     expect(rawSql(where.dealId, "Opportunity.deal_id")).toEqual([
       "EXISTS (SELECT 1 FROM deal_activity j WHERE j.deal_id = Opportunity.deal_id AND j.activity_id = ANY(:dealActivityIds))",
     ]);
-    expect(dealIdParams(where)).toEqual({ dealActivityIds: ["3"] });
+    expect(dealIdParams(where)).toEqual({ dealActivityIds: [3] });
   });
 
   it("filters district markers by agent and match status", () => {
@@ -253,9 +253,9 @@ describe("getOpportunityWhere", () => {
     });
 
     expect(dealIdParams(where)).toEqual({
-      dealLanguageIds: ["1"],
-      dealActivityIds: ["3"],
-      dealSkillIds: ["4"],
+      dealLanguageIds: [1],
+      dealActivityIds: [3],
+      dealSkillIds: [4],
     });
   });
 
@@ -266,7 +266,7 @@ describe("getOpportunityWhere", () => {
 
     expect(dealIdParams(where)).toEqual({
       availabilityDealIds: [9],
-      dealSkillIds: ["4"],
+      dealSkillIds: [4],
     });
   });
 
@@ -285,7 +285,7 @@ describe("getOpportunityWhere", () => {
       expect(rawSql(branches[1].dealId, "o.deal_id")).toEqual([
         "EXISTS (SELECT 1 FROM deal_district j WHERE j.deal_id = o.deal_id AND j.district_id = ANY(:dealDistrictIds))",
       ]);
-      expect(dealIdParams(branches[1])).toEqual({ dealDistrictIds: ["2"] });
+      expect(dealIdParams(branches[1])).toEqual({ dealDistrictIds: [2] });
     });
 
     it("ORs multiple district ids within each branch", () => {
@@ -298,7 +298,7 @@ describe("getOpportunityWhere", () => {
       const branches = where as FindOptionsWhere<Opportunity>[];
       expect(branches[0]).toEqual({ districtId: In([2, 5]) });
       expect(dealIdParams(branches[1])).toEqual({
-        dealDistrictIds: ["2", "5"],
+        dealDistrictIds: [2, 5],
       });
     });
 
@@ -313,9 +313,9 @@ describe("getOpportunityWhere", () => {
       });
 
       const otherDealConstraints = {
-        dealLanguageIds: ["1"],
-        dealActivityIds: ["3"],
-        dealSkillIds: ["4"],
+        dealLanguageIds: [1],
+        dealActivityIds: [3],
+        dealSkillIds: [4],
       };
       const branches = where as FindOptionsWhere<Opportunity>[];
 
@@ -325,7 +325,7 @@ describe("getOpportunityWhere", () => {
       expect(branches[1].districtId).toBeUndefined();
       expect(dealIdParams(branches[1])).toEqual({
         ...otherDealConstraints,
-        dealDistrictIds: ["2"],
+        dealDistrictIds: [2],
       });
     });
 
@@ -380,13 +380,13 @@ describe("getOpportunityWhere", () => {
       language: ["3", "4"],
     } as unknown as QuerystringOpportunityFiltering["filter"]);
 
-    expect(dealIdParams(where)).toEqual({ dealLanguageIds: ["3", "4"] });
+    expect(dealIdParams(where)).toEqual({ dealLanguageIds: [3, 4] });
   });
 
   it("applies only the language constraint when nothing else is selected", () => {
     const where = getOpportunityWhere({ type: "", status: "", language: "3" });
 
-    expect(dealIdParams(where)).toEqual({ dealLanguageIds: ["3"] });
+    expect(dealIdParams(where)).toEqual({ dealLanguageIds: [3] });
   });
 
   it("keeps both activity and language when combined, matching be#888's repro", () => {
@@ -395,7 +395,7 @@ describe("getOpportunityWhere", () => {
       status: "",
       activity: "3",
     });
-    expect(dealIdParams(activityOnly)).toEqual({ dealActivityIds: ["3"] });
+    expect(dealIdParams(activityOnly)).toEqual({ dealActivityIds: [3] });
 
     const activityPlusLanguage = getOpportunityWhere({
       type: "",
@@ -404,8 +404,8 @@ describe("getOpportunityWhere", () => {
       language: "9",
     });
     expect(dealIdParams(activityPlusLanguage)).toEqual({
-      dealLanguageIds: ["9"],
-      dealActivityIds: ["3"],
+      dealLanguageIds: [9],
+      dealActivityIds: [3],
     });
   });
 
@@ -458,5 +458,18 @@ describe("getOpportunityWhere", () => {
     const sql = rawOp.getSql("op.id");
     expect(sql).toContain("FROM comment c");
     expect(sql).not.toContain("commentSearchStaffRoles");
+  });
+});
+
+describe("deal option id validation", () => {
+  it.each([
+    ["activity", "abc"],
+    ["skill", ["4", "0"]],
+    ["district", "1.5"],
+    ["language", "1234567890"],
+  ])("rejects a malformed %s id with a 400", (option, value) => {
+    expect(() => getOpportunityWhere({ [option]: value } as never)).toThrow(
+      expect.objectContaining({ statusCode: 400 }),
+    );
   });
 });

@@ -135,10 +135,9 @@ export function getVolunteerFilterWhere(
       : {}),
   } as FindOptionsWhere<Volunteer>;
 
-  const languages = dealOptionIds(filter?.language);
+  const languages = dealOptionIds("language", filter?.language);
   if (filter?.[QueryParamsKeys.LANGUAGE_MATCH] === LanguageMatch.ALL) {
-    const languageIds = [...new Set(languages.map(Number))];
-    if (languageIds.length) {
+    if (languages.length) {
       andIntoWhere(
         where,
         "dealId",
@@ -147,8 +146,8 @@ export function getVolunteerFilterWhere(
             // TypeORM expands ${column} only when a space, "=", ")" or "," follows
             `(SELECT COUNT(DISTINCT dl.language_id) FROM deal_language dl WHERE dl.language_id = ANY(:selectedLanguageIds) AND dl.deal_id = ${column} ) = :selectedLanguageCount`,
           {
-            selectedLanguageIds: languageIds,
-            selectedLanguageCount: languageIds.length,
+            selectedLanguageIds: languages,
+            selectedLanguageCount: languages.length,
           },
         ),
       );
@@ -157,7 +156,7 @@ export function getVolunteerFilterWhere(
     andIntoWhere(where, "dealId", dealHasAnyOption("language", languages));
   }
   for (const option of ["activity", "skill", "district"] as const) {
-    const ids = dealOptionIds(filter?.[option]);
+    const ids = dealOptionIds(option, filter?.[option]);
     if (ids.length) {
       andIntoWhere(where, "dealId", dealHasAnyOption(option, ids));
     }

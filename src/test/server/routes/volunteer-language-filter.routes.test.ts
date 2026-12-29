@@ -298,6 +298,14 @@ describe("GET /volunteer language match", () => {
     await expectMatches(`filter[skill]=${skillId}&filter[engagement]=new`, []);
   });
 
+  it.each(["activity", "skill", "district"])(
+    "rejects a malformed %s id with a 400 instead of a 500",
+    async (option) => {
+      const res = await list(`filter[${option}]=abc`);
+      expect(res.statusCode).toBe(400);
+    },
+  );
+
   it("returns every language in table mode, even those not selected", async () => {
     const res = await list(
       `${language(germanId, englishId)}&${mode(LanguageMatch.ALL)}&listType=table&limit=1`,

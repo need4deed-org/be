@@ -116,9 +116,9 @@ describe("volunteer search", () => {
       ),
     );
     expect(rawParameters(where.dealId)).toEqual({
-      dealActivityIds: ["4"],
-      dealSkillIds: ["5", "6"],
-      dealDistrictIds: ["3"],
+      dealActivityIds: [4],
+      dealSkillIds: [5, 6],
+      dealDistrictIds: [3],
     });
   });
 
@@ -136,7 +136,7 @@ describe("volunteer language match", () => {
   };
 
   it("keeps the original any filter as the default", () => {
-    const expected = { dealLanguageIds: filter.language };
+    const expected = { dealLanguageIds: [3, 5] };
     expect(
       rawParameters(
         getVolunteerFilterWhere({ language: filter.language }).dealId,
@@ -167,7 +167,7 @@ describe("volunteer language match", () => {
       rawConditions(where.dealId).map((raw) => raw.objectLiteralParameters),
     ).toEqual([
       { selectedLanguageIds: [3, 5], selectedLanguageCount: 2 },
-      { dealDistrictIds: ["7"] },
+      { dealDistrictIds: [7] },
       { availabilityDealIds: [9] },
     ]);
   });
