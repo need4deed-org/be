@@ -83,6 +83,11 @@ describe("no match found (be#1162)", () => {
       `/opportunity?limit=100&filter[search]=${encodeURIComponent(prefix)}`,
       as,
     );
+  const volunteerList = (as: Caller, type: OpportunityType) =>
+    get(
+      `/volunteer/opportunity?limit=100&type=${type}&status=${OpportunityStatusType.SEARCHING}&search=${encodeURIComponent(prefix)}`,
+      as,
+    );
   const titlesOf = (data: { title: string }[]) =>
     data.map(({ title }) => title.slice(prefix.length + 1)).sort();
 
@@ -198,6 +203,24 @@ describe("no match found (be#1162)", () => {
     );
     expect(res.json().count).toBe(3);
   });
+
+  it.each([
+    ["volunteer", OpportunityType.ACCOMPANYING, ["accompanyingLater"]],
+    [
+      "coordinator",
+      OpportunityType.ACCOMPANYING,
+      ["accompanyingDue", "accompanyingDueMatched", "accompanyingLater"],
+    ],
+    ["volunteer", OpportunityType.EVENTS, ["eventToday"]],
+    ["coordinator", OpportunityType.EVENTS, ["eventToday", "eventYesterday"]],
+  ] as [Caller, OpportunityType, Key[]][])(
+    "/volunteer/opportunity for a %s lists %s opportunities %j",
+    async (caller, type, expected) => {
+      const res = await volunteerList(caller, type);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(titlesOf(res.json().data)).toEqual(expected);
+    },
+  );
 
   it("shows everything to coordinators, flagging unmatched accompanying in the window", async () => {
     const res = await list("coordinator");
