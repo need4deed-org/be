@@ -1,5 +1,6 @@
 import { FastifyInstance } from "fastify";
 import {
+  LangProficiency,
   LangPurpose,
   OpportunityStatusType,
   OpportunityType,
@@ -152,20 +153,39 @@ describe("PATCH /opportunity/:id languages", () => {
     ]);
   });
 
-  const setLanguages = async (rows: [Language, LangPurpose][]) => {
+  const setLanguages = async (
+    rows: [Language, LangPurpose, LangProficiency?][],
+  ) => {
     const manager = fastify.db.dealRepository.manager;
     await manager.delete(DealLanguage, { dealId: deal!.id });
     await manager.save(
       rows.map(
-        ([language, purpose]) =>
-          new DealLanguage({ dealId: deal!.id, language, purpose }),
+        ([language, purpose, proficiency]) =>
+          new DealLanguage({
+            dealId: deal!.id,
+            language,
+            purpose,
+            proficiency,
+          }),
       ),
     );
   };
 
-  const getLanguages = () =>
+  const expectedRows = (rows: [Language, LangPurpose, LangProficiency][]) =>
+    rows
+      .map(([language, purpose, proficiency]) => ({
+        language_id: language.id,
+        purpose,
+        proficiency,
+      }))
+      .sort(
+        (a, b) =>
+          a.purpose.localeCompare(b.purpose) || a.language_id - b.language_id,
+      );
+
+  const getLanguages = (withProficiency = false) =>
     fastify.db.dealRepository.manager.query(
-      `SELECT language_id, purpose FROM "public"."deal_language" WHERE deal_id = $1 ORDER BY purpose::text, language_id`,
+      `SELECT language_id, purpose${withProficiency ? ", proficiency" : ""} FROM "public"."deal_language" WHERE deal_id = $1 ORDER BY purpose::text, language_id`,
       [deal!.id],
     );
 
@@ -267,5 +287,49 @@ describe("PATCH /opportunity/:id languages", () => {
         type: OpportunityType.REGULAR,
       });
     }
+  });
+
+  it("keeps the proficiency of re-sent languages, including translation re-saved as recipient", async () => {
+    await setLanguages([
+      [german, LangPurpose.GENERAL, LangProficiency.FLUENT],
+      [arabic, LangPurpose.RECIPIENT, LangProficiency.NATIVE],
+      [english, LangPurpose.TRANSLATION, LangProficiency.BEGINNER],
+    ]);
+
+    const res = await patch({
+      accompanyingDetails: {
+        refugeeLanguage: [{ id: arabic.id }, { id: english.id }],
+      },
+    });
+    expect(res.statusCode, res.body).toBe(204);
+
+    expect(await getLanguages(true)).toEqual(
+      expectedRows([
+        [german, LangPurpose.GENERAL, LangProficiency.FLUENT],
+        [arabic, LangPurpose.RECIPIENT, LangProficiency.NATIVE],
+        [english, LangPurpose.RECIPIENT, LangProficiency.BEGINNER],
+      ]),
+    );
+  });
+
+  it("gives a language new to a purpose the default proficiency", async () => {
+    await setLanguages([[german, LangPurpose.GENERAL, LangProficiency.FLUENT]]);
+
+    const res = await patch({
+      languagesMain: [{ id: german.id, title: german.title }],
+      languagesResidents: [
+        { id: german.id, title: german.title },
+        { id: arabic.id, title: arabic.title },
+      ],
+    });
+    expect(res.statusCode, res.body).toBe(204);
+
+    expect(await getLanguages(true)).toEqual(
+      expectedRows([
+        [german, LangPurpose.GENERAL, LangProficiency.FLUENT],
+        [german, LangPurpose.RECIPIENT, LangProficiency.ADVANCED],
+        [arabic, LangPurpose.RECIPIENT, LangProficiency.ADVANCED],
+      ]),
+    );
   });
 });
