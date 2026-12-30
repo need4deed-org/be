@@ -93,8 +93,12 @@
           "type": "string",
           "enum": ["beginner", "intermediate", "advanced", "fluent", "native"]
         },
-        "additionalProperties": false
-      }
+        "purpose": {
+          "type": "string",
+          "enum": ["general", "translation", "recipient"]
+        }
+      },
+      "additionalProperties": false
     },
     "Comment": {
       "$id": "Comment",
