@@ -14,6 +14,7 @@ import {
   OpportunityVolunteerStatusType,
   ProfileVolunteeringType,
   TimeSlot,
+  VolunteerAuditLogType,
   VolunteerStateEngagementType,
   VolunteerType,
 } from "need4deed-sdk";
@@ -789,7 +790,7 @@ async function writeImport(
         ({ volunteer_id }) =>
           new VolunteerAuditLog({
             volunteerId: Number(volunteer_id),
-            type: "owner_changed",
+            type: VolunteerAuditLogType.AGENT_LINKED,
             detail: `Connected to ${agent.title} (id:${agent.id}) by an import; the owner stays need4deed.`,
             actorUserId,
             occurredAt,

@@ -519,7 +519,7 @@ describe("POST /agent/:id/volunteer-import (be#1332, be#1454)", () => {
     });
     expect(
       audit.filter(({ detail }) => detail.startsWith("Connected to")),
-    ).toHaveLength(1);
+    ).toMatchObject([{ type: "agent_linked" }]);
 
     const notice = vi.mocked(fastify.notify.activity).mock.calls[0][0];
     expect(notice).toContain(agent.title);
