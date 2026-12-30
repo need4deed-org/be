@@ -112,6 +112,7 @@ describe("PATCH /volunteer/:id languages validation", () => {
   it.each([LangPurpose.TRANSLATION, LangPurpose.RECIPIENT])(
     "400s the opportunity-only purpose %s",
     async (purpose) => {
+      const before = await storedPurposes();
       const res = await patch([
         {
           id: language.id,
@@ -122,7 +123,7 @@ describe("PATCH /volunteer/:id languages validation", () => {
       ]);
 
       expect(res.statusCode).toBe(400);
-      expect(await storedPurposes()).not.toContain(purpose);
+      expect(await storedPurposes()).toEqual(before);
     },
   );
 
