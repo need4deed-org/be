@@ -9,6 +9,15 @@
         {
           "type": "object",
           "properties": {
+            "languages": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "purpose": { "const": "general" }
+                }
+              }
+            },
             "leadFromChanges": {
               "type": "array",
               "items": {

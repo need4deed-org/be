@@ -457,10 +457,10 @@
         "purpose": {
           "type": "string",
           "enum": ["general", "translation", "recipient"]
-        },
-        "additionalProperties": false
+        }
       },
-      "required": ["title"]
+      "required": ["title"],
+      "additionalProperties": false
     },
     "ApiAvailability": {
       "$id": "ApiAvailability",
