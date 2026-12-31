@@ -14,6 +14,7 @@ import {
 } from "../../services/jobs/record-statistics-events";
 import { releaseLapsedOnetimerEngagement } from "../../services/jobs/release-lapsed-onetimer-engagement";
 import { scanAccompanyNotFound } from "../../services/jobs/scan-accompany-not-found";
+import { scanCheckIns } from "../../services/jobs/scan-check-ins";
 import { scanExpiredOnetimers } from "../../services/jobs/scan-expired-onetimers";
 import { scanPostMatchCheckup } from "../../services/jobs/scan-post-match-checkup";
 import { scanRegularUpdate } from "../../services/jobs/scan-regular-update";
@@ -79,6 +80,12 @@ async function schedulerDailyPlugin(fastify: FastifyInstance): Promise<void> {
                 {
                   name: "scanRegularUpdate",
                   run: () => scanRegularUpdate(fastify),
+                },
+                {
+                  name: "scanCheckIns",
+                  run: async () => {
+                    await scanCheckIns(fastify);
+                  },
                 },
                 {
                   name: "sendCommunicationReminders",
