@@ -14,6 +14,7 @@ import { dtoActivityLogEntry } from "../../services/dto/dto-activity-log";
 import { idParamSchema } from "../schema";
 import { ParamsId } from "../types";
 import { assertAgentCanManageMatchHours } from "../utils/data/agent-volunteer-access";
+import { assertDateNotCounted } from "../utils/data/assert-date-not-counted";
 import { isStaffRole } from "../utils/data/is-staff-role";
 import { validateActivityLogEntry } from "../utils/data/validate-activity-log-entry";
 import { assertVolunteerVisible } from "../utils/pii/volunteer-visibility";
@@ -101,11 +102,23 @@ export default async function activityLogRoutes(
           ...(hours !== undefined ? { hours } : {}),
         };
       }
-      const updated = await fastify.db.activityLogRepository.save({
-        ...log,
-        ...changes,
-        updatedById,
-      });
+      const updated =
+        await fastify.db.activityLogRepository.manager.transaction(
+          async (manager) => {
+            if (changes.date !== undefined) {
+              await assertDateNotCounted(
+                manager,
+                log.opportunityVolunteerId,
+                changes.date,
+              );
+            }
+            return manager.save(ActivityLog, {
+              ...log,
+              ...changes,
+              updatedById,
+            });
+          },
+        );
 
       return reply.status(200).send({
         message: `Activity log entry id:${id} updated`,

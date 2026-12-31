@@ -220,6 +220,37 @@ describe("match schedule and counted hours", () => {
       expect((await reload(match.id)).endedOn).toBeNull();
     });
 
+    it("ends a match that never started without an end date", async () => {
+      const match = await newMatch();
+      await call("PATCH", `/opportunity-volunteer/${match.id}`, "coordinator", {
+        status: OpportunityVolunteerStatusType.PAST,
+      });
+      expect((await reload(match.id)).endedOn).toBeNull();
+      const res = await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "coordinator",
+        {
+          slots: [
+            { rrule: "FREQ=WEEKLY;BYDAY=TU", start: "09:00", end: "10:00" },
+          ],
+        },
+      );
+      expect(res.statusCode).toBe(200);
+    });
+
+    it("forgets the match date when the match goes back to a suggestion", async () => {
+      const match = await newMatch();
+      await call("PATCH", `/opportunity-volunteer/${match.id}`, "coordinator", {
+        status: OpportunityVolunteerStatusType.PENDING,
+      });
+      expect((await reload(match.id)).matchedAt).toBeNull();
+      await call("PATCH", `/opportunity-volunteer/${match.id}`, "coordinator", {
+        status: OpportunityVolunteerStatusType.MATCHED,
+      });
+      expect((await reload(match.id)).matchedAt).toBeInstanceOf(Date);
+    });
+
     it("returns the dates on the volunteer's matches", async () => {
       const match = await newMatch();
       const res = await call(
@@ -329,6 +360,65 @@ describe("match schedule and counted hours", () => {
       expect(res.statusCode).toBe(400);
     });
 
+    it("sets slots on an active match that predates start dates", async () => {
+      const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
+      await fastify.db.opportunityVolunteerRepository.query(
+        `UPDATE "public"."opportunity_volunteer" SET "started_on" = NULL WHERE "id" = $1`,
+        [match.id],
+      );
+      const res = await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "coordinator",
+        {
+          slots: [
+            { rrule: "FREQ=WEEKLY;BYDAY=WE", start: "16:00", end: "17:00" },
+          ],
+        },
+      );
+      expect(res.statusCode).toBe(200);
+    });
+
+    it("won't start a match that is only suggested", async () => {
+      const match = await newMatch(OpportunityVolunteerStatusType.PENDING);
+      const res = await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "coordinator",
+        { startedOn: "2026-12-01" },
+      );
+      expect(res.statusCode).toBe(400);
+      expect((await reload(match.id)).status).toBe(
+        OpportunityVolunteerStatusType.PENDING,
+      );
+    });
+
+    it("keeps one slot when the same slot is sent twice", async () => {
+      const match = await newMatch();
+      const minute = String(Number(suffix) % 60).padStart(2, "0");
+      const res = await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "coordinator",
+        {
+          slots: [
+            {
+              rrule: "FREQ=WEEKLY;BYDAY=FR",
+              start: `07:${minute}`,
+              end: "08:59",
+            },
+            {
+              rrule: "FREQ=WEEKLY;BYDAY=FR;",
+              start: `07:${minute}`,
+              end: "08:59",
+            },
+          ],
+        },
+      );
+      expect(res.statusCode).toBe(200);
+      expect(res.json().slots).toHaveLength(1);
+    });
+
     it("drops counted hours outside the new dates and keeps manual ones", async () => {
       const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
       await call(
@@ -392,6 +482,25 @@ describe("match schedule and counted hours", () => {
         `/opportunity-volunteer/${match.id}/activity-log`,
         "coordinator",
         { date: "2026-12-03", hours: 2 },
+      );
+      expect(res.statusCode).toBe(409);
+    });
+
+    it("refuses to move a manual entry onto a date already counted", async () => {
+      const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
+      await countedRow(match.id, "2026-12-08");
+      const manual = await fastify.db.activityLogRepository.save(
+        new ActivityLog({
+          opportunityVolunteerId: match.id,
+          date: "2026-12-09" as unknown as Date,
+          hours: 2,
+        }),
+      );
+      const res = await call(
+        "PATCH",
+        `/activity-log/${manual.id}`,
+        "coordinator",
+        { date: "2026-12-08" },
       );
       expect(res.statusCode).toBe(409);
     });

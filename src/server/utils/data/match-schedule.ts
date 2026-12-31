@@ -72,11 +72,6 @@ async function getOrCreateSlotTimeslot(
   return existing ?? manager.save(new Timeslot(where));
 }
 
-const NOT_STARTED = [
-  OpportunityVolunteerStatusType.PENDING,
-  OpportunityVolunteerStatusType.MATCHED,
-];
-
 export async function updateMatchSchedule(
   manager: EntityManager,
   id: number,
@@ -97,21 +92,33 @@ export async function updateMatchSchedule(
   if (startedOn && endedOn && endedOn < startedOn) {
     throw new BadRequestError("The end date can't be before the start date.");
   }
-  if (match.status === OpportunityVolunteerStatusType.ACTIVE && !startedOn) {
+  if (
+    match.status === OpportunityVolunteerStatusType.ACTIVE &&
+    patch.startedOn === null
+  ) {
     throw new BadRequestError("An active match needs a start date.");
+  }
+  if (
+    match.status === OpportunityVolunteerStatusType.PENDING &&
+    patch.startedOn
+  ) {
+    throw new BadRequestError(
+      "A suggested match needs to be matched before it can start.",
+    );
   }
 
   match.startedOn = startedOn;
   match.endedOn = endedOn;
-  if (startedOn && NOT_STARTED.includes(match.status)) {
+  if (startedOn && match.status === OpportunityVolunteerStatusType.MATCHED) {
     match.status = OpportunityVolunteerStatusType.ACTIVE;
   }
   await manager.save(match, { data: { actorUserId } });
 
   if (patch.slots) {
-    const timeslots = await Promise.all(
-      patch.slots.map((slot) => getOrCreateSlotTimeslot(manager, slot)),
-    );
+    const timeslots: Timeslot[] = [];
+    for (const slot of patch.slots) {
+      timeslots.push(await getOrCreateSlotTimeslot(manager, slot));
+    }
     await manager.delete(OpportunityVolunteerTimeslot, {
       opportunityVolunteerId: id,
     });

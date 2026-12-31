@@ -347,9 +347,13 @@ function stampLifecycleDates(
   }
   if (
     link.status === OpportunityVolunteerStatusType.PAST &&
+    isSet("startedOn") &&
     !isSet("endedOn")
   ) {
     link.endedOn = berlinDateOf(now);
+  }
+  if (link.status === OpportunityVolunteerStatusType.PENDING) {
+    link.matchedAt = null;
   }
   if (before?.status === OpportunityVolunteerStatusType.PAST) {
     link.endedOn = null;
