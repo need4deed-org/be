@@ -326,6 +326,11 @@ const MATCHED_STATUSES = [
   OpportunityVolunteerStatusType.PAST,
 ];
 
+const NOT_STARTED_STATUSES = [
+  OpportunityVolunteerStatusType.PENDING,
+  OpportunityVolunteerStatusType.MATCHED,
+];
+
 function stampLifecycleDates(
   link: Partial<OpportunityVolunteer> | undefined,
   before?: Partial<OpportunityVolunteer>,
@@ -354,6 +359,10 @@ function stampLifecycleDates(
   }
   if (link.status === OpportunityVolunteerStatusType.PENDING) {
     link.matchedAt = null;
+  }
+  if (NOT_STARTED_STATUSES.includes(link.status)) {
+    link.startedOn = null;
+    link.endedOn = null;
   }
   if (before?.status === OpportunityVolunteerStatusType.PAST) {
     link.endedOn = null;

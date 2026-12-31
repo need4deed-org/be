@@ -4,16 +4,23 @@ import { ConflictError } from "../../../config";
 import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 
+async function lockMatch(
+  manager: EntityManager,
+  opportunityVolunteerId: number,
+): Promise<void> {
+  // Locks the match so a concurrent write of the other kind for the same date waits for this one.
+  await manager.findOne(OpportunityVolunteer, {
+    where: { id: opportunityVolunteerId },
+    lock: { mode: "pessimistic_write" },
+  });
+}
+
 export async function assertDateNotCounted(
   manager: EntityManager,
   opportunityVolunteerId: number,
   date: Date | string,
 ): Promise<void> {
-  // Locks the match so a concurrent counted row for the same date waits for this write.
-  await manager.findOne(OpportunityVolunteer, {
-    where: { id: opportunityVolunteerId },
-    lock: { mode: "pessimistic_write" },
-  });
+  await lockMatch(manager, opportunityVolunteerId);
   const counted = await manager.exists(ActivityLog, {
     where: {
       opportunityVolunteerId,
@@ -25,6 +32,26 @@ export async function assertDateNotCounted(
   if (counted) {
     throw new ConflictError(
       "Hours for this date are already counted from the schedule; edit that entry instead.",
+    );
+  }
+}
+
+export async function assertNoManualEntry(
+  manager: EntityManager,
+  opportunityVolunteerId: number,
+  date: Date | string,
+): Promise<void> {
+  await lockMatch(manager, opportunityVolunteerId);
+  const manual = await manager.exists(ActivityLog, {
+    where: {
+      opportunityVolunteerId,
+      date: date as Date,
+      source: ActivityLogSource.MANUAL,
+    },
+  });
+  if (manual) {
+    throw new ConflictError(
+      "Hours for this date were added by hand; remove that entry before restoring the counted one.",
     );
   }
 }

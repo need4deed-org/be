@@ -419,6 +419,49 @@ describe("match schedule and counted hours", () => {
       expect(res.json().slots).toHaveLength(1);
     });
 
+    it("won't clear the start date of a match with counted hours", async () => {
+      const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
+      await countedRow(match.id, "2026-12-16");
+      await call("PATCH", `/opportunity-volunteer/${match.id}`, "coordinator", {
+        status: OpportunityVolunteerStatusType.PAST,
+      });
+      const res = await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "coordinator",
+        { startedOn: null, endedOn: null },
+      );
+      expect(res.statusCode).toBe(400);
+      expect(
+        await fastify.db.activityLogRepository.countBy({
+          opportunityVolunteerId: match.id,
+        }),
+      ).toBe(1);
+    });
+
+    it("doesn't restart a match when only its slots change", async () => {
+      const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
+      await call("PATCH", `/opportunity-volunteer/${match.id}`, "coordinator", {
+        status: OpportunityVolunteerStatusType.MATCHED,
+      });
+      const back = await reload(match.id);
+      expect(back.startedOn).toBeNull();
+      const res = await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "ngo",
+        {
+          slots: [
+            { rrule: "FREQ=WEEKLY;BYDAY=MO", start: "08:00", end: "09:00" },
+          ],
+        },
+      );
+      expect(res.statusCode).toBe(200);
+      expect((await reload(match.id)).status).toBe(
+        OpportunityVolunteerStatusType.MATCHED,
+      );
+    });
+
     it("drops counted hours outside the new dates and keeps manual ones", async () => {
       const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
       await call(
@@ -567,6 +610,28 @@ describe("match schedule and counted hours", () => {
         hours: 2.5,
         source: "schedule",
       });
+    });
+
+    it("won't restore counted hours over a manual entry for that date", async () => {
+      const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
+      const counted = await countedRow(match.id, "2026-12-14");
+      await call("PATCH", `/activity-log/${counted.id}`, "coordinator", {
+        skipped: true,
+      });
+      const manual = await call(
+        "POST",
+        `/opportunity-volunteer/${match.id}/activity-log`,
+        "coordinator",
+        { date: "2026-12-14", hours: 2 },
+      );
+      expect(manual.statusCode).toBe(201);
+      const restore = await call(
+        "PATCH",
+        `/activity-log/${counted.id}`,
+        "coordinator",
+        { skipped: false },
+      );
+      expect(restore.statusCode).toBe(409);
     });
 
     it("refuses to skip a manual entry", async () => {

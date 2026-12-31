@@ -14,7 +14,10 @@ import { dtoActivityLogEntry } from "../../services/dto/dto-activity-log";
 import { idParamSchema } from "../schema";
 import { ParamsId } from "../types";
 import { assertAgentCanManageMatchHours } from "../utils/data/agent-volunteer-access";
-import { assertDateNotCounted } from "../utils/data/assert-date-not-counted";
+import {
+  assertDateNotCounted,
+  assertNoManualEntry,
+} from "../utils/data/assert-date-not-counted";
 import { isStaffRole } from "../utils/data/is-staff-role";
 import { validateActivityLogEntry } from "../utils/data/validate-activity-log-entry";
 import { assertVolunteerVisible } from "../utils/pii/volunteer-visibility";
@@ -110,6 +113,13 @@ export default async function activityLogRoutes(
                 manager,
                 log.opportunityVolunteerId,
                 changes.date,
+              );
+            }
+            if (changes.skippedAt === null && log.skippedAt) {
+              await assertNoManualEntry(
+                manager,
+                log.opportunityVolunteerId,
+                log.date,
               );
             }
             return manager.save(ActivityLog, {

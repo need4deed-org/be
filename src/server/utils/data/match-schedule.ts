@@ -78,6 +78,10 @@ export async function updateMatchSchedule(
   patch: ApiMatchSchedulePatch,
   actorUserId: number | undefined,
 ): Promise<void> {
+  await manager.query(
+    "SELECT pg_advisory_xact_lock(hashtext('match-schedule'), $1)",
+    [id],
+  );
   const match = await manager.findOne(OpportunityVolunteer, { where: { id } });
   if (!match) {
     throw new NotFoundError(`OpportunityVolunteer id:${id} not found`);
@@ -92,11 +96,18 @@ export async function updateMatchSchedule(
   if (startedOn && endedOn && endedOn < startedOn) {
     throw new BadRequestError("The end date can't be before the start date.");
   }
-  if (
-    match.status === OpportunityVolunteerStatusType.ACTIVE &&
-    patch.startedOn === null
-  ) {
-    throw new BadRequestError("An active match needs a start date.");
+  if (patch.startedOn === null && match.startedOn) {
+    if (match.status === OpportunityVolunteerStatusType.ACTIVE) {
+      throw new BadRequestError("An active match needs a start date.");
+    }
+    const hasCounted = await manager.exists(ActivityLog, {
+      where: { opportunityVolunteerId: id, source: ActivityLogSource.SCHEDULE },
+    });
+    if (hasCounted) {
+      throw new BadRequestError(
+        "This match has hours counted from its schedule; move the start date instead of clearing it.",
+      );
+    }
   }
   if (
     match.status === OpportunityVolunteerStatusType.PENDING &&
@@ -109,7 +120,10 @@ export async function updateMatchSchedule(
 
   match.startedOn = startedOn;
   match.endedOn = endedOn;
-  if (startedOn && match.status === OpportunityVolunteerStatusType.MATCHED) {
+  if (
+    patch.startedOn &&
+    match.status === OpportunityVolunteerStatusType.MATCHED
+  ) {
     match.status = OpportunityVolunteerStatusType.ACTIVE;
   }
   await manager.save(match, { data: { actorUserId } });
