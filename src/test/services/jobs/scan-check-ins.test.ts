@@ -173,6 +173,7 @@ describe("scanCheckIns", () => {
       });
     }
 
+    expect(await run()).toBe(0);
     expect(await run(addDays(now, 1))).toBe(0);
   });
 

@@ -76,31 +76,37 @@ export async function scanCheckIns(
             LessThanOrEqual(endOfBerlinDay(lastDay)),
           )
         : And(MoreThan(lastDayBefore), LessThanOrEqual(lastDay));
-    const matches = await fastify.db.opportunityVolunteerRepository.find({
-      select: {
-        id: true,
-        opportunityId: true,
-        volunteerId: true,
-        matchedAt: true,
-        startedOn: true,
-        volunteer: { id: true, ownerAgentId: true },
-        opportunity: { id: true },
-      },
-      relations: { volunteer: true, opportunity: true },
-      where: {
-        status,
-        [from]: window,
-        opportunity: { type: OpportunityType.REGULAR },
-        volunteer: {
-          statusEngagement: Or(
-            IsNull(),
-            Not(VolunteerStateEngagementType.INACTIVE),
-          ),
+    let matches: OpportunityVolunteer[];
+    try {
+      matches = await fastify.db.opportunityVolunteerRepository.find({
+        select: {
+          id: true,
+          opportunityId: true,
+          volunteerId: true,
+          matchedAt: true,
+          startedOn: true,
+          volunteer: { id: true, ownerAgentId: true },
+          opportunity: { id: true },
         },
-        ...(volunteerIds ? { volunteerId: In(volunteerIds) } : {}),
-      },
-      order: { id: "ASC" },
-    });
+        relations: { volunteer: true, opportunity: true },
+        where: {
+          status,
+          [from]: window,
+          opportunity: { type: OpportunityType.REGULAR },
+          volunteer: {
+            statusEngagement: Or(
+              IsNull(),
+              Not(VolunteerStateEngagementType.INACTIVE),
+            ),
+          },
+          ...(volunteerIds ? { volunteerId: In(volunteerIds) } : {}),
+        },
+        order: { id: "ASC" },
+      });
+    } catch (err) {
+      await reportCronFailure(fastify, JOB, type, err);
+      continue;
+    }
 
     for (const match of matches) {
       if (isHiddenFromStaff(match.volunteer, { need4deedAgentId })) {
