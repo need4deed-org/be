@@ -361,10 +361,8 @@ async function stampLifecycleDates(
     if (!currentStart || currentStart > today) {
       link.startedOn = today;
     }
-    if (
-      before &&
-      (link.endedOn === undefined || link.endedOn === before.endedOn)
-    ) {
+    const endedOn = link.endedOn === undefined ? before?.endedOn : link.endedOn;
+    if (before && endedOn && endedOn === before.endedOn && endedOn <= today) {
       link.endedOn = null;
     }
   }

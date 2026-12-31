@@ -70,7 +70,12 @@ function activityLogChanges(
       skippedAt: body.skipped ? (log.skippedAt ?? new Date()) : null,
     };
   }
-  const { date, hours } = body;
+  const { hours } = body;
+  const date =
+    body.date !== undefined &&
+    String(body.date).slice(0, 10) !== String(log.date).slice(0, 10)
+      ? body.date
+      : undefined;
   if (isCounted && date !== undefined) {
     throw new BadRequestError(
       "The date of hours counted from the schedule can't change; skip it instead.",

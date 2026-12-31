@@ -590,6 +590,50 @@ describe("match schedule and counted hours", () => {
       expect((await reload(match.id)).endedOn).toBeNull();
     });
 
+    it("keeps a planned end date when a start date activates the match", async () => {
+      const match = await newMatch();
+      await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "coordinator",
+        { startedOn: "2099-01-01", endedOn: "2099-06-30" },
+      );
+      const res = await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "coordinator",
+        { startedOn: "2026-12-20" },
+      );
+      expect(res.json().endedOn).toBe("2099-06-30");
+      expect((await reload(match.id)).status).toBe(
+        OpportunityVolunteerStatusType.ACTIVE,
+      );
+    });
+
+    it("keeps skipped days skipped when the dates move", async () => {
+      const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
+      await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "coordinator",
+        { startedOn: "2026-11-01" },
+      );
+      const skippedDay = await countedRow(match.id, "2026-11-05");
+      await call("PATCH", `/activity-log/${skippedDay.id}`, "coordinator", {
+        skipped: true,
+      });
+      await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "coordinator",
+        { startedOn: "2026-11-10" },
+      );
+      const row = await fastify.db.activityLogRepository.findOneBy({
+        id: skippedDay.id,
+      });
+      expect(row?.skippedAt).toBeInstanceOf(Date);
+    });
+
     it("leaves a match matched when its start date is still ahead", async () => {
       const match = await newMatch();
       const res = await call(
@@ -741,7 +785,7 @@ describe("match schedule and counted hours", () => {
         "PATCH",
         `/activity-log/${counted.id}`,
         "coordinator",
-        { hours: 2.5 },
+        { date: "2026-12-11", hours: 2.5 },
       );
       expect(edit.statusCode).toBe(200);
       expect(edit.json().data).toMatchObject({

@@ -188,6 +188,7 @@ export async function updateMatchSchedule(
       .from(ActivityLog)
       .where("opportunity_volunteer_id = :id", { id })
       .andWhere("source = :source", { source: ActivityLogSource.SCHEDULE })
+      .andWhere("skipped_at IS NULL")
       .andWhere(
         new Brackets((qb) => {
           qb.where("date < :startedOn", { startedOn: match.startedOn });
@@ -204,6 +205,7 @@ export async function loadMatchSchedule(manager: EntityManager, id: number) {
   const match = await manager.findOne(OpportunityVolunteer, {
     where: { id },
     relations: { timeslots: { timeslot: true } },
+    order: { timeslots: { id: "ASC" } },
   });
   if (!match) {
     throw new NotFoundError(`OpportunityVolunteer id:${id} not found`);

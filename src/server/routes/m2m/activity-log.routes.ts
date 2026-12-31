@@ -1,5 +1,5 @@
 import { FastifyInstance, FastifyPluginOptions } from "fastify";
-import { ActivityLogSource, ApiActivityLogPost } from "need4deed-sdk";
+import { ActivityLogSource, ApiActivityLogPost, UserRole } from "need4deed-sdk";
 import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import {
   dtoActivityLogEntry,
@@ -36,7 +36,15 @@ export default async function activityLogCollectionRoutes(
         order: { date: "ASC" },
       });
 
-      return reply.status(200).send(dtoActivityLogGet(logs));
+      const body = dtoActivityLogGet(logs);
+      if (request.authUser?.role === UserRole.VOLUNTEER) {
+        body.data = body.data.map((entry) => ({
+          ...entry,
+          createdByUserId: null,
+          updatedByUserId: null,
+        }));
+      }
+      return reply.status(200).send(body);
     },
   );
 
