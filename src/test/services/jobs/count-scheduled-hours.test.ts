@@ -17,7 +17,10 @@ import Timeslot from "../../../data/entity/time/timeslot.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
 import { createServer } from "../../../server";
-import { wallClockToDate } from "../../../server/utils/data/match-schedule";
+import {
+  updateMatchSchedule,
+  wallClockToDate,
+} from "../../../server/utils/data/match-schedule";
 import { countScheduledHours } from "../../../services/jobs/count-scheduled-hours";
 import { randomNumericSuffix } from "../../random";
 import { firstSeeded } from "../../seeded";
@@ -41,6 +44,7 @@ describe("countScheduledHours", () => {
     dates: { startedOn: string; endedOn?: string },
     slots: Slot[],
     statusEngagement?: VolunteerStateEngagementType,
+    type: OpportunityType = OpportunityType.REGULAR,
   ): Promise<OpportunityVolunteer> => {
     const n = volunteers.length;
     const person = await fastify.db.personRepository.save(
@@ -61,7 +65,7 @@ describe("countScheduledHours", () => {
     const opportunity = await fastify.db.opportunityRepository.save(
       new Opportunity({
         title: `Count hours ${n} ${suffix}`,
-        type: OpportunityType.REGULAR,
+        type,
         dealId: opportunityDeal.id,
       }),
     );
@@ -128,11 +132,11 @@ describe("countScheduledHours", () => {
     (await fastify.db.opportunityVolunteerRepository.findOneByOrFail({ id }))
       .status;
 
-  const run = (at: Date = now) =>
+  const run = (at: Date = now, only?: OpportunityVolunteer) =>
     countScheduledHours(
       fastify,
       at,
-      volunteers.map(({ id }) => id),
+      only ? [only.volunteerId] : volunteers.map(({ id }) => id),
     );
 
   beforeAll(async () => {
@@ -239,19 +243,45 @@ describe("countScheduledHours", () => {
     ]);
   });
 
-  it("adds yesterday as skipped while the volunteer is paused", async () => {
+  it("skips every new day while the volunteer is paused, even after a missed run", async () => {
     const match = await newMatch(
       OpportunityVolunteerStatusType.ACTIVE,
       { startedOn: "2026-12-07" },
       [["FREQ=WEEKLY;BYDAY=MO;", "10:00", "12:00"]],
-      VolunteerStateEngagementType.TEMP_UNAVAILABLE,
     );
+    expect(await run(new Date("2026-12-15T05:00:00Z"), match)).toBe(2);
+    await fastify.db.volunteerRepository.update(match.volunteerId, {
+      statusEngagement: VolunteerStateEngagementType.TEMP_UNAVAILABLE,
+    });
 
-    expect(await run()).toBe(3);
+    expect(await run(new Date("2026-12-29T05:00:00Z"), match)).toBe(2);
     expect(await rowsOf(match)).toEqual([
       counted("2026-12-07", 2),
       counted("2026-12-14", 2),
       counted("2026-12-21", 2, true),
+      counted("2026-12-28", 2, true),
+    ]);
+  });
+
+  it("counts again days cut out of the middle once the dates allow them", async () => {
+    const match = await newMatch(
+      OpportunityVolunteerStatusType.ACTIVE,
+      { startedOn: "2026-12-01" },
+      [["FREQ=WEEKLY;BYDAY=TH;", "15:00", "18:00"]],
+    );
+    await run();
+    const reschedule = (endedOn: string | null) =>
+      fastify.db.opportunityVolunteerRepository.manager.transaction((manager) =>
+        updateMatchSchedule(manager, match.id, { endedOn }, undefined),
+      );
+    await reschedule("2026-12-05");
+    await reschedule(null);
+
+    expect(await run()).toBe(2);
+    expect(await rowsOf(match)).toEqual([
+      counted("2026-12-03", 3),
+      counted("2026-12-10", 3),
+      counted("2026-12-17", 3),
     ]);
   });
 
@@ -303,6 +333,53 @@ describe("countScheduledHours", () => {
 
     expect(await run()).toBe(0);
     expect(await rowsOf(match)).toEqual([]);
+  });
+  it("ends an active match once its end date arrives", async () => {
+    const match = await newMatch(
+      OpportunityVolunteerStatusType.ACTIVE,
+      { startedOn: "2026-12-01", endedOn: "2026-12-22" },
+      [["FREQ=WEEKLY;BYDAY=MO;", "10:00", "11:00"]],
+    );
+
+    await run();
+    expect(await statusOf(match)).toBe(OpportunityVolunteerStatusType.PAST);
+    expect(await run(new Date("2026-12-23T05:00:00Z"), match)).toBe(0);
+    expect((await rowsOf(match)).map(({ date }) => date)).toEqual([
+      "2026-12-07",
+      "2026-12-14",
+      "2026-12-21",
+    ]);
+  });
+
+  it("leaves a matched match with counted hours and non-regular matches alone", async () => {
+    const reverted = await newMatch(
+      OpportunityVolunteerStatusType.MATCHED,
+      { startedOn: "2026-12-01" },
+      [],
+    );
+    await fastify.db.activityLogRepository.save(
+      new ActivityLog({
+        opportunityVolunteerId: reverted.id,
+        date: "2026-12-03" as unknown as Date,
+        hours: 3,
+        source: ActivityLogSource.SCHEDULE,
+      }),
+    );
+    const onetimer = await newMatch(
+      OpportunityVolunteerStatusType.MATCHED,
+      { startedOn: "2026-12-01" },
+      [],
+      undefined,
+      OpportunityType.EVENTS,
+    );
+
+    await run();
+    expect(await statusOf(reverted)).toBe(
+      OpportunityVolunteerStatusType.MATCHED,
+    );
+    expect(await statusOf(onetimer)).toBe(
+      OpportunityVolunteerStatusType.MATCHED,
+    );
   });
 
   it("activates a matched match once its start date arrives", async () => {

@@ -1,10 +1,13 @@
 import { FastifyInstance } from "fastify";
 import {
+  ActivityLogSource,
   BerlinDate,
+  OpportunityType,
   OpportunityVolunteerStatusType,
   VolunteerStateEngagementType,
 } from "need4deed-sdk";
 import { EntityManager, In, IsNull, LessThanOrEqual, Not, Raw } from "typeorm";
+import ActivityLog from "../../data/entity/m2m/activity-log.entity";
 import OpportunityVolunteer from "../../data/entity/m2m/opportunity-volunteer";
 import Timeslot from "../../data/entity/time/timeslot.entity";
 import Volunteer from "../../data/entity/volunteer/volunteer.entity";
@@ -40,7 +43,10 @@ export async function countScheduledHours(
 ): Promise<number> {
   const today = berlinDateOf(now);
   const yesterday = shiftBerlinDate(today, -1);
-  const scope = volunteerIds ? { volunteerId: In(volunteerIds) } : {};
+  const scope = {
+    opportunity: { type: OpportunityType.REGULAR },
+    ...(volunteerIds ? { volunteerId: In(volunteerIds) } : {}),
+  };
   const repository = fastify.db.opportunityVolunteerRepository;
 
   const due = await repository.find({
@@ -48,6 +54,7 @@ export async function countScheduledHours(
     where: {
       status: OpportunityVolunteerStatusType.MATCHED,
       startedOn: LessThanOrEqual(today),
+      id: Raw((alias) => `NOT EXISTS (${scheduleRowsOf(alias)})`),
       ...scope,
     },
     order: { id: "ASC" },
@@ -70,6 +77,30 @@ export async function countScheduledHours(
         err,
         "not activated",
       );
+    }
+  }
+
+  const ending = await repository.find({
+    select: { id: true },
+    where: {
+      status: OpportunityVolunteerStatusType.ACTIVE,
+      endedOn: LessThanOrEqual(today),
+      ...scope,
+    },
+    order: { id: "ASC" },
+  });
+  let ended = 0;
+  for (const { id } of ending) {
+    try {
+      if (
+        await repository.manager.transaction((manager) =>
+          end(manager, id, today),
+        )
+      ) {
+        ended++;
+      }
+    } catch (err) {
+      await reportCronFailure(fastify, JOB, `match ${id}`, err, "not ended");
     }
   }
 
@@ -106,15 +137,47 @@ export async function countScheduledHours(
     }
   }
   fastify.log.info(
-    `${JOB}: activated ${activated} match(es), added ${added} day(s)`,
+    `${JOB}: activated ${activated} and ended ${ended} match(es), added ${added} day(s)`,
   );
   return added;
 }
 
-async function activate(
+const scheduleRowsOf = (alias: string) =>
+  `SELECT 1 FROM "public"."activity_log" "row" WHERE "row"."opportunity_volunteer_id" = ${alias} AND "row"."source" = 'schedule'`;
+
+const activate = (manager: EntityManager, id: number, today: BerlinDate) =>
+  transition(manager, id, async (match) => {
+    if (
+      match.status !== OpportunityVolunteerStatusType.MATCHED ||
+      !match.startedOn ||
+      match.startedOn > today ||
+      (await manager.exists(ActivityLog, {
+        where: {
+          opportunityVolunteerId: id,
+          source: ActivityLogSource.SCHEDULE,
+        },
+      }))
+    ) {
+      return null;
+    }
+    return startedStatus(match.endedOn, today);
+  });
+
+const end = (manager: EntityManager, id: number, today: BerlinDate) =>
+  transition(manager, id, async (match) =>
+    match.status === OpportunityVolunteerStatusType.ACTIVE &&
+    match.endedOn &&
+    match.endedOn <= today
+      ? OpportunityVolunteerStatusType.PAST
+      : null,
+  );
+
+async function transition(
   manager: EntityManager,
   id: number,
-  today: BerlinDate,
+  next: (
+    match: OpportunityVolunteer,
+  ) => Promise<OpportunityVolunteerStatusType | null>,
 ): Promise<boolean> {
   const { opportunityId, volunteerId } = await manager.findOneOrFail(
     OpportunityVolunteer,
@@ -131,14 +194,11 @@ async function activate(
     where: { id },
     lock: { mode: "for_no_key_update" },
   });
-  if (
-    match.status !== OpportunityVolunteerStatusType.MATCHED ||
-    !match.startedOn ||
-    match.startedOn > today
-  ) {
+  const status = await next(match);
+  if (!status) {
     return false;
   }
-  match.status = startedStatus(match.endedOn, today);
+  match.status = status;
   await manager.save(match);
   return true;
 }
@@ -207,15 +267,14 @@ async function countMatch(
     return 0;
   }
 
-  const pausedOn =
-    until === yesterday && (await isPaused(manager, match.volunteerId))
-      ? yesterday
-      : null;
+  const pausedAfter = (await isPaused(manager, match.volunteerId))
+    ? (last ?? shiftBerlinDate(yesterday, -1))
+    : null;
   const inserted: unknown[] = await manager.query(
     `INSERT INTO "public"."activity_log"
             ("opportunity_volunteer_id", "date", "hours", "source", "skipped_at")
      SELECT $1, t."date", t."hours", 'schedule',
-            CASE WHEN t."date" = $4::date THEN $5::timestamptz END
+            CASE WHEN t."date" > $4::date THEN $5::timestamptz END
        FROM unnest($2::date[], $3::numeric[]) AS t("date", "hours")
      ON CONFLICT DO NOTHING
      RETURNING "id"`,
@@ -223,7 +282,7 @@ async function countMatch(
       id,
       missing.map(([date]) => date),
       missing.map(([, hours]) => hours),
-      pausedOn,
+      pausedAfter,
       now,
     ],
   );

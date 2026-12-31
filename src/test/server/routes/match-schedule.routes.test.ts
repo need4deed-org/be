@@ -611,7 +611,7 @@ describe("match schedule and counted hours", () => {
       );
     });
 
-    it("keeps skipped days skipped when the dates move", async () => {
+    it("drops skipped days that fall outside the new dates", async () => {
       const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
       await call(
         "PATCH",
@@ -629,17 +629,11 @@ describe("match schedule and counted hours", () => {
         "coordinator",
         { startedOn: "2026-11-10" },
       );
-      const row = await fastify.db.activityLogRepository.findOneBy({
-        id: skippedDay.id,
-      });
-      expect(row?.skippedAt).toBeInstanceOf(Date);
-      const restore = await call(
-        "PATCH",
-        `/activity-log/${skippedDay.id}`,
-        "coordinator",
-        { skipped: false },
-      );
-      expect(restore.statusCode).toBe(409);
+      expect(
+        await fastify.db.activityLogRepository.findOneBy({
+          id: skippedDay.id,
+        }),
+      ).toBeNull();
     });
 
     it("ends early a match with a planned end date", async () => {
