@@ -489,13 +489,10 @@ export default async function m2mOpportunityVolunteerRoutes(
         nextStatus !== prevStatus ? nextStatus : undefined,
       );
 
-      opportunityVolunteerRepository.merge(opportunityVolunteer, {
-        status: nextStatus,
-      });
-      await opportunityVolunteerRepository.save(opportunityVolunteer, {
-        reload: true,
-        data: { actorUserId: request.authUser?.id },
-      });
+      await opportunityVolunteerRepository.save(
+        { id: opportunityVolunteer.id, status: nextStatus },
+        { data: { actorUserId: request.authUser?.id } },
+      );
 
       if (nextStatus !== prevStatus) {
         if (nextStatus === OpportunityVolunteerStatusType.PENDING) {

@@ -203,11 +203,16 @@ export default function volunteerOpportunityVolunteerRoutes(
         }
       }
 
-      opportunityVolunteerRepository.merge(opportunity, request.body);
-      await opportunityVolunteerRepository.save(opportunity, {
-        reload: true,
-        data: { actorUserId: request.authUser?.id },
-      });
+      await opportunityVolunteerRepository.save(
+        { id: opportunity.id, status: request.body.status },
+        { data: { actorUserId: request.authUser?.id } },
+      );
+      opportunityVolunteerRepository.merge(
+        opportunity,
+        await opportunityVolunteerRepository.findOneOrFail({
+          where: { id: opportunity.id },
+        }),
+      );
 
       // After the save, whose audit-log entry keeps the original title.
       await translateOpportunities(

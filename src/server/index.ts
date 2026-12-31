@@ -26,6 +26,7 @@ import eventRoutes from "./routes/event.routes";
 import groupRoutes from "./routes/group.routes";
 import healthRoutes from "./routes/health";
 import activityLogCollectionRoutes from "./routes/m2m/activity-log.routes";
+import matchScheduleRoutes from "./routes/m2m/match-schedule.routes";
 import m2mOpportunityVolunteerRoutes from "./routes/m2m/opportunity-volunteer.routes";
 import myActivityRoutes from "./routes/my-activity.routes";
 import opportunityRoutes from "./routes/opportunity/opportunity.routes";
@@ -242,6 +243,9 @@ export async function createServer({
     prefix: RoutePrefix.OPPORTUNITY_VOLUNTEER,
   });
   await fastifyInstance.register(activityLogCollectionRoutes, {
+    prefix: RoutePrefix.OPPORTUNITY_VOLUNTEER,
+  });
+  await fastifyInstance.register(matchScheduleRoutes, {
     prefix: RoutePrefix.OPPORTUNITY_VOLUNTEER,
   });
   await fastifyInstance.register(organizationRoutes, {

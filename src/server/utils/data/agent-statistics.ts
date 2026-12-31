@@ -105,6 +105,7 @@ async function countMonths(
        JOIN opportunity_volunteer ov ON ov.id = al.opportunity_volunteer_id
        JOIN opportunity o ON o.id = ov.opportunity_id
        WHERE o.agent_id = ANY($4)
+         AND al.skipped_at IS NULL
          AND al.date >= $2::date AND al.date < $3::date
        GROUP BY 1
      ), own AS (
@@ -143,7 +144,8 @@ async function countVolunteersWithHours(
      FROM activity_log al
      JOIN opportunity_volunteer ov ON ov.id = al.opportunity_volunteer_id
      JOIN opportunity o ON o.id = ov.opportunity_id
-     WHERE o.agent_id = ANY($1) AND al.date >= $2::date AND al.date < $3::date`,
+     WHERE o.agent_id = ANY($1) AND al.skipped_at IS NULL
+       AND al.date >= $2::date AND al.date < $3::date`,
     [agentIds, from, to],
   );
   return n;

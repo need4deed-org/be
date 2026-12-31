@@ -1,6 +1,5 @@
-import { FastifyInstance, FastifyPluginOptions, FastifyRequest } from "fastify";
-import { ApiActivityLogPost, UserRole } from "need4deed-sdk";
-import { NotFoundError, UnauthorizedError } from "../../../config";
+import { FastifyInstance, FastifyPluginOptions } from "fastify";
+import { ActivityLogSource, ApiActivityLogPost, UserRole } from "need4deed-sdk";
 import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import {
   dtoActivityLogEntry,
@@ -8,67 +7,9 @@ import {
 } from "../../../services/dto/dto-activity-log";
 import { idParamSchema } from "../../schema";
 import { ParamsId } from "../../types";
-import { assertAgentCanManageMatchHours } from "../../utils/data/agent-volunteer-access";
-import { assertAgentCanReadOpportunity } from "../../utils/data/assert-agent-owns-opportunity";
-import { isStaffRole } from "../../utils/data/is-staff-role";
+import { assertCanAccessMatchHours } from "../../utils/data/assert-can-access-match-hours";
+import { assertDateNotCounted } from "../../utils/data/assert-date-not-counted";
 import { validateActivityLogEntry } from "../../utils/data/validate-activity-log-entry";
-import { assertVolunteerVisible } from "../../utils/pii/volunteer-visibility";
-
-async function assertCanAccessMatchLog(
-  fastify: FastifyInstance,
-  request: FastifyRequest,
-  id: number,
-  access: "read" | "write",
-): Promise<void> {
-  const { role, personId } = request.authUser ?? {};
-  const isStaff = isStaffRole(role);
-  const ov = await fastify.db.opportunityVolunteerRepository.findOne({
-    where: { id },
-    ...(isStaff
-      ? {}
-      : {
-          relations: { opportunity: { agent: true }, volunteer: true },
-          select: {
-            id: true,
-            status: true,
-            opportunityId: true,
-            opportunity: {
-              id: true,
-              agentId: true,
-              agent: { id: true, engagementStatus: true },
-            },
-            volunteer: { id: true, personId: true },
-          },
-        }),
-  });
-  const notFound = new NotFoundError(`OpportunityVolunteer id:${id} not found`);
-  if (!ov) {
-    throw notFound;
-  }
-  if (isStaff) {
-    await assertVolunteerVisible(request, ov.volunteerId);
-    return;
-  }
-  if (role === UserRole.AGENT) {
-    if (access === "read") {
-      await assertAgentCanReadOpportunity(
-        request,
-        ov.opportunityId,
-        ov.opportunity?.agentId,
-      );
-    } else {
-      await assertAgentCanManageMatchHours(request, ov, notFound);
-    }
-    return;
-  }
-  if (role === UserRole.VOLUNTEER && access === "read") {
-    if (!personId || ov.volunteer?.personId !== personId) {
-      throw notFound;
-    }
-    return;
-  }
-  throw new UnauthorizedError();
-}
 
 export default async function activityLogCollectionRoutes(
   fastify: FastifyInstance,
@@ -88,14 +29,22 @@ export default async function activityLogCollectionRoutes(
     },
     async (request, reply) => {
       const { id } = request.params;
-      await assertCanAccessMatchLog(fastify, request, id, "read");
+      await assertCanAccessMatchHours(fastify, request, id, "read");
 
       const logs = await fastify.db.activityLogRepository.find({
         where: { opportunityVolunteerId: id },
         order: { date: "ASC" },
       });
 
-      return reply.status(200).send(dtoActivityLogGet(logs));
+      const body = dtoActivityLogGet(logs);
+      if (request.authUser?.role === UserRole.VOLUNTEER) {
+        body.data = body.data.map((entry) => ({
+          ...entry,
+          createdByUserId: null,
+          updatedByUserId: null,
+        }));
+      }
+      return reply.status(200).send(body);
     },
   );
 
@@ -119,15 +68,23 @@ export default async function activityLogCollectionRoutes(
     },
     async (request, reply) => {
       const { id } = request.params;
-      await assertCanAccessMatchLog(fastify, request, id, "write");
+      await assertCanAccessMatchHours(fastify, request, id, "write");
       validateActivityLogEntry(request.body);
 
-      const log = await fastify.db.activityLogRepository.save(
-        new ActivityLog({
-          date: request.body.date,
-          hours: request.body.hours,
-          opportunityVolunteerId: id,
-        }),
+      const log = await fastify.db.activityLogRepository.manager.transaction(
+        async (manager) => {
+          await assertDateNotCounted(manager, id, request.body.date);
+          return manager.save(
+            new ActivityLog({
+              date: request.body.date,
+              hours: request.body.hours,
+              opportunityVolunteerId: id,
+              source: ActivityLogSource.MANUAL,
+              createdById: request.authUser?.id ?? null,
+              updatedById: request.authUser?.id ?? null,
+            }),
+          );
+        },
       );
 
       return reply.status(201).send({

@@ -21,9 +21,26 @@
         },
         "hours": {
           "type": "number"
-        }
+        },
+        "source": { "$ref": "ActivityLogSource#" },
+        "skippedAt": { "type": ["string", "null"], "format": "date-time" },
+        "createdByUserId": { "type": ["integer", "null"] },
+        "updatedByUserId": { "type": ["integer", "null"] }
       },
-      "required": ["id", "date", "hours"]
+      "required": [
+        "id",
+        "date",
+        "hours",
+        "source",
+        "skippedAt",
+        "createdByUserId",
+        "updatedByUserId"
+      ]
+    },
+    "ActivityLogSource": {
+      "$id": "ActivityLogSource",
+      "type": "string",
+      "enum": ["schedule", "manual"]
     },
     "ApiActivityLogGet": {
       "$id": "ApiActivityLogGet",
@@ -69,9 +86,70 @@
         },
         "hours": {
           "type": "number"
+        },
+        "skipped": { "enum": [true, false] }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": ["skipped"],
+          "not": {
+            "anyOf": [{ "required": ["date"] }, { "required": ["hours"] }]
+          }
+        },
+        {
+          "not": { "required": ["skipped"] },
+          "anyOf": [{ "required": ["date"] }, { "required": ["hours"] }]
+        }
+      ]
+    },
+    "ApiMatchScheduleSlot": {
+      "$id": "ApiMatchScheduleSlot",
+      "type": "object",
+      "properties": {
+        "rrule": {
+          "type": "string",
+          "pattern": "^FREQ=WEEKLY;(INTERVAL=[1-9][0-9]?;)?BYDAY=(MO|TU|WE|TH|FR|SA|SU)(,(MO|TU|WE|TH|FR|SA|SU))*;?$"
+        },
+        "start": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "end": {
+          "type": "string",
+          "pattern": "^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"
         }
       },
+      "required": ["rrule", "start", "end"],
       "additionalProperties": false
+    },
+    "ApiMatchScheduleGet": {
+      "$id": "ApiMatchScheduleGet",
+      "type": "object",
+      "properties": {
+        "startedOn": { "type": ["string", "null"], "format": "date" },
+        "endedOn": { "type": ["string", "null"], "format": "date" },
+        "slots": {
+          "type": "array",
+          "items": { "$ref": "ApiMatchScheduleSlot#" }
+        }
+      },
+      "required": ["startedOn", "endedOn", "slots"]
+    },
+    "ApiMatchSchedulePatch": {
+      "$id": "ApiMatchSchedulePatch",
+      "type": "object",
+      "properties": {
+        "startedOn": { "type": ["string", "null"], "format": "date" },
+        "endedOn": { "type": ["string", "null"], "format": "date" },
+        "slots": {
+          "type": "array",
+          "maxItems": 14,
+          "items": { "$ref": "ApiMatchScheduleSlot#" }
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1
     },
     "Address": {
       "$id": "Address",
@@ -700,7 +778,10 @@
         "opportunity-confirmation",
         "accompanying-not-found",
         "opportunity-updated",
-        "cgc-application-email"
+        "cgc-application-email",
+        "check-in-1m",
+        "check-in-3m",
+        "check-in-6m"
       ]
     },
     "ApiCommunication": {
@@ -928,7 +1009,10 @@
         "updatedAt": {
           "type": "string",
           "format": "date-time"
-        }
+        },
+        "matchedAt": { "type": ["string", "null"], "format": "date-time" },
+        "startedOn": { "type": ["string", "null"], "format": "date" },
+        "endedOn": { "type": ["string", "null"], "format": "date" }
       }
     },
     "OpportunityVolunteer": {
@@ -1022,6 +1106,9 @@
         "volunteerId",
         "status",
         "updatedAt",
+        "matchedAt",
+        "startedOn",
+        "endedOn",
         "title"
       ]
     },

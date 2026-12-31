@@ -148,6 +148,10 @@ describe("2-month scans", () => {
       matched.id,
       inWindow,
     );
+    await fastify.db.opportunityVolunteerRepository.query(
+      `UPDATE "public"."opportunity_volunteer" SET "matched_at" = $1 WHERE "id" = $2`,
+      [inWindow, matched.id],
+    );
   });
 
   afterAll(async () => {
