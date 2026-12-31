@@ -1,6 +1,14 @@
 import { FastifyInstance, FastifyPluginOptions, FastifyRequest } from "fastify";
-import { ApiActivityLogPatch, UserRole } from "need4deed-sdk";
-import { NotFoundError, UnauthorizedError } from "../../config";
+import {
+  ActivityLogSource,
+  ApiActivityLogPatch,
+  UserRole,
+} from "need4deed-sdk";
+import {
+  BadRequestError,
+  NotFoundError,
+  UnauthorizedError,
+} from "../../config";
 import ActivityLog from "../../data/entity/m2m/activity-log.entity";
 import { dtoActivityLogEntry } from "../../services/dto/dto-activity-log";
 import { idParamSchema } from "../schema";
@@ -70,12 +78,33 @@ export default async function activityLogRoutes(
       const { id } = request.params;
       const log = await loadAccessibleActivityLog(fastify, request, id);
 
-      const { date, hours } = request.body;
-      validateActivityLogEntry(request.body);
+      const updatedById = request.authUser?.id ?? null;
+      const isCounted = log.source === ActivityLogSource.SCHEDULE;
+      let changes: Partial<ActivityLog>;
+      if ("skipped" in request.body && request.body.skipped !== undefined) {
+        if (!isCounted) {
+          throw new BadRequestError(
+            "Only hours counted from the schedule can be skipped; delete a manual entry instead.",
+          );
+        }
+        changes = { skippedAt: request.body.skipped ? new Date() : null };
+      } else {
+        const { date, hours } = request.body;
+        if (isCounted && date !== undefined) {
+          throw new BadRequestError(
+            "The date of hours counted from the schedule can't change; skip it instead.",
+          );
+        }
+        validateActivityLogEntry(request.body);
+        changes = {
+          ...(date !== undefined ? { date } : {}),
+          ...(hours !== undefined ? { hours } : {}),
+        };
+      }
       const updated = await fastify.db.activityLogRepository.save({
         ...log,
-        ...(date !== undefined ? { date } : {}),
-        ...(hours !== undefined ? { hours } : {}),
+        ...changes,
+        updatedById,
       });
 
       return reply.status(200).send({
@@ -102,6 +131,11 @@ export default async function activityLogRoutes(
     async (request, reply) => {
       const { id } = request.params;
       const log = await loadAccessibleActivityLog(fastify, request, id);
+      if (log.source === ActivityLogSource.SCHEDULE) {
+        throw new BadRequestError(
+          "Hours counted from the schedule can't be deleted; skip them instead.",
+        );
+      }
 
       await fastify.db.activityLogRepository.remove(log);
 

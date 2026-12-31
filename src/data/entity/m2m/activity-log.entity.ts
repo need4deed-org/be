@@ -1,16 +1,24 @@
+import { ActivityLogSource } from "need4deed-sdk";
 import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from "typeorm";
 import { numericTransformer } from "../../lib/numeric-transformer";
+import User from "../user.entity";
 import OpportunityVolunteer from "./opportunity-volunteer";
 
+// Hours worked per match and date, not an audit journal: the rows back the hour milestones, so never prune them.
 @Entity()
+@Index(["opportunityVolunteerId", "date"], {
+  unique: true,
+  where: `"source" = 'schedule'`,
+})
 export default class ActivityLog {
   constructor(partial?: Partial<ActivityLog>) {
     if (partial) {
@@ -41,6 +49,30 @@ export default class ActivityLog {
 
   @Column()
   opportunityVolunteerId: number;
+
+  @Column({
+    type: "enum",
+    enum: ActivityLogSource,
+    default: ActivityLogSource.MANUAL,
+  })
+  source: ActivityLogSource;
+
+  @Column({ type: "timestamptz", nullable: true })
+  skippedAt: Date | null;
+
+  @ManyToOne(() => User, { nullable: true, onDelete: "SET NULL" })
+  @JoinColumn({ name: "created_by_id" })
+  createdBy: User | null;
+
+  @Column({ nullable: true })
+  createdById: number | null;
+
+  @ManyToOne(() => User, { nullable: true, onDelete: "SET NULL" })
+  @JoinColumn({ name: "updated_by_id" })
+  updatedBy: User | null;
+
+  @Column({ nullable: true })
+  updatedById: number | null;
 
   @CreateDateColumn({ type: "timestamptz" })
   createdAt: Date;

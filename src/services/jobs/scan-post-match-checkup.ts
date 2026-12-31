@@ -18,7 +18,7 @@ export async function scanPostMatchCheckup(
   const ovs = await fastify.db.opportunityVolunteerRepository.find({
     where: {
       status: OpportunityVolunteerStatusType.MATCHED,
-      updatedAt: And(MoreThanOrEqual(from), LessThan(to)),
+      matchedAt: And(MoreThanOrEqual(from), LessThan(to)),
       volunteer: { statusEngagement: VolunteerStateEngagementType.AVAILABLE },
     },
     relations: ["volunteer.person", "volunteer.person.users"],

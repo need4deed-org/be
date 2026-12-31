@@ -1,0 +1,162 @@
+import {
+  ActivityLogSource,
+  ApiMatchSchedulePatch,
+  ApiMatchScheduleSlot,
+  BerlinDate,
+  OpportunityVolunteerStatusType,
+} from "need4deed-sdk";
+import { Brackets, EntityManager } from "typeorm";
+import { BadRequestError, NotFoundError } from "../../../config";
+import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
+import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
+import OpportunityVolunteerTimeslot from "../../../data/entity/m2m/opportunity-volunteer-timeslot";
+import Timeslot from "../../../data/entity/time/timeslot.entity";
+import { BY_DAY_CODES, isByDayCode } from "../../../data/utils/by-day-code";
+
+const WALL_CLOCK_DAY = [2024, 0, 1] as const;
+
+export function normalizeWeeklyRrule(rrule: string): string {
+  const parts = new Map(
+    rrule
+      .split(";")
+      .filter(Boolean)
+      .map((part) => part.split("=") as [string, string]),
+  );
+  const days = (parts.get("BYDAY") ?? "").split(",");
+  const interval = Number(parts.get("INTERVAL") ?? 1);
+  if (
+    parts.get("FREQ") !== "WEEKLY" ||
+    !days.every(isByDayCode) ||
+    !Number.isInteger(interval) ||
+    interval < 1
+  ) {
+    throw new BadRequestError(`Not a weekly schedule rule: ${rrule}`);
+  }
+  const byDay = BY_DAY_CODES.filter((code) => days.includes(code)).join(",");
+  return `FREQ=WEEKLY;${interval > 1 ? `INTERVAL=${interval};` : ""}BYDAY=${byDay};`;
+}
+
+export function wallClockToDate(time: string): Date {
+  const [hours, minutes] = time.split(":").map(Number);
+  return new Date(...WALL_CLOCK_DAY, hours, minutes);
+}
+
+export function dateToWallClock(date: Date, isEnd = false): string {
+  const d = new Date(date);
+  const nextDay = d.getDate() !== WALL_CLOCK_DAY[2];
+  const hours = isEnd && nextDay ? 24 : d.getHours();
+  return `${String(hours).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+export function dtoMatchScheduleSlot(timeslot: Timeslot): ApiMatchScheduleSlot {
+  return {
+    rrule: timeslot.rrule,
+    start: dateToWallClock(timeslot.start),
+    end: dateToWallClock(timeslot.end, true),
+  };
+}
+
+async function getOrCreateSlotTimeslot(
+  manager: EntityManager,
+  slot: ApiMatchScheduleSlot,
+): Promise<Timeslot> {
+  const start = wallClockToDate(slot.start);
+  const end = wallClockToDate(slot.end);
+  if (end <= start) {
+    throw new BadRequestError(
+      `A slot must end after it starts: ${slot.start}-${slot.end}`,
+    );
+  }
+  const where = { rrule: normalizeWeeklyRrule(slot.rrule), start, end };
+  const existing = await manager.findOne(Timeslot, { where });
+  return existing ?? manager.save(new Timeslot(where));
+}
+
+const NOT_STARTED = [
+  OpportunityVolunteerStatusType.PENDING,
+  OpportunityVolunteerStatusType.MATCHED,
+];
+
+export async function updateMatchSchedule(
+  manager: EntityManager,
+  id: number,
+  patch: ApiMatchSchedulePatch,
+  actorUserId: number | undefined,
+): Promise<void> {
+  const match = await manager.findOne(OpportunityVolunteer, { where: { id } });
+  if (!match) {
+    throw new NotFoundError(`OpportunityVolunteer id:${id} not found`);
+  }
+  const startedOn: BerlinDate | null =
+    patch.startedOn !== undefined ? patch.startedOn : match.startedOn;
+  const endedOn: BerlinDate | null =
+    patch.endedOn !== undefined ? patch.endedOn : match.endedOn;
+  if (endedOn && !startedOn) {
+    throw new BadRequestError("Set a start date before an end date.");
+  }
+  if (startedOn && endedOn && endedOn < startedOn) {
+    throw new BadRequestError("The end date can't be before the start date.");
+  }
+  if (match.status === OpportunityVolunteerStatusType.ACTIVE && !startedOn) {
+    throw new BadRequestError("An active match needs a start date.");
+  }
+
+  match.startedOn = startedOn;
+  match.endedOn = endedOn;
+  if (startedOn && NOT_STARTED.includes(match.status)) {
+    match.status = OpportunityVolunteerStatusType.ACTIVE;
+  }
+  await manager.save(match, { data: { actorUserId } });
+
+  if (patch.slots) {
+    const timeslots = await Promise.all(
+      patch.slots.map((slot) => getOrCreateSlotTimeslot(manager, slot)),
+    );
+    await manager.delete(OpportunityVolunteerTimeslot, {
+      opportunityVolunteerId: id,
+    });
+    const timeslotIds = [...new Set(timeslots.map((t) => t.id))];
+    await manager.save(
+      timeslotIds.map(
+        (timeslotId) =>
+          new OpportunityVolunteerTimeslot({
+            opportunityVolunteerId: id,
+            timeslotId,
+          }),
+      ),
+    );
+  }
+
+  await manager
+    .createQueryBuilder()
+    .delete()
+    .from(ActivityLog)
+    .where("opportunity_volunteer_id = :id", { id })
+    .andWhere("source = :source", { source: ActivityLogSource.SCHEDULE })
+    .andWhere(
+      new Brackets((qb) => {
+        qb.where(startedOn ? "date < :startedOn" : "TRUE", { startedOn });
+        if (endedOn) {
+          qb.orWhere("date > :endedOn", { endedOn });
+        }
+      }),
+    )
+    .execute();
+}
+
+export async function loadMatchSchedule(manager: EntityManager, id: number) {
+  const match = await manager.findOne(OpportunityVolunteer, {
+    where: { id },
+    relations: { timeslots: { timeslot: true } },
+  });
+  if (!match) {
+    throw new NotFoundError(`OpportunityVolunteer id:${id} not found`);
+  }
+  return {
+    startedOn: match.startedOn ?? null,
+    endedOn: match.endedOn ?? null,
+    slots: (match.timeslots ?? []).map(({ timeslot }) =>
+      dtoMatchScheduleSlot(timeslot),
+    ),
+  };
+}

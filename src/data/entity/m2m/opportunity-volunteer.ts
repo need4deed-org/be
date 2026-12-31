@@ -1,5 +1,5 @@
 import { IsEnum } from "class-validator";
-import { OpportunityVolunteerStatusType } from "need4deed-sdk";
+import { BerlinDate, OpportunityVolunteerStatusType } from "need4deed-sdk";
 import {
   Column,
   CreateDateColumn,
@@ -14,6 +14,7 @@ import {
 import Opportunity from "../opportunity/opportunity.entity";
 import Volunteer from "../volunteer/volunteer.entity";
 import ActivityLog from "./activity-log.entity";
+import OpportunityVolunteerTimeslot from "./opportunity-volunteer-timeslot";
 
 @Entity()
 @Unique(["opportunityId", "volunteerId"])
@@ -39,6 +40,15 @@ export default class OpportunityVolunteer {
 
   @UpdateDateColumn({ type: "timestamptz" })
   updatedAt: Date;
+
+  @Column({ type: "timestamptz", nullable: true })
+  matchedAt: Date | null;
+
+  @Column({ type: "date", nullable: true })
+  startedOn: BerlinDate | null;
+
+  @Column({ type: "date", nullable: true })
+  endedOn: BerlinDate | null;
 
   @ManyToOne(
     () => Opportunity,
@@ -66,4 +76,10 @@ export default class OpportunityVolunteer {
 
   @OneToMany(() => ActivityLog, (log) => log.opportunityVolunteer)
   activityLogs: ActivityLog[];
+
+  @OneToMany(
+    () => OpportunityVolunteerTimeslot,
+    (link) => link.opportunityVolunteer,
+  )
+  timeslots: OpportunityVolunteerTimeslot[];
 }

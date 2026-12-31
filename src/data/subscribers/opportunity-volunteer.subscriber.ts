@@ -9,6 +9,7 @@ import {
   UpdateEvent,
 } from "typeorm";
 import { DeactivatedVolunteerError } from "../../config/error";
+import { berlinDateOf } from "../../services/jobs/berlin-dates";
 import OpportunityVolunteer from "../entity/m2m/opportunity-volunteer";
 import Opportunity from "../entity/opportunity/opportunity.entity";
 import Volunteer from "../entity/volunteer/volunteer.entity";
@@ -41,12 +42,14 @@ export class OpportunityVolunteerSubscriber
   }
 
   async beforeInsert(event: InsertEvent<OpportunityVolunteer>) {
+    stampLifecycleDates(event.entity);
     await lockParents(event, parentIds(event.entity));
     await rejectDeactivatedVolunteer(event.manager, undefined, event.entity);
   }
 
   async beforeUpdate(event: UpdateEvent<OpportunityVolunteer>) {
     const after = event.entity as Partial<OpportunityVolunteer> | undefined;
+    stampLifecycleDates(after, event.databaseEntity);
     await lockParents(event, parentIds(event.databaseEntity, after));
     if (event.databaseEntity) {
       const current = await event.manager.findOne(OpportunityVolunteer, {
@@ -315,4 +318,40 @@ async function syncEngagement(
     before?.status,
     after?.status,
   );
+}
+
+const MATCHED_STATUSES = [
+  OpportunityVolunteerStatusType.MATCHED,
+  OpportunityVolunteerStatusType.ACTIVE,
+  OpportunityVolunteerStatusType.PAST,
+];
+
+function stampLifecycleDates(
+  link: Partial<OpportunityVolunteer> | undefined,
+  before?: Partial<OpportunityVolunteer>,
+  now: Date = new Date(),
+): void {
+  if (!link?.status || link.status === before?.status) {
+    return;
+  }
+  const isSet = (key: "matchedAt" | "startedOn" | "endedOn") =>
+    Boolean(link[key] ?? before?.[key]);
+  if (MATCHED_STATUSES.includes(link.status) && !isSet("matchedAt")) {
+    link.matchedAt = now;
+  }
+  if (
+    link.status === OpportunityVolunteerStatusType.ACTIVE &&
+    !isSet("startedOn")
+  ) {
+    link.startedOn = berlinDateOf(now);
+  }
+  if (
+    link.status === OpportunityVolunteerStatusType.PAST &&
+    !isSet("endedOn")
+  ) {
+    link.endedOn = berlinDateOf(now);
+  }
+  if (before?.status === OpportunityVolunteerStatusType.PAST) {
+    link.endedOn = null;
+  }
 }

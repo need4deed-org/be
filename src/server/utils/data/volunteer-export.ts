@@ -161,7 +161,7 @@ async function findExportExtras(
       joinCsvPair(match.opportunity.title, match.status),
     );
     extra.totalHours += (match.activityLogs ?? []).reduce(
-      (sum, { hours }) => sum + hours,
+      (sum, { hours, skippedAt }) => (skippedAt ? sum : sum + hours),
       0,
     );
   }

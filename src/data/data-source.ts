@@ -30,6 +30,7 @@ import DealSkill from "./entity/m2m/deal-skill";
 import DealTimeslot from "./entity/m2m/deal-timeslot";
 import DistrictPostcode from "./entity/m2m/district-postcode";
 import OpportunityVolunteer from "./entity/m2m/opportunity-volunteer";
+import OpportunityVolunteerTimeslot from "./entity/m2m/opportunity-volunteer-timeslot";
 import OrganizationPerson from "./entity/m2m/organization-person";
 import PostBookmark from "./entity/m2m/post-bookmark";
 import PostReaction from "./entity/m2m/post-reaction";
@@ -105,6 +106,7 @@ export const dataSource = new DataSource({
     DealLanguage,
     DealSkill,
     DealTimeslot,
+    OpportunityVolunteerTimeslot,
     District,
     DistrictPostcode,
     Document,

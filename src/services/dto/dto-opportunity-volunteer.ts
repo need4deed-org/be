@@ -20,6 +20,9 @@ export function volunteerOpportunityVolunteerDTO(
     volunteerId: opportunityVolunteer.volunteerId,
     opportunityId: opportunityVolunteer.opportunityId,
     updatedAt: opportunityVolunteer.updatedAt,
+    matchedAt: opportunityVolunteer.matchedAt ?? null,
+    startedOn: opportunityVolunteer.startedOn ?? null,
+    endedOn: opportunityVolunteer.endedOn ?? null,
     title: opportunityVolunteer.opportunity.title,
   };
 }
@@ -44,6 +47,9 @@ export function opportunityOpportunityVolunteerDTO(
     volunteerId: opportunityVolunteer.volunteerId,
     opportunityId: opportunityVolunteer.opportunityId,
     updatedAt: opportunityVolunteer.updatedAt,
+    matchedAt: opportunityVolunteer.matchedAt ?? null,
+    startedOn: opportunityVolunteer.startedOn ?? null,
+    endedOn: opportunityVolunteer.endedOn ?? null,
     name: person?.name ?? "",
     avatarUrl: person?.avatarUrl ?? null,
     volunteeringType: legacyStatusType(volunteer?.statusTypes),
