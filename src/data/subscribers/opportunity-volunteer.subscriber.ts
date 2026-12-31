@@ -366,7 +366,10 @@ async function stampLifecycleDates(
   if (link.status === OpportunityVolunteerStatusType.PENDING) {
     link.matchedAt = null;
   }
-  if (before?.status === OpportunityVolunteerStatusType.PAST) {
+  if (
+    before?.status === OpportunityVolunteerStatusType.PAST &&
+    link.status === OpportunityVolunteerStatusType.ACTIVE
+  ) {
     link.endedOn = null;
   }
   if (

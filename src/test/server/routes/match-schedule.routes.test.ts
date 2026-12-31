@@ -462,7 +462,7 @@ describe("match schedule and counted hours", () => {
       );
     });
 
-    it("skips counted hours outside the new dates and leaves manual ones", async () => {
+    it("drops counted hours outside the new dates and keeps manual ones", async () => {
       const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
       await call(
         "PATCH",
@@ -488,16 +488,42 @@ describe("match schedule and counted hours", () => {
         { startedOn: "2026-11-10", endedOn: "2026-11-30" },
       );
       expect(res.statusCode).toBe(200);
-      const rows = await fastify.db.activityLogRepository.findBy({
+      const left = await fastify.db.activityLogRepository.findBy({
         opportunityVolunteerId: match.id,
       });
-      const skipped = (id: number) =>
-        rows.find((row) => row.id === id)?.skippedAt instanceof Date;
-      expect(rows).toHaveLength(4);
-      expect(skipped(early.id)).toBe(true);
-      expect(skipped(late.id)).toBe(true);
-      expect(skipped(kept.id)).toBe(false);
-      expect(skipped(manual.id)).toBe(false);
+      expect(left.map(({ id }) => id).sort()).toEqual(
+        [kept.id, manual.id].sort(),
+      );
+      expect(left.map(({ id }) => id)).not.toContain(early.id);
+      expect(left.map(({ id }) => id)).not.toContain(late.id);
+
+      const slotsOnly = await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "ngo",
+        {
+          slots: [
+            { rrule: "FREQ=WEEKLY;BYDAY=TH", start: "15:00", end: "18:00" },
+          ],
+        },
+      );
+      expect(slotsOnly.statusCode).toBe(200);
+      expect(
+        await fastify.db.activityLogRepository.countBy({
+          opportunityVolunteerId: match.id,
+        }),
+      ).toBe(2);
+    });
+
+    it("won't move an active match's start into the future", async () => {
+      const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
+      const res = await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "coordinator",
+        { startedOn: "2099-01-01" },
+      );
+      expect(res.statusCode).toBe(400);
     });
 
     it("leaves a match matched when its start date is still ahead", async () => {

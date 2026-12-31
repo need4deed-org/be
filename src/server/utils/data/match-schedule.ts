@@ -112,6 +112,15 @@ export async function updateMatchSchedule(
     }
   }
   if (
+    match.status === OpportunityVolunteerStatusType.ACTIVE &&
+    patch.startedOn &&
+    patch.startedOn > berlinDateOf(new Date())
+  ) {
+    throw new BadRequestError(
+      "An active match can't start in the future; set it back to matched first.",
+    );
+  }
+  if (
     match.status === OpportunityVolunteerStatusType.PENDING &&
     patch.startedOn
   ) {
@@ -151,14 +160,15 @@ export async function updateMatchSchedule(
     );
   }
 
-  if (startedOn) {
+  const datesChanged =
+    patch.startedOn !== undefined || patch.endedOn !== undefined;
+  if (startedOn && datesChanged) {
     await manager
       .createQueryBuilder()
-      .update(ActivityLog)
-      .set({ skippedAt: () => "now()", updatedById: actorUserId ?? null })
+      .delete()
+      .from(ActivityLog)
       .where("opportunity_volunteer_id = :id", { id })
       .andWhere("source = :source", { source: ActivityLogSource.SCHEDULE })
-      .andWhere("skipped_at IS NULL")
       .andWhere(
         new Brackets((qb) => {
           qb.where("date < :startedOn", { startedOn });
