@@ -3,18 +3,19 @@ import {
   CommunicationType,
   ContactMethodType,
   ContactType,
+  OpportunityType,
   OpportunityVolunteerStatusType,
+  VolunteerStateEngagementType,
 } from "need4deed-sdk";
-import { And, In, LessThanOrEqual, MoreThan } from "typeorm";
+import { Between, In, IsNull, Not, Or } from "typeorm";
 import Communication from "../../data/entity/communication.entity";
 import OpportunityVolunteer from "../../data/entity/m2m/opportunity-volunteer";
 import { resolveNeed4deedAgentId } from "../../server/utils/data/need4deed-agent";
 import { isHiddenFromStaff } from "../../server/utils/pii/volunteer-visibility";
-import { addDays, berlinDateOf, monthsAgo } from "./berlin-dates";
+import { berlinDateOf, berlinDayBoundaries, monthsAgo } from "./berlin-dates";
 import { reportCronFailure } from "./report-cron-failure";
 
 const JOB = "scanCheckIns";
-const CATCH_UP_DAYS = 7;
 
 const CHECK_INS = [
   {
@@ -45,30 +46,35 @@ export async function scanCheckIns(
   const today = berlinDateOf(now);
   const need4deedAgentId = await resolveNeed4deedAgentId(
     fastify.db.opportunityVolunteerRepository.manager,
-  ).catch(() => null);
+  );
 
   let created = 0;
   for (const { type, months, status, from } of CHECK_INS) {
-    const due = monthsAgo(months, now);
-    const earliest = monthsAgo(months, addDays(now, -CATCH_UP_DAYS));
+    const dueDay = berlinDateOf(monthsAgo(months, now));
+    const { startOfDay, endOfDay } = berlinDayBoundaries(
+      new Date(`${dueDay}T00:00:00`),
+    );
     const window =
-      from === "matchedAt"
-        ? And(MoreThan(earliest), LessThanOrEqual(due))
-        : And(
-            MoreThan(berlinDateOf(earliest)),
-            LessThanOrEqual(berlinDateOf(due)),
-          );
+      from === "matchedAt" ? Between(startOfDay, endOfDay) : dueDay;
     const matches = await fastify.db.opportunityVolunteerRepository.find({
       select: {
         id: true,
         opportunityId: true,
         volunteerId: true,
         volunteer: { id: true, ownerAgentId: true },
+        opportunity: { id: true },
       },
-      relations: { volunteer: true },
+      relations: { volunteer: true, opportunity: true },
       where: {
         status,
         [from]: window,
+        opportunity: { type: OpportunityType.REGULAR },
+        volunteer: {
+          statusEngagement: Or(
+            IsNull(),
+            Not(VolunteerStateEngagementType.INACTIVE),
+          ),
+        },
         ...(volunteerIds ? { volunteerId: In(volunteerIds) } : {}),
       },
       order: { id: "ASC" },

@@ -6,6 +6,7 @@ import {
   ContactType,
   OpportunityType,
   OpportunityVolunteerStatusType,
+  VolunteerStateEngagementType,
 } from "need4deed-sdk";
 import { In } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -23,6 +24,7 @@ import {
   monthsAgo,
 } from "../../../services/jobs/berlin-dates";
 import { scanCheckIns } from "../../../services/jobs/scan-check-ins";
+import { ensureNeed4deedAgent } from "../../data/need4deed-agent-fixture";
 import { randomNumericSuffix } from "../../random";
 import { firstSeeded } from "../../seeded";
 
@@ -43,6 +45,7 @@ describe("scanCheckIns", () => {
     status: OpportunityVolunteerStatusType,
     dates: { matchedAt?: Date; startedOn?: string },
     ownerAgentId: number | null = null,
+    type: OpportunityType = OpportunityType.REGULAR,
   ): Promise<OpportunityVolunteer> => {
     const n = volunteers.length;
     const person = await fastify.db.personRepository.save(
@@ -67,7 +70,7 @@ describe("scanCheckIns", () => {
     const opportunity = await fastify.db.opportunityRepository.save(
       new Opportunity({
         title: `Check-in ${n} ${suffix}`,
-        type: OpportunityType.REGULAR,
+        type,
         dealId: opportunityDeal.id,
       }),
     );
@@ -150,17 +153,12 @@ describe("scanCheckIns", () => {
       matchedAt: monthsAgo(7, now),
       startedOn: berlinDateOf(monthsAgo(6, now)),
     });
-    const missedRun = await newMatch(OpportunityVolunteerStatusType.ACTIVE, {
-      matchedAt: monthsAgo(4, now),
-      startedOn: berlinDateOf(monthsAgo(3, addDays(now, -3))),
-    });
 
-    expect(await run()).toBe(4);
+    expect(await run()).toBe(3);
     for (const [match, type] of [
       [oneMonth, CommunicationType.CHECK_IN_1M],
       [threeMonths, CommunicationType.CHECK_IN_3M],
       [sixMonths, CommunicationType.CHECK_IN_6M],
-      [missedRun, CommunicationType.CHECK_IN_3M],
     ] as const) {
       const [checkIn, ...rest] = await checkInsOf(match);
       expect(rest).toHaveLength(0);
@@ -190,24 +188,58 @@ describe("scanCheckIns", () => {
         startedOn: berlinDateOf(addDays(now, -20)),
       },
     );
+    const dayBefore = await newMatch(OpportunityVolunteerStatusType.ACTIVE, {
+      matchedAt: monthsAgo(4, now),
+      startedOn: berlinDateOf(monthsAgo(3, addDays(now, -1))),
+    });
+    const oneTimer = await newMatch(
+      OpportunityVolunteerStatusType.MATCHED,
+      { matchedAt: monthsAgo(1, now) },
+      null,
+      OpportunityType.EVENTS,
+    );
     const ended = await newMatch(OpportunityVolunteerStatusType.PAST, {
       matchedAt: monthsAgo(4, now),
       startedOn: berlinDateOf(monthsAgo(3, now)),
     });
 
     await run();
-    for (const match of [tooOld, tooNew, alreadyActive, ended]) {
+    for (const match of [
+      tooOld,
+      tooNew,
+      alreadyActive,
+      dayBefore,
+      oneTimer,
+      ended,
+    ]) {
       expect(await checkInsOf(match)).toHaveLength(0);
     }
   });
 
-  it("skips volunteers another NGO owns", async () => {
+  it("covers need4deed's own volunteers and skips those another NGO owns", async () => {
     const owned = await newMatch(
       OpportunityVolunteerStatusType.MATCHED,
       { matchedAt: monthsAgo(1, now) },
       otherNgo.id,
     );
+    const ours = await newMatch(
+      OpportunityVolunteerStatusType.MATCHED,
+      { matchedAt: monthsAgo(1, now) },
+      await ensureNeed4deedAgent(),
+    );
     await run();
     expect(await checkInsOf(owned)).toHaveLength(0);
+    expect(await checkInsOf(ours)).toHaveLength(1);
+  });
+
+  it("skips volunteers who are no longer engaged", async () => {
+    const match = await newMatch(OpportunityVolunteerStatusType.MATCHED, {
+      matchedAt: monthsAgo(1, now),
+    });
+    await fastify.db.volunteerRepository.update(match.volunteerId, {
+      statusEngagement: VolunteerStateEngagementType.INACTIVE,
+    });
+    await run();
+    expect(await checkInsOf(match)).toHaveLength(0);
   });
 });
