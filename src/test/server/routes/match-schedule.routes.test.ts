@@ -562,6 +562,34 @@ describe("match schedule and counted hours", () => {
       expect(res.statusCode).toBe(400);
     });
 
+    it("ends a matched match whose dates are both past", async () => {
+      const match = await newMatch();
+      const res = await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "coordinator",
+        { startedOn: "2026-11-01", endedOn: "2026-11-30" },
+      );
+      expect(res.statusCode).toBe(200);
+      const row = await reload(match.id);
+      expect(row.status).toBe(OpportunityVolunteerStatusType.PAST);
+      expect(row.endedOn).toBe("2026-11-30");
+    });
+
+    it("doesn't give a match that never started an end date", async () => {
+      const match = await newMatch();
+      await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "coordinator",
+        { startedOn: "2099-01-01" },
+      );
+      await call("PATCH", `/opportunity-volunteer/${match.id}`, "coordinator", {
+        status: OpportunityVolunteerStatusType.PAST,
+      });
+      expect((await reload(match.id)).endedOn).toBeNull();
+    });
+
     it("leaves a match matched when its start date is still ahead", async () => {
       const match = await newMatch();
       const res = await call(

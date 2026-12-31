@@ -146,12 +146,16 @@ export async function updateMatchSchedule(
 
   match.startedOn = startedOn;
   match.endedOn = endedOn;
+  const today = berlinDateOf(new Date());
   if (
     patch.startedOn &&
-    patch.startedOn <= berlinDateOf(new Date()) &&
+    patch.startedOn <= today &&
     match.status === OpportunityVolunteerStatusType.MATCHED
   ) {
-    match.status = OpportunityVolunteerStatusType.ACTIVE;
+    match.status =
+      endedOn && endedOn < today
+        ? OpportunityVolunteerStatusType.PAST
+        : OpportunityVolunteerStatusType.ACTIVE;
   }
   await manager.save(match, { data: { actorUserId } });
 
@@ -177,7 +181,7 @@ export async function updateMatchSchedule(
 
   const datesChanged =
     patch.startedOn !== undefined || patch.endedOn !== undefined;
-  if (startedOn && datesChanged) {
+  if (match.startedOn && datesChanged) {
     await manager
       .createQueryBuilder()
       .delete()
@@ -186,9 +190,9 @@ export async function updateMatchSchedule(
       .andWhere("source = :source", { source: ActivityLogSource.SCHEDULE })
       .andWhere(
         new Brackets((qb) => {
-          qb.where("date < :startedOn", { startedOn });
-          if (endedOn) {
-            qb.orWhere("date > :endedOn", { endedOn });
+          qb.where("date < :startedOn", { startedOn: match.startedOn });
+          if (match.endedOn) {
+            qb.orWhere("date > :endedOn", { endedOn: match.endedOn });
           }
         }),
       )

@@ -357,17 +357,22 @@ async function stampLifecycleDates(
   }
   if (link.status === OpportunityVolunteerStatusType.ACTIVE) {
     const today = berlinDateOf(now);
-    const startedOn = link.startedOn ?? before?.startedOn;
-    if (!startedOn || startedOn > today) {
+    const currentStart = link.startedOn ?? before?.startedOn;
+    if (!currentStart || currentStart > today) {
       link.startedOn = today;
     }
-    if (before && link.endedOn === before.endedOn) {
+    if (
+      before &&
+      (link.endedOn === undefined || link.endedOn === before.endedOn)
+    ) {
       link.endedOn = null;
     }
   }
+  const startedOn = link.startedOn ?? before?.startedOn;
   if (
     link.status === OpportunityVolunteerStatusType.PAST &&
-    isSet("startedOn") &&
+    startedOn &&
+    startedOn <= berlinDateOf(now) &&
     !isSet("endedOn")
   ) {
     link.endedOn = berlinDateOf(now);
