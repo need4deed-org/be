@@ -12,14 +12,20 @@ import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer
 import OpportunityVolunteerTimeslot from "../../../data/entity/m2m/opportunity-volunteer-timeslot";
 import Timeslot from "../../../data/entity/time/timeslot.entity";
 import { lockParents } from "../../../data/subscribers/opportunity-volunteer.subscriber";
-import { BY_DAY_CODES, isByDayCode } from "../../../data/utils/by-day-code";
+import {
+  BY_DAY_CODES,
+  ByDayCode,
+  isByDayCode,
+} from "../../../data/utils/by-day-code";
 import { berlinDateOf } from "../../../services/jobs/berlin-dates";
 
 const WALL_CLOCK_DAY = [2024, 0, 1] as const;
 
 const EARLIEST_START = "2020-01-01";
 
-export function normalizeWeeklyRrule(rrule: string): string {
+export function parseWeeklyRrule(
+  rrule: string,
+): { days: ByDayCode[]; interval: number } | null {
   const parts = new Map(
     rrule
       .split(";")
@@ -34,8 +40,17 @@ export function normalizeWeeklyRrule(rrule: string): string {
     !Number.isInteger(interval) ||
     interval < 1
   ) {
+    return null;
+  }
+  return { days, interval };
+}
+
+export function normalizeWeeklyRrule(rrule: string): string {
+  const parsed = parseWeeklyRrule(rrule);
+  if (!parsed) {
     throw new BadRequestError(`Not a weekly schedule rule: ${rrule}`);
   }
+  const { days, interval } = parsed;
   const byDay = BY_DAY_CODES.filter((code) => days.includes(code)).join(",");
   return `FREQ=WEEKLY;${interval > 1 ? `INTERVAL=${interval};` : ""}BYDAY=${byDay};`;
 }
@@ -81,7 +96,7 @@ export const startedStatus = (
   endedOn: BerlinDate | null,
   today: BerlinDate,
 ): OpportunityVolunteerStatusType =>
-  endedOn && endedOn < today
+  endedOn && endedOn <= today
     ? OpportunityVolunteerStatusType.PAST
     : OpportunityVolunteerStatusType.ACTIVE;
 

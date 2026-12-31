@@ -4,21 +4,27 @@ import {
   OpportunityVolunteerStatusType,
   VolunteerStateEngagementType,
 } from "need4deed-sdk";
-import { EntityManager, In, IsNull, LessThanOrEqual, Not } from "typeorm";
+import { EntityManager, In, IsNull, LessThanOrEqual, Not, Raw } from "typeorm";
 import OpportunityVolunteer from "../../data/entity/m2m/opportunity-volunteer";
 import Timeslot from "../../data/entity/time/timeslot.entity";
 import Volunteer from "../../data/entity/volunteer/volunteer.entity";
 import { lockParents } from "../../data/subscribers/opportunity-volunteer.subscriber";
-import { getIsoDay, isByDayCode } from "../../data/utils/by-day-code";
+import { getIsoDay } from "../../data/utils/by-day-code";
 import { lockMatch } from "../../server/utils/data/assert-date-not-counted";
 import { isVolunteerDeactivated } from "../../server/utils/data/is-volunteer-deactivated";
-import { startedStatus } from "../../server/utils/data/match-schedule";
-import { berlinDateOf } from "./berlin-dates";
+import {
+  parseWeeklyRrule,
+  startedStatus,
+} from "../../server/utils/data/match-schedule";
+import {
+  berlinDateOf,
+  isoWeekdayOf,
+  shiftBerlinDate,
+  weeksBetween,
+} from "./berlin-dates";
 import { reportCronFailure } from "./report-cron-failure";
 
 const JOB = "countScheduledHours";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 const PAUSED = [
   VolunteerStateEngagementType.TEMP_UNAVAILABLE,
@@ -33,7 +39,7 @@ export async function countScheduledHours(
   volunteerIds?: number[],
 ): Promise<number> {
   const today = berlinDateOf(now);
-  const yesterday = shiftDate(today, -1);
+  const yesterday = shiftBerlinDate(today, -1);
   const scope = volunteerIds ? { volunteerId: In(volunteerIds) } : {};
   const repository = fastify.db.opportunityVolunteerRepository;
 
@@ -46,13 +52,24 @@ export async function countScheduledHours(
     },
     order: { id: "ASC" },
   });
+  let activated = 0;
   for (const { id } of due) {
     try {
-      await repository.manager.transaction((manager) =>
-        activate(manager, id, today),
-      );
+      if (
+        await repository.manager.transaction((manager) =>
+          activate(manager, id, today),
+        )
+      ) {
+        activated++;
+      }
     } catch (err) {
-      await reportCronFailure(fastify, JOB, `activating match ${id}`, err);
+      await reportCronFailure(
+        fastify,
+        JOB,
+        `match ${id}`,
+        err,
+        "not activated",
+      );
     }
   }
 
@@ -64,7 +81,10 @@ export async function countScheduledHours(
         OpportunityVolunteerStatusType.PAST,
       ]),
       startedOn: Not(IsNull()),
-      timeslots: { id: Not(IsNull()) },
+      id: Raw(
+        (alias) =>
+          `EXISTS (SELECT 1 FROM "public"."opportunity_volunteer_timeslot" "link" WHERE "link"."opportunity_volunteer_id" = ${alias})`,
+      ),
       ...scope,
     },
     order: { id: "ASC" },
@@ -76,11 +96,17 @@ export async function countScheduledHours(
         countMatch(manager, id, yesterday, now),
       );
     } catch (err) {
-      await reportCronFailure(fastify, JOB, `match ${id}`, err);
+      await reportCronFailure(
+        fastify,
+        JOB,
+        `match ${id}`,
+        err,
+        "hours not counted",
+      );
     }
   }
   fastify.log.info(
-    `${JOB}: activated ${due.length} match(es), added ${added} day(s)`,
+    `${JOB}: activated ${activated} match(es), added ${added} day(s)`,
   );
   return added;
 }
@@ -89,7 +115,7 @@ async function activate(
   manager: EntityManager,
   id: number,
   today: BerlinDate,
-): Promise<void> {
+): Promise<boolean> {
   const { opportunityId, volunteerId } = await manager.findOneOrFail(
     OpportunityVolunteer,
     {
@@ -110,10 +136,11 @@ async function activate(
     !match.startedOn ||
     match.startedOn > today
   ) {
-    return;
+    return false;
   }
   match.status = startedStatus(match.endedOn, today);
   await manager.save(match);
+  return true;
 }
 
 async function countMatch(
@@ -134,20 +161,31 @@ async function countMatch(
     where: { id },
     relations: { timeslots: { timeslot: true } },
   });
-  const { startedOn, endedOn } = match;
-  const isCounted =
-    match.status === OpportunityVolunteerStatusType.ACTIVE ||
-    match.status === OpportunityVolunteerStatusType.PAST;
-  const until = endedOn && endedOn < yesterday ? endedOn : yesterday;
-  if (!isCounted || !startedOn || until < startedOn) {
+  const { startedOn, endedOn, status } = match;
+  const isOpen = status === OpportunityVolunteerStatusType.ACTIVE;
+  const isEnded = status === OpportunityVolunteerStatusType.PAST && endedOn;
+  if (!startedOn || !(isOpen || isEnded)) {
     return 0;
   }
+  const until = endedOn && endedOn < yesterday ? endedOn : yesterday;
+  const [{ first, last }]: {
+    first: BerlinDate | null;
+    last: BerlinDate | null;
+  }[] = await manager.query(
+    `SELECT to_char(min("date"), 'YYYY-MM-DD') AS "first",
+              to_char(max("date"), 'YYYY-MM-DD') AS "last"
+         FROM "public"."activity_log"
+        WHERE "opportunity_volunteer_id" = $1 AND "source" = 'schedule'`,
+    [id],
+  );
+  const isNew = (date: BerlinDate) =>
+    !first || !last || date < first || date > last;
   const slots = (match.timeslots ?? []).flatMap(({ timeslot }) =>
     weeklySlot(timeslot),
   );
   const rows: [BerlinDate, number][] = [];
-  for (let date = startedOn; date <= until; date = shiftDate(date, 1)) {
-    const hours = hoursOn(slots, startedOn, date);
+  for (let date = startedOn; date <= until; date = shiftBerlinDate(date, 1)) {
+    const hours = isNew(date) ? hoursOn(slots, startedOn, date) : 0;
     if (hours > 0) {
       rows.push([date, hours]);
     }
@@ -156,23 +194,28 @@ async function countMatch(
     return 0;
   }
 
-  const existing: { date: BerlinDate }[] = await manager.query(
+  const manual: { date: BerlinDate }[] = await manager.query(
     `SELECT to_char("date", 'YYYY-MM-DD') AS "date"
        FROM "public"."activity_log"
-      WHERE "opportunity_volunteer_id" = $1 AND "date" BETWEEN $2 AND $3`,
+      WHERE "opportunity_volunteer_id" = $1 AND "source" = 'manual'
+        AND "date" BETWEEN $2 AND $3`,
     [id, startedOn, until],
   );
-  const taken = new Set(existing.map(({ date }) => date));
+  const taken = new Set(manual.map(({ date }) => date));
   const missing = rows.filter(([date]) => !taken.has(date));
   if (!missing.length) {
     return 0;
   }
 
-  const skippedAt = (await isPaused(manager, match.volunteerId)) ? now : null;
+  const pausedOn =
+    until === yesterday && (await isPaused(manager, match.volunteerId))
+      ? yesterday
+      : null;
   const inserted: unknown[] = await manager.query(
     `INSERT INTO "public"."activity_log"
             ("opportunity_volunteer_id", "date", "hours", "source", "skipped_at")
-     SELECT $1, t."date", t."hours", 'schedule', $4
+     SELECT $1, t."date", t."hours", 'schedule',
+            CASE WHEN t."date" = $4::date THEN $5::timestamptz END
        FROM unnest($2::date[], $3::numeric[]) AS t("date", "hours")
      ON CONFLICT DO NOTHING
      RETURNING "id"`,
@@ -180,7 +223,8 @@ async function countMatch(
       id,
       missing.map(([date]) => date),
       missing.map(([, hours]) => hours),
-      skippedAt,
+      pausedOn,
+      now,
     ],
   );
   return inserted.length;
@@ -202,25 +246,17 @@ async function isPaused(
 }
 
 function weeklySlot({ rrule, start, end }: Timeslot): WeeklySlot[] {
-  const parts = new Map(
-    (rrule ?? "")
-      .split(";")
-      .filter(Boolean)
-      .map((part) => part.split("=") as [string, string]),
-  );
-  const isoDays = (parts.get("BYDAY") ?? "")
-    .split(",")
-    .filter(isByDayCode)
-    .map(getIsoDay);
-  const interval = Number(parts.get("INTERVAL") ?? 1);
+  const rule = parseWeeklyRrule(rrule ?? "");
   const hours =
     Math.round(
       ((new Date(end).getTime() - new Date(start).getTime()) / 3_600_000) * 100,
     ) / 100;
-  if (parts.get("FREQ") !== "WEEKLY" || !isoDays.length || !(hours > 0)) {
+  if (!rule || !(hours > 0)) {
     return [];
   }
-  return [{ isoDays, interval, hours }];
+  return [
+    { isoDays: rule.days.map(getIsoDay), interval: rule.interval, hours },
+  ];
 }
 
 function hoursOn(
@@ -228,11 +264,8 @@ function hoursOn(
   startedOn: BerlinDate,
   date: BerlinDate,
 ): number {
-  const isoDay = isoDayOf(date);
-  const week = Math.floor(
-    (dayNumber(date) - isoDay - (dayNumber(startedOn) - isoDayOf(startedOn))) /
-      7,
-  );
+  const isoDay = isoWeekdayOf(date);
+  const week = weeksBetween(startedOn, date);
   return slots
     .filter(
       ({ isoDays, interval }) =>
@@ -240,14 +273,3 @@ function hoursOn(
     )
     .reduce((sum, { hours }) => Math.round((sum + hours) * 100) / 100, 0);
 }
-
-const dayNumber = (date: BerlinDate) =>
-  Date.parse(`${date}T00:00:00Z`) / DAY_MS;
-
-const isoDayOf = (date: BerlinDate) =>
-  ((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;
-
-const shiftDate = (date: BerlinDate, days: number): BerlinDate =>
-  new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS)
-    .toISOString()
-    .slice(0, 10);
