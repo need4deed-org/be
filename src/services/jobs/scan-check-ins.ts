@@ -7,12 +7,26 @@ import {
   OpportunityVolunteerStatusType,
   VolunteerStateEngagementType,
 } from "need4deed-sdk";
-import { Between, In, IsNull, Not, Or } from "typeorm";
+import {
+  And,
+  In,
+  IsNull,
+  LessThanOrEqual,
+  MoreThan,
+  MoreThanOrEqual,
+  Not,
+  Or,
+} from "typeorm";
 import Communication from "../../data/entity/communication.entity";
 import OpportunityVolunteer from "../../data/entity/m2m/opportunity-volunteer";
 import { resolveNeed4deedAgentId } from "../../server/utils/data/need4deed-agent";
 import { isHiddenFromStaff } from "../../server/utils/pii/volunteer-visibility";
-import { berlinDateOf, berlinDayBoundaries, monthsAgo } from "./berlin-dates";
+import {
+  addDays,
+  berlinDateOf,
+  berlinDayBoundaries,
+  monthsAgo,
+} from "./berlin-dates";
 import { reportCronFailure } from "./report-cron-failure";
 
 const JOB = "scanCheckIns";
@@ -50,17 +64,25 @@ export async function scanCheckIns(
 
   let created = 0;
   for (const { type, months, status, from } of CHECK_INS) {
-    const dueDay = berlinDateOf(monthsAgo(months, now));
-    const { startOfDay, endOfDay } = berlinDayBoundaries(
-      new Date(`${dueDay}T00:00:00`),
-    );
+    const lastDay = dayMonthsBefore(months, today);
+    const lastDayBefore = dayMonthsBefore(months, dayBefore(today));
+    if (lastDay <= lastDayBefore) {
+      continue;
+    }
     const window =
-      from === "matchedAt" ? Between(startOfDay, endOfDay) : dueDay;
+      from === "matchedAt"
+        ? And(
+            MoreThan(endOfBerlinDay(lastDayBefore)),
+            LessThanOrEqual(endOfBerlinDay(lastDay)),
+          )
+        : And(MoreThan(lastDayBefore), LessThanOrEqual(lastDay));
     const matches = await fastify.db.opportunityVolunteerRepository.find({
       select: {
         id: true,
         opportunityId: true,
         volunteerId: true,
+        matchedAt: true,
+        startedOn: true,
         volunteer: { id: true, ownerAgentId: true },
         opportunity: { id: true },
       },
@@ -85,7 +107,11 @@ export async function scanCheckIns(
         continue;
       }
       try {
-        if (await createCheckIn(fastify, match, type, today)) {
+        const since =
+          from === "matchedAt"
+            ? match.matchedAt!
+            : startOfBerlinDay(match.startedOn!);
+        if (await createCheckIn(fastify, match, type, today, since)) {
           created++;
         }
       } catch (err) {
@@ -93,18 +119,42 @@ export async function scanCheckIns(
       }
     }
   }
+  fastify.log.info(`${JOB}: planned ${created} check-in(s)`);
   return created;
 }
+
+const localDay = (berlinDate: string) => new Date(`${berlinDate}T00:00:00`);
+
+const ymd = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
+const dayMonthsBefore = (months: number, berlinDate: string) =>
+  ymd(monthsAgo(months, localDay(berlinDate)));
+
+const dayBefore = (berlinDate: string) =>
+  ymd(addDays(localDay(berlinDate), -1));
+
+const startOfBerlinDay = (berlinDate: string) =>
+  berlinDayBoundaries(localDay(berlinDate)).startOfDay;
+
+const endOfBerlinDay = (berlinDate: string) =>
+  berlinDayBoundaries(localDay(berlinDate)).endOfDay;
 
 async function createCheckIn(
   fastify: FastifyInstance,
   { volunteerId, opportunityId }: OpportunityVolunteer,
   communicationType: CommunicationType,
   today: string,
+  since: Date,
 ): Promise<boolean> {
   const repository = fastify.db.communicationRepository;
   const exists = await repository.exists({
-    where: { volunteerId, opportunityId, communicationType },
+    where: {
+      volunteerId,
+      opportunityId,
+      communicationType,
+      date: MoreThanOrEqual(since),
+    },
   });
   if (exists) {
     return false;

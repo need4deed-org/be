@@ -36,6 +36,7 @@ describe("scanCheckIns", () => {
   let fastify: FastifyInstance;
   let otherNgo: Agent;
   let postcodeId: number;
+  let need4deedAgentId: number;
   const persons: Person[] = [];
   const deals: Deal[] = [];
   const volunteers: Volunteer[] = [];
@@ -108,6 +109,7 @@ describe("scanCheckIns", () => {
     fastify = await createServer();
     await fastify.ready();
     postcodeId = (await firstSeeded(fastify.db.postcodeRepository)).id;
+    need4deedAgentId = await ensureNeed4deedAgent();
     otherNgo = await fastify.db.agentRepository.save(
       new Agent({
         title: `Check-in NGO ${suffix}`,
@@ -174,6 +176,43 @@ describe("scanCheckIns", () => {
     expect(await run(addDays(now, 1))).toBe(0);
   });
 
+  it("covers month-end days that have no counterpart a month later", async () => {
+    const lastOfMonth = await newMatch(OpportunityVolunteerStatusType.MATCHED, {
+      matchedAt: new Date("2027-01-30T10:00:00Z"),
+    });
+    const startedLate = await newMatch(OpportunityVolunteerStatusType.ACTIVE, {
+      matchedAt: new Date("2026-11-01T10:00:00Z"),
+      startedOn: "2026-11-30",
+    });
+    for (const day of ["2027-02-28", "2027-03-01"]) {
+      await run(new Date(`${day}T05:00:00Z`));
+    }
+    expect(await checkInsOf(lastOfMonth)).toHaveLength(1);
+    expect(await checkInsOf(startedLate)).toHaveLength(1);
+    expect(await run(new Date("2027-03-02T05:00:00Z"))).toBe(0);
+  });
+
+  it("plans again for a new match with the same opportunity", async () => {
+    const match = await newMatch(OpportunityVolunteerStatusType.MATCHED, {
+      matchedAt: monthsAgo(1, now),
+    });
+    await fastify.db.communicationRepository.save(
+      fastify.db.communicationRepository.create({
+        volunteerId: match.volunteerId,
+        opportunityId: match.opportunityId,
+        communicationType: CommunicationType.CHECK_IN_1M,
+        contactType: ContactType.CALL,
+        contactMethod: ContactMethodType.PHONE,
+      }),
+    );
+    await fastify.db.communicationRepository.query(
+      `UPDATE "public"."communication" SET "date" = $1 WHERE "volunteer_id" = $2`,
+      [monthsAgo(5, now), match.volunteerId],
+    );
+    await run();
+    expect(await checkInsOf(match)).toHaveLength(2);
+  });
+
   it("leaves out matches outside the window or in the wrong status", async () => {
     const tooOld = await newMatch(OpportunityVolunteerStatusType.MATCHED, {
       matchedAt: monthsAgo(2, now),
@@ -225,7 +264,7 @@ describe("scanCheckIns", () => {
     const ours = await newMatch(
       OpportunityVolunteerStatusType.MATCHED,
       { matchedAt: monthsAgo(1, now) },
-      await ensureNeed4deedAgent(),
+      need4deedAgentId,
     );
     await run();
     expect(await checkInsOf(owned)).toHaveLength(0);
