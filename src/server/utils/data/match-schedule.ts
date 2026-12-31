@@ -77,6 +77,14 @@ async function getOrCreateSlotTimeslot(
   return existing ?? manager.save(new Timeslot(where));
 }
 
+export const startedStatus = (
+  endedOn: BerlinDate | null,
+  today: BerlinDate,
+): OpportunityVolunteerStatusType =>
+  endedOn && endedOn < today
+    ? OpportunityVolunteerStatusType.PAST
+    : OpportunityVolunteerStatusType.ACTIVE;
+
 export async function updateMatchSchedule(
   manager: EntityManager,
   id: number,
@@ -159,10 +167,7 @@ export async function updateMatchSchedule(
     patch.startedOn <= today &&
     match.status === OpportunityVolunteerStatusType.MATCHED
   ) {
-    match.status =
-      endedOn && endedOn < today
-        ? OpportunityVolunteerStatusType.PAST
-        : OpportunityVolunteerStatusType.ACTIVE;
+    match.status = startedStatus(endedOn, today);
   }
   await manager.save(match, { data: { actorUserId } });
 
