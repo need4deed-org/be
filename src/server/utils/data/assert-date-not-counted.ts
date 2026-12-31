@@ -4,7 +4,7 @@ import { ConflictError } from "../../../config";
 import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 
-async function lockMatch(
+export async function lockMatch(
   manager: EntityManager,
   opportunityVolunteerId: number,
 ): Promise<void> {

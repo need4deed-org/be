@@ -11,6 +11,7 @@ import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import OpportunityVolunteerTimeslot from "../../../data/entity/m2m/opportunity-volunteer-timeslot";
 import Timeslot from "../../../data/entity/time/timeslot.entity";
+import { lockParents } from "../../../data/subscribers/opportunity-volunteer.subscriber";
 import { BY_DAY_CODES, isByDayCode } from "../../../data/utils/by-day-code";
 import { berlinDateOf } from "../../../services/jobs/berlin-dates";
 
@@ -84,10 +85,24 @@ export async function updateMatchSchedule(
     "SELECT pg_advisory_xact_lock(hashtext('match-schedule'), $1)",
     [id],
   );
-  const match = await manager.findOne(OpportunityVolunteer, { where: { id } });
-  if (!match) {
+  const parents = await manager.findOne(OpportunityVolunteer, {
+    select: { id: true, opportunityId: true, volunteerId: true },
+    where: { id },
+  });
+  if (!parents) {
     throw new NotFoundError(`OpportunityVolunteer id:${id} not found`);
   }
+  await lockParents(
+    { manager, queryRunner: manager.queryRunner! },
+    {
+      opportunityIds: [parents.opportunityId],
+      volunteerIds: [parents.volunteerId],
+    },
+  );
+  const match = await manager.findOneOrFail(OpportunityVolunteer, {
+    where: { id },
+    lock: { mode: "for_no_key_update" },
+  });
   const startedOn: BerlinDate | null =
     patch.startedOn !== undefined ? patch.startedOn : match.startedOn;
   const endedOn: BerlinDate | null =

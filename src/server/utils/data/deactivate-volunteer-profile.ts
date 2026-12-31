@@ -2,7 +2,7 @@ import {
   OpportunityVolunteerStatusType,
   VolunteerStateEngagementType,
 } from "need4deed-sdk";
-import { EntityManager, In } from "typeorm";
+import { EntityManager, In, IsNull } from "typeorm";
 import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
@@ -100,7 +100,10 @@ export async function deactivateVolunteerProfile(
     (
       await manager.find(ActivityLog, {
         select: { opportunityVolunteerId: true },
-        where: { opportunityVolunteerId: In(matches.map(({ id }) => id)) },
+        where: {
+          opportunityVolunteerId: In(matches.map(({ id }) => id)),
+          skippedAt: IsNull(),
+        },
       })
     ).map(({ opportunityVolunteerId }) => opportunityVolunteerId),
   );

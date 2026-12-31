@@ -52,9 +52,6 @@ export class OpportunityVolunteerSubscriber
 
   async beforeUpdate(event: UpdateEvent<OpportunityVolunteer>) {
     const after = event.entity as Partial<OpportunityVolunteer> | undefined;
-    if (event.databaseEntity) {
-      await stampLifecycleDates(event.manager, after, event.databaseEntity);
-    }
     await lockParents(event, parentIds(event.databaseEntity, after));
     if (event.databaseEntity) {
       const current = await event.manager.findOne(OpportunityVolunteer, {
@@ -63,9 +60,17 @@ export class OpportunityVolunteerSubscriber
           status: true,
           volunteerId: true,
           opportunityId: true,
+          matchedAt: true,
+          startedOn: true,
+          endedOn: true,
         },
         where: { id: event.databaseEntity.id },
       });
+      await stampLifecycleDates(
+        event.manager,
+        after,
+        current ?? event.databaseEntity,
+      );
       await rejectDeactivatedVolunteer(
         event.manager,
         current ?? event.databaseEntity,
@@ -350,11 +355,15 @@ async function stampLifecycleDates(
   if (MATCHED_STATUSES.includes(link.status) && !isSet("matchedAt")) {
     link.matchedAt = now;
   }
-  if (
-    link.status === OpportunityVolunteerStatusType.ACTIVE &&
-    !isSet("startedOn")
-  ) {
-    link.startedOn = berlinDateOf(now);
+  if (link.status === OpportunityVolunteerStatusType.ACTIVE) {
+    const today = berlinDateOf(now);
+    const startedOn = link.startedOn ?? before?.startedOn;
+    if (!startedOn || startedOn > today) {
+      link.startedOn = today;
+    }
+    if (before && link.endedOn === before.endedOn) {
+      link.endedOn = null;
+    }
   }
   if (
     link.status === OpportunityVolunteerStatusType.PAST &&
@@ -365,12 +374,6 @@ async function stampLifecycleDates(
   }
   if (link.status === OpportunityVolunteerStatusType.PENDING) {
     link.matchedAt = null;
-  }
-  if (
-    before?.status === OpportunityVolunteerStatusType.PAST &&
-    link.status === OpportunityVolunteerStatusType.ACTIVE
-  ) {
-    link.endedOn = null;
   }
   if (
     NOT_STARTED_STATUSES.includes(link.status) &&

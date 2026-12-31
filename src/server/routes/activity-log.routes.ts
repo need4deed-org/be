@@ -17,6 +17,7 @@ import { assertAgentCanManageMatchHours } from "../utils/data/agent-volunteer-ac
 import {
   assertDateNotCounted,
   assertNoManualEntry,
+  lockMatch,
 } from "../utils/data/assert-date-not-counted";
 import { isStaffRole } from "../utils/data/is-staff-role";
 import { validateActivityLogEntry } from "../utils/data/validate-activity-log-entry";
@@ -54,6 +55,34 @@ async function loadAccessibleActivityLog(
   return log;
 }
 
+function activityLogChanges(
+  log: ActivityLog,
+  body: ApiActivityLogPatch,
+): Partial<ActivityLog> {
+  const isCounted = log.source === ActivityLogSource.SCHEDULE;
+  if ("skipped" in body && body.skipped !== undefined) {
+    if (!isCounted) {
+      throw new BadRequestError(
+        "Only hours counted from the schedule can be skipped; delete a manual entry instead.",
+      );
+    }
+    return {
+      skippedAt: body.skipped ? (log.skippedAt ?? new Date()) : null,
+    };
+  }
+  const { date, hours } = body;
+  if (isCounted && date !== undefined) {
+    throw new BadRequestError(
+      "The date of hours counted from the schedule can't change; skip it instead.",
+    );
+  }
+  validateActivityLogEntry(body);
+  return {
+    ...(date !== undefined ? { date } : {}),
+    ...(hours !== undefined ? { hours } : {}),
+  };
+}
+
 export default async function activityLogRoutes(
   fastify: FastifyInstance,
   _options: FastifyPluginOptions,
@@ -83,54 +112,33 @@ export default async function activityLogRoutes(
       const log = await loadAccessibleActivityLog(fastify, request, id);
 
       const updatedById = request.authUser?.id ?? null;
-      const isCounted = log.source === ActivityLogSource.SCHEDULE;
-      let changes: Partial<ActivityLog>;
-      if ("skipped" in request.body && request.body.skipped !== undefined) {
-        if (!isCounted) {
-          throw new BadRequestError(
-            "Only hours counted from the schedule can be skipped; delete a manual entry instead.",
-          );
-        }
-        changes = {
-          skippedAt: request.body.skipped
-            ? (log.skippedAt ?? new Date())
-            : null,
-        };
-      } else {
-        const { date, hours } = request.body;
-        if (isCounted && date !== undefined) {
-          throw new BadRequestError(
-            "The date of hours counted from the schedule can't change; skip it instead.",
-          );
-        }
-        validateActivityLogEntry(request.body);
-        changes = {
-          ...(date !== undefined ? { date } : {}),
-          ...(hours !== undefined ? { hours } : {}),
-        };
-      }
       const updated =
         await fastify.db.activityLogRepository.manager.transaction(
           async (manager) => {
+            await lockMatch(manager, log.opportunityVolunteerId);
+            const current = await manager.findOne(ActivityLog, {
+              where: { id },
+            });
+            if (!current) {
+              throw new NotFoundError(`Activity log entry id:${id} not found`);
+            }
+            const changes = activityLogChanges(current, request.body);
             if (changes.date !== undefined) {
               await assertDateNotCounted(
                 manager,
-                log.opportunityVolunteerId,
+                current.opportunityVolunteerId,
                 changes.date,
               );
             }
-            if (changes.skippedAt === null && log.skippedAt) {
+            if (changes.skippedAt === null && current.skippedAt) {
               await assertNoManualEntry(
                 manager,
-                log.opportunityVolunteerId,
-                log.date,
+                current.opportunityVolunteerId,
+                current.date,
               );
             }
-            return manager.save(ActivityLog, {
-              ...log,
-              ...changes,
-              updatedById,
-            });
+            await manager.update(ActivityLog, id, { ...changes, updatedById });
+            return manager.findOneByOrFail(ActivityLog, { id });
           },
         );
 

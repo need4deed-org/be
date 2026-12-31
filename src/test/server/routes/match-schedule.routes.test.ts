@@ -251,6 +251,42 @@ describe("match schedule and counted hours", () => {
       expect((await reload(match.id)).matchedAt).toBeInstanceOf(Date);
     });
 
+    it("clears an old end date and a future start when a match becomes active", async () => {
+      const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
+      const { startedOn } = await reload(match.id);
+      await countedRow(match.id, startedOn as string);
+      await call("PATCH", `/opportunity-volunteer/${match.id}`, "coordinator", {
+        status: OpportunityVolunteerStatusType.PAST,
+      });
+      await call("PATCH", `/opportunity-volunteer/${match.id}`, "coordinator", {
+        status: OpportunityVolunteerStatusType.MATCHED,
+      });
+      expect((await reload(match.id)).endedOn).not.toBeNull();
+      await call("PATCH", `/opportunity-volunteer/${match.id}`, "coordinator", {
+        status: OpportunityVolunteerStatusType.ACTIVE,
+      });
+      expect((await reload(match.id)).endedOn).toBeNull();
+
+      const future = await newMatch();
+      await call(
+        "PATCH",
+        `/opportunity-volunteer/${future.id}/schedule`,
+        "coordinator",
+        { startedOn: "2099-01-01" },
+      );
+      await call(
+        "PATCH",
+        `/opportunity-volunteer/${future.id}`,
+        "coordinator",
+        {
+          status: OpportunityVolunteerStatusType.ACTIVE,
+        },
+      );
+      const active = await reload(future.id);
+      expect(active.startedOn).not.toBe("2099-01-01");
+      expect(active.startedOn).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    });
+
     it("returns the dates on the volunteer's matches", async () => {
       const match = await newMatch();
       const res = await call(
