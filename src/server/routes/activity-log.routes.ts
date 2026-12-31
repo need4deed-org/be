@@ -17,6 +17,7 @@ import { assertAgentCanManageMatchHours } from "../utils/data/agent-volunteer-ac
 import {
   assertDateNotCounted,
   assertNoManualEntry,
+  assertWithinMatchDates,
   lockMatch,
 } from "../utils/data/assert-date-not-counted";
 import { isStaffRole } from "../utils/data/is-staff-role";
@@ -136,6 +137,11 @@ export default async function activityLogRoutes(
               );
             }
             if (changes.skippedAt === null && current.skippedAt) {
+              await assertWithinMatchDates(
+                manager,
+                current.opportunityVolunteerId,
+                current.date,
+              );
               await assertNoManualEntry(
                 manager,
                 current.opportunityVolunteerId,

@@ -367,11 +367,12 @@ async function stampLifecycleDates(
     }
   }
   const startedOn = link.startedOn ?? before?.startedOn;
+  const plannedEnd = link.endedOn ?? before?.endedOn;
   if (
     link.status === OpportunityVolunteerStatusType.PAST &&
     startedOn &&
     startedOn <= berlinDateOf(now) &&
-    !isSet("endedOn")
+    (!plannedEnd || plannedEnd > berlinDateOf(now))
   ) {
     link.endedOn = berlinDateOf(now);
   }

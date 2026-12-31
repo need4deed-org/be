@@ -55,3 +55,24 @@ export async function assertNoManualEntry(
     );
   }
 }
+
+export async function assertWithinMatchDates(
+  manager: EntityManager,
+  opportunityVolunteerId: number,
+  date: Date | string,
+): Promise<void> {
+  const match = await manager.findOne(OpportunityVolunteer, {
+    select: { id: true, startedOn: true, endedOn: true },
+    where: { id: opportunityVolunteerId },
+  });
+  const day = String(date).slice(0, 10);
+  if (
+    !match?.startedOn ||
+    day < match.startedOn ||
+    (match.endedOn && day > match.endedOn)
+  ) {
+    throw new ConflictError(
+      "This date is outside the match's start and end dates; change those first.",
+    );
+  }
+}

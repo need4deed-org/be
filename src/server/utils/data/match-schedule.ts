@@ -17,6 +17,8 @@ import { berlinDateOf } from "../../../services/jobs/berlin-dates";
 
 const WALL_CLOCK_DAY = [2024, 0, 1] as const;
 
+const EARLIEST_START = "2020-01-01";
+
 export function normalizeWeeklyRrule(rrule: string): string {
   const parts = new Map(
     rrule
@@ -107,6 +109,11 @@ export async function updateMatchSchedule(
     patch.startedOn !== undefined ? patch.startedOn : match.startedOn;
   const endedOn: BerlinDate | null =
     patch.endedOn !== undefined ? patch.endedOn : match.endedOn;
+  if (patch.startedOn && patch.startedOn < EARLIEST_START) {
+    throw new BadRequestError(
+      `A start date can't be before ${EARLIEST_START}.`,
+    );
+  }
   if (endedOn && !startedOn) {
     throw new BadRequestError("Set a start date before an end date.");
   }

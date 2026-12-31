@@ -374,6 +374,7 @@ describe("match schedule and counted hours", () => {
         { slots: [{ rrule: "FREQ=DAILY", start: "15:00", end: "18:00" }] },
       ],
       ["an empty patch", {}],
+      ["a start date long ago", { startedOn: "1926-12-01" }],
     ])("rejects %s", async (_case, payload) => {
       const match = await newMatch();
       const res = await call(
@@ -632,6 +633,29 @@ describe("match schedule and counted hours", () => {
         id: skippedDay.id,
       });
       expect(row?.skippedAt).toBeInstanceOf(Date);
+      const restore = await call(
+        "PATCH",
+        `/activity-log/${skippedDay.id}`,
+        "coordinator",
+        { skipped: false },
+      );
+      expect(restore.statusCode).toBe(409);
+    });
+
+    it("ends early a match with a planned end date", async () => {
+      const match = await newMatch();
+      await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "coordinator",
+        { startedOn: "2026-12-20", endedOn: "2099-06-30" },
+      );
+      await call("PATCH", `/opportunity-volunteer/${match.id}`, "coordinator", {
+        status: OpportunityVolunteerStatusType.PAST,
+      });
+      const row = await reload(match.id);
+      expect(row.endedOn).not.toBe("2099-06-30");
+      expect(row.endedOn).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     });
 
     it("leaves a match matched when its start date is still ahead", async () => {
@@ -724,6 +748,12 @@ describe("match schedule and counted hours", () => {
 
     it("skips and restores counted hours and leaves skipped ones out of the total", async () => {
       const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
+      await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "coordinator",
+        { startedOn: "2026-12-01" },
+      );
       const counted = await countedRow(match.id, "2026-12-10");
       await countedRow(match.id, "2026-12-17");
 
@@ -796,6 +826,12 @@ describe("match schedule and counted hours", () => {
 
     it("won't restore counted hours over a manual entry for that date", async () => {
       const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
+      await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "coordinator",
+        { startedOn: "2026-12-01" },
+      );
       const counted = await countedRow(match.id, "2026-12-14");
       await call("PATCH", `/activity-log/${counted.id}`, "coordinator", {
         skipped: true,
