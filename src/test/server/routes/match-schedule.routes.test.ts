@@ -462,7 +462,7 @@ describe("match schedule and counted hours", () => {
       );
     });
 
-    it("drops counted hours outside the new dates and keeps manual ones", async () => {
+    it("skips counted hours outside the new dates and leaves manual ones", async () => {
       const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
       await call(
         "PATCH",
@@ -488,14 +488,54 @@ describe("match schedule and counted hours", () => {
         { startedOn: "2026-11-10", endedOn: "2026-11-30" },
       );
       expect(res.statusCode).toBe(200);
-      const left = await fastify.db.activityLogRepository.findBy({
+      const rows = await fastify.db.activityLogRepository.findBy({
         opportunityVolunteerId: match.id,
       });
-      expect(left.map(({ id }) => id).sort()).toEqual(
-        [kept.id, manual.id].sort(),
+      const skipped = (id: number) =>
+        rows.find((row) => row.id === id)?.skippedAt instanceof Date;
+      expect(rows).toHaveLength(4);
+      expect(skipped(early.id)).toBe(true);
+      expect(skipped(late.id)).toBe(true);
+      expect(skipped(kept.id)).toBe(false);
+      expect(skipped(manual.id)).toBe(false);
+    });
+
+    it("leaves a match matched when its start date is still ahead", async () => {
+      const match = await newMatch();
+      const res = await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "coordinator",
+        { startedOn: "2099-01-01" },
       );
-      expect(left.map(({ id }) => id)).not.toContain(early.id);
-      expect(left.map(({ id }) => id)).not.toContain(late.id);
+      expect(res.statusCode).toBe(200);
+      expect((await reload(match.id)).status).toBe(
+        OpportunityVolunteerStatusType.MATCHED,
+      );
+    });
+
+    it("keeps the dates of a match with counted hours that goes back to matched", async () => {
+      const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
+      const { startedOn } = await reload(match.id);
+      const counted = await countedRow(match.id, startedOn as string);
+      await call("PATCH", `/opportunity-volunteer/${match.id}`, "coordinator", {
+        status: OpportunityVolunteerStatusType.MATCHED,
+      });
+      expect((await reload(match.id)).startedOn).toBe(startedOn);
+      await call(
+        "PATCH",
+        `/opportunity-volunteer/${match.id}/schedule`,
+        "ngo",
+        {
+          slots: [
+            { rrule: "FREQ=WEEKLY;BYDAY=SU", start: "11:00", end: "12:00" },
+          ],
+        },
+      );
+      const row = await fastify.db.activityLogRepository.findOneByOrFail({
+        id: counted.id,
+      });
+      expect(row.skippedAt).toBeNull();
     });
   });
 
@@ -574,6 +614,14 @@ describe("match schedule and counted hours", () => {
         { skipped: false },
       );
       expect(restore.json().data.skippedAt).toBeNull();
+
+      const unknown = await call(
+        "PATCH",
+        `/activity-log/${counted.id}`,
+        "coordinator",
+        { skipped: null },
+      );
+      expect(unknown.statusCode).toBe(400);
     });
 
     it("keeps counted hours from being deleted, re-dated or skipped together with an edit", async () => {

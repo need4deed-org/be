@@ -91,7 +91,11 @@ export default async function activityLogRoutes(
             "Only hours counted from the schedule can be skipped; delete a manual entry instead.",
           );
         }
-        changes = { skippedAt: request.body.skipped ? new Date() : null };
+        changes = {
+          skippedAt: request.body.skipped
+            ? (log.skippedAt ?? new Date())
+            : null,
+        };
       } else {
         const { date, hours } = request.body;
         if (isCounted && date !== undefined) {

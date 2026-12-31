@@ -13,7 +13,7 @@ import { numericTransformer } from "../../lib/numeric-transformer";
 import User from "../user.entity";
 import OpportunityVolunteer from "./opportunity-volunteer";
 
-// Hours worked per match and date, not an audit journal: the rows back the hour milestones, so never prune them.
+// Hours worked per match and date, not an audit journal: rows back the hour milestones, so skip them rather than delete.
 @Entity()
 @Index(["opportunityVolunteerId", "date"], {
   unique: true,

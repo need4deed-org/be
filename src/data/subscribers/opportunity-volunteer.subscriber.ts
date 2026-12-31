@@ -1,4 +1,7 @@
-import { OpportunityVolunteerStatusType } from "need4deed-sdk";
+import {
+  ActivityLogSource,
+  OpportunityVolunteerStatusType,
+} from "need4deed-sdk";
 import {
   EntityManager,
   EntitySubscriberInterface,
@@ -42,14 +45,16 @@ export class OpportunityVolunteerSubscriber
   }
 
   async beforeInsert(event: InsertEvent<OpportunityVolunteer>) {
-    stampLifecycleDates(event.entity);
+    await stampLifecycleDates(event.manager, event.entity);
     await lockParents(event, parentIds(event.entity));
     await rejectDeactivatedVolunteer(event.manager, undefined, event.entity);
   }
 
   async beforeUpdate(event: UpdateEvent<OpportunityVolunteer>) {
     const after = event.entity as Partial<OpportunityVolunteer> | undefined;
-    stampLifecycleDates(after, event.databaseEntity);
+    if (event.databaseEntity) {
+      await stampLifecycleDates(event.manager, after, event.databaseEntity);
+    }
     await lockParents(event, parentIds(event.databaseEntity, after));
     if (event.databaseEntity) {
       const current = await event.manager.findOne(OpportunityVolunteer, {
@@ -331,11 +336,12 @@ const NOT_STARTED_STATUSES = [
   OpportunityVolunteerStatusType.MATCHED,
 ];
 
-function stampLifecycleDates(
+async function stampLifecycleDates(
+  manager: EntityManager,
   link: Partial<OpportunityVolunteer> | undefined,
   before?: Partial<OpportunityVolunteer>,
   now: Date = new Date(),
-): void {
+): Promise<void> {
   if (!link?.status || link.status === before?.status) {
     return;
   }
@@ -360,11 +366,30 @@ function stampLifecycleDates(
   if (link.status === OpportunityVolunteerStatusType.PENDING) {
     link.matchedAt = null;
   }
-  if (NOT_STARTED_STATUSES.includes(link.status)) {
-    link.startedOn = null;
-    link.endedOn = null;
-  }
   if (before?.status === OpportunityVolunteerStatusType.PAST) {
     link.endedOn = null;
   }
+  if (
+    NOT_STARTED_STATUSES.includes(link.status) &&
+    isSet("startedOn") &&
+    !(await hasCountedHours(manager, before?.id))
+  ) {
+    link.startedOn = null;
+    link.endedOn = null;
+  }
+}
+
+async function hasCountedHours(
+  manager: EntityManager,
+  opportunityVolunteerId: number | undefined,
+): Promise<boolean> {
+  if (!opportunityVolunteerId) {
+    return false;
+  }
+  const { default: ActivityLog } = await import(
+    "../entity/m2m/activity-log.entity"
+  );
+  return manager.exists(ActivityLog, {
+    where: { opportunityVolunteerId, source: ActivityLogSource.SCHEDULE },
+  });
 }

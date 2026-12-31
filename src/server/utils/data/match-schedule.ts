@@ -12,6 +12,7 @@ import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer
 import OpportunityVolunteerTimeslot from "../../../data/entity/m2m/opportunity-volunteer-timeslot";
 import Timeslot from "../../../data/entity/time/timeslot.entity";
 import { BY_DAY_CODES, isByDayCode } from "../../../data/utils/by-day-code";
+import { berlinDateOf } from "../../../services/jobs/berlin-dates";
 
 const WALL_CLOCK_DAY = [2024, 0, 1] as const;
 
@@ -68,6 +69,7 @@ async function getOrCreateSlotTimeslot(
     );
   }
   const where = { rrule: normalizeWeeklyRrule(slot.rrule), start, end };
+  await manager.query("SELECT pg_advisory_xact_lock(hashtext('timeslot'))");
   const existing = await manager.findOne(Timeslot, { where });
   return existing ?? manager.save(new Timeslot(where));
 }
@@ -122,6 +124,7 @@ export async function updateMatchSchedule(
   match.endedOn = endedOn;
   if (
     patch.startedOn &&
+    patch.startedOn <= berlinDateOf(new Date()) &&
     match.status === OpportunityVolunteerStatusType.MATCHED
   ) {
     match.status = OpportunityVolunteerStatusType.ACTIVE;
@@ -148,21 +151,24 @@ export async function updateMatchSchedule(
     );
   }
 
-  await manager
-    .createQueryBuilder()
-    .delete()
-    .from(ActivityLog)
-    .where("opportunity_volunteer_id = :id", { id })
-    .andWhere("source = :source", { source: ActivityLogSource.SCHEDULE })
-    .andWhere(
-      new Brackets((qb) => {
-        qb.where(startedOn ? "date < :startedOn" : "TRUE", { startedOn });
-        if (endedOn) {
-          qb.orWhere("date > :endedOn", { endedOn });
-        }
-      }),
-    )
-    .execute();
+  if (startedOn) {
+    await manager
+      .createQueryBuilder()
+      .update(ActivityLog)
+      .set({ skippedAt: () => "now()", updatedById: actorUserId ?? null })
+      .where("opportunity_volunteer_id = :id", { id })
+      .andWhere("source = :source", { source: ActivityLogSource.SCHEDULE })
+      .andWhere("skipped_at IS NULL")
+      .andWhere(
+        new Brackets((qb) => {
+          qb.where("date < :startedOn", { startedOn });
+          if (endedOn) {
+            qb.orWhere("date > :endedOn", { endedOn });
+          }
+        }),
+      )
+      .execute();
+  }
 }
 
 export async function loadMatchSchedule(manager: EntityManager, id: number) {

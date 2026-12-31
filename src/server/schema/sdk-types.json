@@ -87,7 +87,7 @@
         "hours": {
           "type": "number"
         },
-        "skipped": { "type": "boolean" }
+        "skipped": { "enum": [true, false] }
       },
       "additionalProperties": false,
       "oneOf": [
