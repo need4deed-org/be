@@ -134,11 +134,14 @@ describe("countScheduledHours", () => {
     (await fastify.db.opportunityVolunteerRepository.findOneByOrFail({ id }))
       .status;
 
-  const run = (at: Date = now, only?: OpportunityVolunteer) =>
+  const run = (
+    at: Date = now,
+    only: OpportunityVolunteer | OpportunityVolunteer[],
+  ) =>
     countScheduledHours(
       fastify,
       at,
-      only ? [only.volunteerId] : volunteers.map(({ id }) => id),
+      [only].flat().map(({ volunteerId }) => volunteerId),
     );
 
   beforeAll(async () => {
@@ -198,7 +201,7 @@ describe("countScheduledHours", () => {
       [["FREQ=WEEKLY;INTERVAL=2;BYDAY=MO;", at("09"), at("23")]],
     );
 
-    expect(await run()).toBe(8);
+    expect(await run(now, [twoSlots, ended, biweekly])).toBe(8);
     expect(await rowsOf(twoSlots)).toEqual([
       counted("2026-12-03", 4),
       counted("2026-12-10", 4),
@@ -214,7 +217,7 @@ describe("countScheduledHours", () => {
       counted("2026-12-21", 14),
     ]);
 
-    expect(await run()).toBe(0);
+    expect(await run(now, [twoSlots, ended, biweekly])).toBe(0);
   });
 
   it("leaves dates with a manual entry or a skipped row alone", async () => {
@@ -505,7 +508,7 @@ describe("countScheduledHours", () => {
       [match.id],
     );
 
-    expect(await run()).toBe(0);
+    expect(await run(now, match)).toBe(0);
     expect(await rowsOf(match)).toEqual([]);
   });
   it("clears the dates of a match ended before it started", async () => {
@@ -536,7 +539,7 @@ describe("countScheduledHours", () => {
       [["FREQ=WEEKLY;BYDAY=MO;", at("10"), at("11")]],
     );
 
-    await run();
+    await run(now, match);
     expect(await statusOf(match)).toBe(OpportunityVolunteerStatusType.PAST);
     expect(await run(new Date("2026-12-23T05:00:00Z"), match)).toBe(0);
     expect((await rowsOf(match)).map(({ date }) => date)).toEqual([
@@ -575,7 +578,7 @@ describe("countScheduledHours", () => {
       VolunteerStateEngagementType.TEMP_UNAVAILABLE,
     );
 
-    await run();
+    await run(now, [reverted, onetimer, paused]);
     expect(await statusOf(paused)).toBe(OpportunityVolunteerStatusType.MATCHED);
     expect(await statusOf(reverted)).toBe(
       OpportunityVolunteerStatusType.MATCHED,
@@ -607,8 +610,15 @@ describe("countScheduledHours", () => {
       [["FREQ=WEEKLY;BYDAY=WE;", at("10"), at("11")]],
     );
 
-    expect(await run(new Date("2026-12-20T05:00:00Z"))).toBe(0);
-    expect(await run()).toBe(1);
+    expect(
+      await run(new Date("2026-12-20T05:00:00Z"), [
+        started,
+        ended,
+        endsToday,
+        upcoming,
+      ]),
+    ).toBe(0);
+    expect(await run(now, [started, ended, endsToday, upcoming])).toBe(1);
     expect(await statusOf(started)).toBe(OpportunityVolunteerStatusType.ACTIVE);
     expect(await rowsOf(started)).toEqual([counted("2026-12-20", 2)]);
     expect(await statusOf(ended)).toBe(OpportunityVolunteerStatusType.PAST);

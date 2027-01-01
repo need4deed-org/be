@@ -18,11 +18,7 @@ import {
   shiftBerlinDate,
   weeksBetween,
 } from "../../../services/jobs/berlin-dates";
-import {
-  countMatchHours,
-  isPaused,
-  setCountedThrough,
-} from "./count-match-hours";
+import { countMatchHours, isPaused } from "./count-match-hours";
 import { parseWeeklyRrule } from "./weekly-rrule";
 
 const WALL_CLOCK_DAY = [2024, 0, 1] as const;
@@ -253,12 +249,27 @@ export async function updateMatchSchedule(
   const startsNow =
     match.status !== OpportunityVolunteerStatusType.MATCHED &&
     previousStatus === OpportunityVolunteerStatusType.MATCHED;
-  if (startsNow && (await isPaused(manager, match.volunteerId))) {
+  if (
+    match.status === OpportunityVolunteerStatusType.ACTIVE &&
+    startsNow &&
+    (await isPaused(manager, match.volunteerId))
+  ) {
     throw new BadRequestError(
       "This volunteer is paused or deactivated; make them available before the match starts.",
     );
   }
-  await manager.save(match, { data: { actorUserId } });
+  if (patch.slots && previousStatus === OpportunityVolunteerStatusType.ACTIVE) {
+    await countMatchHours(manager, id, {
+      yesterday: shiftBerlinDate(today, -1),
+      now,
+    });
+    const { countedThrough } = await manager.findOneOrFail(
+      OpportunityVolunteer,
+      { select: { id: true, countedThrough: true }, where: { id } },
+    );
+    match.countedThrough = countedThrough;
+  }
+  await manager.save(match, { data: { actorUserId, now } });
 
   if (patch.slots) {
     const timeslots: Timeslot[] = [];
@@ -281,15 +292,6 @@ export async function updateMatchSchedule(
   }
 
   const yesterday = shiftBerlinDate(today, -1);
-  if (
-    patch.slots &&
-    !startsNow &&
-    match.status === OpportunityVolunteerStatusType.ACTIVE &&
-    (!previousCountedThrough || previousCountedThrough < yesterday)
-  ) {
-    await setCountedThrough(manager, id, yesterday);
-  }
-
   const datesChanged =
     patch.startedOn !== undefined || patch.endedOn !== undefined;
   if (match.startedOn && datesChanged) {
@@ -328,6 +330,9 @@ export async function updateMatchSchedule(
     previousEnd &&
     previousCountedThrough &&
     previousCountedThrough > previousEnd &&
+    (await manager.exists(ActivityLog, {
+      where: { opportunityVolunteerId: id, source: ActivityLogSource.SCHEDULE },
+    })) &&
     (!endedOn || endedOn > previousEnd)
   ) {
     await countMatchHours(manager, id, {

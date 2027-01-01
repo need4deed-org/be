@@ -48,7 +48,7 @@ export async function countScheduledHours(
     try {
       if (
         await repository.manager.transaction((manager) =>
-          activate(manager, id, today),
+          activate(manager, id, today, now),
         )
       ) {
         activated++;
@@ -78,7 +78,7 @@ export async function countScheduledHours(
     try {
       if (
         await repository.manager.transaction((manager) =>
-          end(manager, id, today),
+          end(manager, id, today, now),
         )
       ) {
         ended++;
@@ -142,8 +142,9 @@ const activate = async (
   manager: EntityManager,
   id: number,
   today: BerlinDate,
+  now: Date,
 ) => {
-  const status = await transition(manager, id, async (match) => {
+  const status = await transition(manager, id, now, async (match) => {
     if (
       (await isPaused(manager, match.volunteerId)) ||
       match.status !== OpportunityVolunteerStatusType.MATCHED ||
@@ -166,9 +167,14 @@ const activate = async (
   return Boolean(status);
 };
 
-const end = async (manager: EntityManager, id: number, today: BerlinDate) =>
+const end = async (
+  manager: EntityManager,
+  id: number,
+  today: BerlinDate,
+  now: Date,
+) =>
   Boolean(
-    await transition(manager, id, async (match) =>
+    await transition(manager, id, now, async (match) =>
       match.status === OpportunityVolunteerStatusType.ACTIVE &&
       match.endedOn &&
       match.endedOn <= today
@@ -180,6 +186,7 @@ const end = async (manager: EntityManager, id: number, today: BerlinDate) =>
 async function transition(
   manager: EntityManager,
   id: number,
+  now: Date,
   next: (
     match: OpportunityVolunteer,
   ) => Promise<OpportunityVolunteerStatusType | null>,
@@ -202,7 +209,7 @@ async function transition(
   const status = await next(match);
   if (status) {
     match.status = status;
-    await manager.save(match);
+    await manager.save(match, { data: { now } });
   }
   return status;
 }

@@ -48,7 +48,12 @@ export class OpportunityVolunteerSubscriber
   }
 
   async beforeInsert(event: InsertEvent<OpportunityVolunteer>) {
-    await stampLifecycleDates(event.manager, event.entity);
+    await stampLifecycleDates(
+      event.manager,
+      event.entity,
+      undefined,
+      savedAt(event.queryRunner),
+    );
     await lockParents(event, parentIds(event.entity));
     await rejectDeactivatedVolunteer(event.manager, undefined, event.entity);
   }
@@ -74,6 +79,7 @@ export class OpportunityVolunteerSubscriber
         event.manager,
         after,
         current ?? event.databaseEntity,
+        savedAt(event.queryRunner),
       );
       await rejectDeactivatedVolunteer(
         event.manager,
@@ -392,7 +398,9 @@ async function stampLifecycleDates(
     link.status === OpportunityVolunteerStatusType.PAST &&
     startedOn &&
     startedOn > berlinDateOf(now);
-  if (
+  if (neverStarted && (await hasCountedHours(manager, before?.id, true))) {
+    link.countedThrough = link.endedOn ?? before?.endedOn ?? startedOn;
+  } else if (
     isSet("startedOn") &&
     (neverStarted ||
       (NOT_STARTED_STATUSES.includes(link.status) &&
@@ -407,6 +415,7 @@ async function stampLifecycleDates(
 async function hasCountedHours(
   manager: EntityManager,
   opportunityVolunteerId: number | undefined,
+  anySource = false,
 ): Promise<boolean> {
   if (!opportunityVolunteerId) {
     return false;
@@ -415,6 +424,12 @@ async function hasCountedHours(
     "../entity/m2m/activity-log.entity"
   );
   return manager.exists(ActivityLog, {
-    where: { opportunityVolunteerId, source: ActivityLogSource.SCHEDULE },
+    where: {
+      opportunityVolunteerId,
+      ...(anySource ? {} : { source: ActivityLogSource.SCHEDULE }),
+    },
   });
 }
+
+const savedAt = (queryRunner: QueryRunner) =>
+  (queryRunner.data as { now?: Date } | undefined)?.now ?? new Date();
