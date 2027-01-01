@@ -12,7 +12,6 @@ import { lockParents } from "../../data/subscribers/opportunity-volunteer.subscr
 import {
   countMatchHours,
   isPaused,
-  setCountedThrough,
 } from "../../server/utils/data/count-match-hours";
 import { startedStatus } from "../../server/utils/data/match-schedule";
 import { berlinDateOf, shiftBerlinDate } from "./berlin-dates";
@@ -166,9 +165,6 @@ const activate = async (
     }
     return startedStatus(match.endedOn, today);
   });
-  if (status === OpportunityVolunteerStatusType.ACTIVE) {
-    await setCountedThrough(manager, id, shiftBerlinDate(today, -1));
-  }
   return Boolean(status);
 };
 

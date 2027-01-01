@@ -18,7 +18,11 @@ import {
   shiftBerlinDate,
   weeksBetween,
 } from "../../../services/jobs/berlin-dates";
-import { countMatchHours, isPaused } from "./count-match-hours";
+import {
+  countMatchHours,
+  isPaused,
+  setCountedThrough,
+} from "./count-match-hours";
 import { parseWeeklyRrule } from "./weekly-rrule";
 
 const WALL_CLOCK_DAY = [2024, 0, 1] as const;
@@ -208,8 +212,6 @@ export async function updateMatchSchedule(
   const today = berlinDateOf(now);
   const previousStart = match.startedOn;
   const previousStatus = match.status;
-  const previousEnd = match.endedOn;
-  const previousCountedThrough = match.countedThrough;
   if (previousStart && startedOn && startedOn !== previousStart) {
     const hasCounted = await manager.exists(ActivityLog, {
       where: { opportunityVolunteerId: id, source: ActivityLogSource.SCHEDULE },
@@ -325,27 +327,9 @@ export async function updateMatchSchedule(
       now,
       range: { from: startedOn, until: yesterday },
     });
-  } else if (previousStart && startedOn && startedOn < previousStart) {
-    await countMatchHours(manager, id, {
-      yesterday,
-      now,
-      range: { from: startedOn, until: shiftBerlinDate(previousStart, -1) },
-    });
-  }
-  if (
-    previousEnd &&
-    previousCountedThrough &&
-    previousCountedThrough > previousEnd &&
-    (!endedOn || endedOn > previousEnd)
-  ) {
-    await countMatchHours(manager, id, {
-      yesterday,
-      now,
-      range: {
-        from: shiftBerlinDate(previousEnd, 1),
-        until: previousCountedThrough,
-      },
-    });
+    if (endedOn && endedOn >= today) {
+      await setCountedThrough(manager, id, yesterday);
+    }
   }
 }
 

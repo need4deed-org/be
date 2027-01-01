@@ -101,11 +101,10 @@ export async function countMatchHours(
 
   let inserted: unknown[] = [];
   if (missing.length) {
-    const pausedAfter = (await isPaused(manager, match.volunteerId))
-      ? range
-        ? shiftBerlinDate(from, -1)
-        : (countedThrough ?? shiftBerlinDate(yesterday, -1))
-      : null;
+    const pausedAfter =
+      !range && (await isPaused(manager, match.volunteerId))
+        ? (countedThrough ?? shiftBerlinDate(yesterday, -1))
+        : null;
     inserted = await manager.query(
       `INSERT INTO "public"."activity_log"
               ("opportunity_volunteer_id", "date", "hours", "source", "skipped_at")
