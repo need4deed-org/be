@@ -571,6 +571,39 @@ describe("countScheduledHours", () => {
     ]);
   });
 
+  it("counts a one-day match the job starts on its day, not an ended match's later end", async () => {
+    const oneDay = await newMatch(
+      OpportunityVolunteerStatusType.MATCHED,
+      { startedOn: "2026-12-22", endedOn: "2026-12-22" },
+      [["FREQ=WEEKLY;BYDAY=TU;", at("10"), at("12")]],
+    );
+    const ended = await newMatch(
+      OpportunityVolunteerStatusType.PAST,
+      { startedOn: "2026-12-01", endedOn: "2026-12-05" },
+      [["FREQ=WEEKLY;BYDAY=TH;", at("15"), at("18")]],
+    );
+    await fastify.db.opportunityVolunteerRepository.update(ended.id, {
+      countedThrough: "2026-12-05",
+    });
+    await fastify.db.opportunityVolunteerRepository.manager.transaction(
+      (manager) =>
+        updateMatchSchedule(
+          manager,
+          ended.id,
+          { endedOn: "2026-12-20" },
+          undefined,
+          now,
+        ),
+    );
+
+    await run(now, [oneDay, ended]);
+    await run(new Date("2026-12-23T05:00:00Z"), [oneDay, ended]);
+    expect(await statusOf(oneDay)).toBe(OpportunityVolunteerStatusType.PAST);
+    expect(await rowsOf(oneDay)).toEqual([counted("2026-12-22", 2)]);
+    expect(await rowsOf(ended)).toEqual([]);
+    expect(await countScheduledHours(fastify, now, [])).toBe(0);
+  });
+
   it("starts a match without counted_through at yesterday", async () => {
     const match = await newMatch(
       OpportunityVolunteerStatusType.ACTIVE,

@@ -5,13 +5,14 @@ import {
   OpportunityType,
   OpportunityVolunteerStatusType,
 } from "need4deed-sdk";
-import { Between, EntityManager, In, LessThanOrEqual, Raw } from "typeorm";
+import { EntityManager, In, LessThanOrEqual, Raw } from "typeorm";
 import ActivityLog from "../../data/entity/m2m/activity-log.entity";
 import OpportunityVolunteer from "../../data/entity/m2m/opportunity-volunteer";
 import { lockParents } from "../../data/subscribers/opportunity-volunteer.subscriber";
 import {
   countMatchHours,
   isPaused,
+  setCountedThrough,
 } from "../../server/utils/data/count-match-hours";
 import { startedStatus } from "../../server/utils/data/match-schedule";
 import { berlinDateOf, shiftBerlinDate } from "./berlin-dates";
@@ -19,13 +20,14 @@ import { reportCronFailure } from "./report-cron-failure";
 
 const JOB = "countScheduledHours";
 
-const ACTIVATION_WINDOW_DAYS = 7;
-
 export async function countScheduledHours(
   fastify: FastifyInstance,
   now: Date = new Date(),
   volunteerIds?: number[],
 ): Promise<number> {
+  if (volunteerIds?.length === 0) {
+    return 0;
+  }
   const today = berlinDateOf(now);
   const yesterday = shiftBerlinDate(today, -1);
   const scope = {
@@ -38,10 +40,7 @@ export async function countScheduledHours(
     select: { id: true },
     where: {
       status: OpportunityVolunteerStatusType.MATCHED,
-      startedOn: Between(
-        shiftBerlinDate(today, -ACTIVATION_WINDOW_DAYS),
-        today,
-      ),
+      startedOn: LessThanOrEqual(today),
       id: Raw((alias) => `NOT EXISTS (${scheduleRowsOf(alias)})`),
       ...scope,
     },
@@ -165,6 +164,15 @@ const activate = async (
     }
     return startedStatus(match.endedOn, today);
   });
+  if (status === OpportunityVolunteerStatusType.PAST) {
+    const { endedOn } = await manager.findOneOrFail(OpportunityVolunteer, {
+      select: { id: true, endedOn: true },
+      where: { id },
+    });
+    if (endedOn === today) {
+      await setCountedThrough(manager, id, shiftBerlinDate(today, -1));
+    }
+  }
   return Boolean(status);
 };
 

@@ -211,6 +211,7 @@ export async function updateMatchSchedule(
 
   const today = berlinDateOf(now);
   const previousStart = match.startedOn;
+  const previousEnd = match.endedOn;
   const previousStatus = match.status;
   if (previousStart && startedOn && startedOn !== previousStart) {
     const hasCounted = await manager.exists(ActivityLog, {
@@ -252,7 +253,11 @@ export async function updateMatchSchedule(
   const startsNow =
     match.status !== OpportunityVolunteerStatusType.MATCHED &&
     previousStatus === OpportunityVolunteerStatusType.MATCHED;
-  if (startsNow && (await isPaused(manager, match.volunteerId))) {
+  if (
+    startsNow &&
+    match.status === OpportunityVolunteerStatusType.ACTIVE &&
+    (await isPaused(manager, match.volunteerId))
+  ) {
     throw new BadRequestError(
       "This volunteer is paused or deactivated; make them available before the match starts.",
     );
@@ -330,6 +335,13 @@ export async function updateMatchSchedule(
     if (endedOn && endedOn >= today) {
       await setCountedThrough(manager, id, yesterday);
     }
+  } else if (
+    match.status === OpportunityVolunteerStatusType.PAST &&
+    endedOn &&
+    previousEnd &&
+    endedOn > previousEnd
+  ) {
+    await setCountedThrough(manager, id, endedOn);
   }
 }
 
