@@ -5,7 +5,7 @@ import {
   OpportunityType,
   OpportunityVolunteerStatusType,
 } from "need4deed-sdk";
-import { EntityManager, In, LessThanOrEqual, Raw } from "typeorm";
+import { Between, EntityManager, In, LessThanOrEqual, Raw } from "typeorm";
 import ActivityLog from "../../data/entity/m2m/activity-log.entity";
 import OpportunityVolunteer from "../../data/entity/m2m/opportunity-volunteer";
 import { lockParents } from "../../data/subscribers/opportunity-volunteer.subscriber";
@@ -20,7 +20,7 @@ import { reportCronFailure } from "./report-cron-failure";
 
 const JOB = "countScheduledHours";
 
-const CATCH_UP_DAYS = 7;
+const ACTIVATION_WINDOW_DAYS = 7;
 
 export async function countScheduledHours(
   fastify: FastifyInstance,
@@ -39,7 +39,10 @@ export async function countScheduledHours(
     select: { id: true },
     where: {
       status: OpportunityVolunteerStatusType.MATCHED,
-      startedOn: LessThanOrEqual(today),
+      startedOn: Between(
+        shiftBerlinDate(today, -ACTIVATION_WINDOW_DAYS),
+        today,
+      ),
       id: Raw((alias) => `NOT EXISTS (${scheduleRowsOf(alias)})`),
       ...scope,
     },
@@ -164,19 +167,7 @@ const activate = async (
     return startedStatus(match.endedOn, today);
   });
   if (status) {
-    const { startedOn } = await manager.findOneOrFail(OpportunityVolunteer, {
-      select: { id: true, startedOn: true },
-      where: { id },
-    });
-    const catchUpFrom = shiftBerlinDate(today, -CATCH_UP_DAYS);
-    await setCountedThrough(
-      manager,
-      id,
-      shiftBerlinDate(
-        startedOn && startedOn > catchUpFrom ? startedOn : today,
-        -1,
-      ),
-    );
+    await setCountedThrough(manager, id, shiftBerlinDate(today, -1));
   }
   return Boolean(status);
 };

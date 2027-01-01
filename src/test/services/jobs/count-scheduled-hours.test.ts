@@ -459,7 +459,7 @@ describe("countScheduledHours", () => {
     );
   });
 
-  it("catches up a recent start the job activated late, not a restart through the route", async () => {
+  it("counts from activation, not back to a late start or over a restart", async () => {
     const late = await newMatch(
       OpportunityVolunteerStatusType.MATCHED,
       { startedOn: "2026-12-20" },
@@ -490,7 +490,8 @@ describe("countScheduledHours", () => {
     );
 
     await run(now, [late, reverted]);
-    expect(await rowsOf(late)).toEqual([counted("2026-12-20", 2)]);
+    expect(await statusOf(late)).toBe(OpportunityVolunteerStatusType.ACTIVE);
+    expect(await rowsOf(late)).toEqual([]);
     expect(await statusOf(reverted)).toBe(
       OpportunityVolunteerStatusType.ACTIVE,
     );
@@ -653,7 +654,7 @@ describe("countScheduledHours", () => {
     );
     const ended = await newMatch(
       OpportunityVolunteerStatusType.MATCHED,
-      { startedOn: "2026-12-01", endedOn: "2026-12-10" },
+      { startedOn: "2026-12-14", endedOn: "2026-12-16" },
       [["FREQ=WEEKLY;BYDAY=FR;", at("10"), at("11")]],
     );
     const endsToday = await newMatch(

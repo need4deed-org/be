@@ -265,6 +265,11 @@ export async function updateMatchSchedule(
     );
     match.countedThrough = countedThrough;
   }
+  const restarts =
+    startsNow &&
+    (await manager.exists(ActivityLog, {
+      where: { opportunityVolunteerId: id, source: ActivityLogSource.SCHEDULE },
+    }));
   await manager.save(match, { data: { actorUserId, now } });
 
   if (patch.slots) {
@@ -309,11 +314,6 @@ export async function updateMatchSchedule(
       .execute();
   }
 
-  const restarts =
-    startsNow &&
-    (await manager.exists(ActivityLog, {
-      where: { opportunityVolunteerId: id, source: ActivityLogSource.SCHEDULE },
-    }));
   if (startsNow && startedOn && !restarts) {
     await countMatchHours(manager, id, {
       yesterday,
