@@ -18,7 +18,11 @@ import {
   shiftBerlinDate,
   weeksBetween,
 } from "../../../services/jobs/berlin-dates";
-import { countMatchHours } from "./count-match-hours";
+import {
+  countMatchHours,
+  isPaused,
+  setCountedThrough,
+} from "./count-match-hours";
 import { parseWeeklyRrule } from "./weekly-rrule";
 
 const WALL_CLOCK_DAY = [2024, 0, 1] as const;
@@ -229,8 +233,8 @@ export async function updateMatchSchedule(
   }
   if (
     match.status === OpportunityVolunteerStatusType.PAST &&
-    patch.endedOn &&
-    patch.endedOn > today
+    patch.endedOn !== undefined &&
+    (!patch.endedOn || patch.endedOn > today)
   ) {
     throw new BadRequestError(
       "An ended match can't get a future end date; reopen it first.",
@@ -249,6 +253,11 @@ export async function updateMatchSchedule(
   const startsNow =
     match.status !== OpportunityVolunteerStatusType.MATCHED &&
     previousStatus === OpportunityVolunteerStatusType.MATCHED;
+  if (startsNow && (await isPaused(manager, match.volunteerId))) {
+    throw new BadRequestError(
+      "This volunteer is paused or deactivated; make them available before the match starts.",
+    );
+  }
   await manager.save(match, { data: { actorUserId } });
 
   if (patch.slots) {
@@ -269,6 +278,16 @@ export async function updateMatchSchedule(
           }),
       ),
     );
+  }
+
+  const yesterday = shiftBerlinDate(today, -1);
+  if (
+    patch.slots &&
+    !startsNow &&
+    match.status === OpportunityVolunteerStatusType.ACTIVE &&
+    (!previousCountedThrough || previousCountedThrough < yesterday)
+  ) {
+    await setCountedThrough(manager, id, yesterday);
   }
 
   const datesChanged =
@@ -292,7 +311,6 @@ export async function updateMatchSchedule(
       .execute();
   }
 
-  const yesterday = shiftBerlinDate(today, -1);
   if (startsNow && startedOn) {
     await countMatchHours(manager, id, {
       yesterday,

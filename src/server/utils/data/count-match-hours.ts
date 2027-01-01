@@ -1,12 +1,10 @@
 import {
-  ActivityLogSource,
   BerlinDate,
   OpportunityType,
   OpportunityVolunteerStatusType,
   VolunteerStateEngagementType,
 } from "need4deed-sdk";
 import { EntityManager } from "typeorm";
-import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import Timeslot from "../../../data/entity/time/timeslot.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
@@ -73,16 +71,7 @@ export async function countMatchHours(
   const until = earliest(earliest(yesterday, endedOn), range?.until ?? null);
   const firstDay =
     range?.from ??
-    (countedThrough
-      ? shiftBerlinDate(countedThrough, 1)
-      : (await manager.exists(ActivityLog, {
-            where: {
-              opportunityVolunteerId: id,
-              source: ActivityLogSource.MANUAL,
-            },
-          }))
-        ? yesterday
-        : startedOn);
+    (countedThrough ? shiftBerlinDate(countedThrough, 1) : yesterday);
   const from = latest(startedOn, firstDay);
   if (from > until) {
     if (!range && (!countedThrough || countedThrough < until)) {

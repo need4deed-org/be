@@ -5,7 +5,7 @@ import {
   OpportunityType,
   OpportunityVolunteerStatusType,
 } from "need4deed-sdk";
-import { EntityManager, In, IsNull, LessThanOrEqual, Not, Raw } from "typeorm";
+import { EntityManager, In, LessThanOrEqual, Raw } from "typeorm";
 import ActivityLog from "../../data/entity/m2m/activity-log.entity";
 import OpportunityVolunteer from "../../data/entity/m2m/opportunity-volunteer";
 import { lockParents } from "../../data/subscribers/opportunity-volunteer.subscriber";
@@ -88,29 +88,31 @@ export async function countScheduledHours(
     }
   }
 
-  const candidates = await repository.find({
-    select: { id: true, status: true, countedThrough: true, endedOn: true },
-    where: {
-      status: In([
-        OpportunityVolunteerStatusType.ACTIVE,
-        OpportunityVolunteerStatusType.PAST,
-      ]),
-      startedOn: Not(IsNull()),
-      id: Raw(
-        (alias) =>
-          `EXISTS (SELECT 1 FROM "public"."opportunity_volunteer_timeslot" "link" WHERE "link"."opportunity_volunteer_id" = ${alias})`,
-      ),
-      ...scope,
-    },
-    order: { id: "ASC" },
-  });
-  const matches = candidates.filter(
-    ({ status, countedThrough, endedOn }) =>
-      (status === OpportunityVolunteerStatusType.ACTIVE || endedOn) &&
-      (!countedThrough ||
-        countedThrough <
-          (endedOn && endedOn < yesterday ? endedOn : yesterday)),
-  );
+  const query = repository
+    .createQueryBuilder("match")
+    .select("match.id")
+    .innerJoin("match.opportunity", "opportunity")
+    .where("opportunity.type = :regular", { regular: OpportunityType.REGULAR })
+    .andWhere("match.startedOn IS NOT NULL")
+    .andWhere(
+      "(match.status = :active OR (match.status = :past AND match.endedOn IS NOT NULL))",
+      {
+        active: OpportunityVolunteerStatusType.ACTIVE,
+        past: OpportunityVolunteerStatusType.PAST,
+      },
+    )
+    .andWhere(
+      "(match.countedThrough IS NULL OR match.countedThrough < LEAST(CAST(:yesterday AS date), COALESCE(match.endedOn, CAST(:yesterday AS date))))",
+      { yesterday },
+    )
+    .andWhere(
+      `EXISTS (SELECT 1 FROM "public"."opportunity_volunteer_timeslot" "link" WHERE "link"."opportunity_volunteer_id" = "match"."id")`,
+    )
+    .orderBy("match.id", "ASC");
+  if (volunteerIds) {
+    query.andWhere("match.volunteerId IN (:...volunteerIds)", { volunteerIds });
+  }
+  const matches = await query.getMany();
   let added = 0;
   for (const { id } of matches) {
     try {
@@ -158,7 +160,7 @@ const activate = async (
     }
     return startedStatus(match.endedOn, today);
   });
-  if (status === OpportunityVolunteerStatusType.ACTIVE) {
+  if (status) {
     await setCountedThrough(manager, id, shiftBerlinDate(today, -1));
   }
   return Boolean(status);
