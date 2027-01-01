@@ -12,7 +12,10 @@ import {
   UpdateEvent,
 } from "typeorm";
 import { DeactivatedVolunteerError } from "../../config/error";
-import { berlinDateOf } from "../../services/jobs/berlin-dates";
+import {
+  berlinDateOf,
+  shiftBerlinDate,
+} from "../../services/jobs/berlin-dates";
 import OpportunityVolunteer from "../entity/m2m/opportunity-volunteer";
 import Opportunity from "../entity/opportunity/opportunity.entity";
 import Volunteer from "../entity/volunteer/volunteer.entity";
@@ -63,6 +66,7 @@ export class OpportunityVolunteerSubscriber
           matchedAt: true,
           startedOn: true,
           endedOn: true,
+          countedThrough: true,
         },
         where: { id: event.databaseEntity.id },
       });
@@ -341,8 +345,6 @@ const NOT_STARTED_STATUSES = [
   OpportunityVolunteerStatusType.MATCHED,
 ];
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 async function stampLifecycleDates(
   manager: EntityManager,
   link: Partial<OpportunityVolunteer> | undefined,
@@ -368,7 +370,7 @@ async function stampLifecycleDates(
       link.endedOn = null;
     }
     const countedThrough = link.countedThrough ?? before?.countedThrough;
-    const yesterday = berlinDateOf(new Date(now.getTime() - DAY_MS));
+    const yesterday = shiftBerlinDate(today, -1);
     if (countedThrough && countedThrough < yesterday) {
       link.countedThrough = yesterday;
     }

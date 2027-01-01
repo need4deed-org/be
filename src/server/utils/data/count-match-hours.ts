@@ -1,4 +1,5 @@
 import {
+  ActivityLogSource,
   BerlinDate,
   OpportunityVolunteerStatusType,
   VolunteerStateEngagementType,
@@ -69,12 +70,18 @@ export async function countMatchHours(
     (countedThrough
       ? shiftBerlinDate(countedThrough, 1)
       : (await manager.exists(ActivityLog, {
-            where: { opportunityVolunteerId: id },
+            where: {
+              opportunityVolunteerId: id,
+              source: ActivityLogSource.MANUAL,
+            },
           }))
         ? yesterday
         : startedOn);
   const from = latest(startedOn, firstDay);
   if (from > until) {
+    if (!range && (!countedThrough || countedThrough < until)) {
+      await setCountedThrough(manager, id, until);
+    }
     return 0;
   }
 
@@ -120,13 +127,20 @@ export async function countMatchHours(
     );
   }
   if (!range) {
-    await manager.query(
-      `UPDATE "public"."opportunity_volunteer" SET "counted_through" = $2 WHERE "id" = $1`,
-      [id, until],
-    );
+    await setCountedThrough(manager, id, until);
   }
   return inserted.length;
 }
+
+const setCountedThrough = (
+  manager: EntityManager,
+  id: number,
+  date: BerlinDate,
+) =>
+  manager.query(
+    `UPDATE "public"."opportunity_volunteer" SET "counted_through" = $2 WHERE "id" = $1`,
+    [id, date],
+  );
 
 export async function isPaused(
   manager: EntityManager,

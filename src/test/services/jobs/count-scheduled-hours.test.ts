@@ -319,9 +319,7 @@ describe("countScheduledHours", () => {
       OpportunityVolunteerStatusType.PAST,
       OpportunityVolunteerStatusType.ACTIVE,
     ]) {
-      const row = await repository.findOneByOrFail({ id: match.id });
-      row.status = status;
-      await repository.save(row);
+      await repository.save({ id: match.id, status });
     }
 
     const { countedThrough } = await repository.findOneByOrFail({
@@ -358,6 +356,37 @@ describe("countScheduledHours", () => {
       counted("2026-12-10", 3),
       counted("2026-12-17", 3),
       counted("2026-12-25", 1),
+    ]);
+  });
+
+  it("still back-fills a never-counted match after its start moved back", async () => {
+    const match = await newMatch(
+      OpportunityVolunteerStatusType.ACTIVE,
+      { startedOn: "2026-12-01" },
+      [],
+    );
+    await fastify.db.opportunityVolunteerRepository.manager.transaction(
+      (manager) =>
+        updateMatchSchedule(
+          manager,
+          match.id,
+          {
+            startedOn: "2026-11-24",
+            slots: [
+              { rrule: "FREQ=WEEKLY;BYDAY=TH;", start: "15:00", end: "18:00" },
+            ],
+          },
+          undefined,
+          now,
+        ),
+    );
+
+    await run(now, match);
+    expect((await rowsOf(match)).map(({ date }) => date)).toEqual([
+      "2026-11-26",
+      "2026-12-03",
+      "2026-12-10",
+      "2026-12-17",
     ]);
   });
 

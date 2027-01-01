@@ -208,6 +208,7 @@ export async function updateMatchSchedule(
   const today = berlinDateOf(now);
   const previousStart = match.startedOn;
   const previousEnd = match.endedOn;
+  const previousCountedThrough = match.countedThrough;
   if (previousStart && startedOn && startedOn !== previousStart) {
     const hasCounted = await manager.exists(ActivityLog, {
       where: { opportunityVolunteerId: id, source: ActivityLogSource.SCHEDULE },
@@ -288,8 +289,8 @@ export async function updateMatchSchedule(
   }
   if (
     previousEnd &&
-    match.countedThrough &&
-    match.countedThrough > previousEnd &&
+    previousCountedThrough &&
+    previousCountedThrough > previousEnd &&
     (!endedOn || endedOn > previousEnd)
   ) {
     await countMatchHours(manager, id, {
@@ -297,7 +298,7 @@ export async function updateMatchSchedule(
       now,
       range: {
         from: shiftBerlinDate(previousEnd, 1),
-        until: match.countedThrough,
+        until: previousCountedThrough,
       },
     });
   }

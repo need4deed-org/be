@@ -88,7 +88,7 @@ export async function countScheduledHours(
   }
 
   const candidates = await repository.find({
-    select: { id: true, countedThrough: true, endedOn: true },
+    select: { id: true, status: true, countedThrough: true, endedOn: true },
     where: {
       status: In([
         OpportunityVolunteerStatusType.ACTIVE,
@@ -104,9 +104,11 @@ export async function countScheduledHours(
     order: { id: "ASC" },
   });
   const matches = candidates.filter(
-    ({ countedThrough, endedOn }) =>
-      !countedThrough ||
-      countedThrough < (endedOn && endedOn < yesterday ? endedOn : yesterday),
+    ({ status, countedThrough, endedOn }) =>
+      (status === OpportunityVolunteerStatusType.ACTIVE || endedOn) &&
+      (!countedThrough ||
+        countedThrough <
+          (endedOn && endedOn < yesterday ? endedOn : yesterday)),
   );
   let added = 0;
   for (const { id } of matches) {
