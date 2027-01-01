@@ -661,14 +661,24 @@ describe("match schedule and counted hours", () => {
       const thursday = [
         { rrule: "FREQ=WEEKLY;BYDAY=TH;", start: "10:00", end: "12:00" },
       ];
+      const friday = [
+        { rrule: "FREQ=WEEKLY;BYDAY=FR;", start: "10:00", end: "12:00" },
+      ];
       expect((await schedule(thursday)).statusCode).toBe(200);
       expect((await reload(match.id)).scheduleFrom).toBeNull();
       const { startedOn } = await reload(match.id);
       await countedRow(match.id, startedOn as string);
-      expect((await schedule(thursday)).statusCode).toBe(200);
-      expect((await reload(match.id)).scheduleFrom).toBe(
-        berlinDateOf(new Date()),
+      const dayBefore = berlinDateOf(new Date());
+      expect((await schedule(friday)).statusCode).toBe(200);
+      const dayAfter = berlinDateOf(new Date());
+      expect([dayBefore, dayAfter]).toContain(
+        (await reload(match.id)).scheduleFrom,
       );
+      await fastify.db.opportunityVolunteerRepository.update(match.id, {
+        scheduleFrom: "2026-01-01",
+      });
+      expect((await schedule(friday)).statusCode).toBe(200);
+      expect((await reload(match.id)).scheduleFrom).toBe("2026-01-01");
     });
 
     it("ends early a match with a planned end date", async () => {

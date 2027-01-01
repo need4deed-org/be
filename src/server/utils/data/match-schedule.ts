@@ -12,38 +12,17 @@ import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer
 import OpportunityVolunteerTimeslot from "../../../data/entity/m2m/opportunity-volunteer-timeslot";
 import Timeslot from "../../../data/entity/time/timeslot.entity";
 import { lockParents } from "../../../data/subscribers/opportunity-volunteer.subscriber";
+import { BY_DAY_CODES } from "../../../data/utils/by-day-code";
 import {
-  BY_DAY_CODES,
-  ByDayCode,
-  isByDayCode,
-} from "../../../data/utils/by-day-code";
-import { berlinDateOf } from "../../../services/jobs/berlin-dates";
+  berlinDateOf,
+  shiftBerlinDate,
+} from "../../../services/jobs/berlin-dates";
+import { countMatchHours } from "./count-match-hours";
+import { parseWeeklyRrule } from "./weekly-rrule";
 
 const WALL_CLOCK_DAY = [2024, 0, 1] as const;
 
 const EARLIEST_START = "2020-01-01";
-
-export function parseWeeklyRrule(
-  rrule: string,
-): { days: ByDayCode[]; interval: number } | null {
-  const parts = new Map(
-    rrule
-      .split(";")
-      .filter(Boolean)
-      .map((part) => part.split("=") as [string, string]),
-  );
-  const days = (parts.get("BYDAY") ?? "").split(",");
-  const interval = Number(parts.get("INTERVAL") ?? 1);
-  if (
-    parts.get("FREQ") !== "WEEKLY" ||
-    !days.every(isByDayCode) ||
-    !Number.isInteger(interval) ||
-    interval < 1
-  ) {
-    return null;
-  }
-  return { days, interval };
-}
 
 export function normalizeWeeklyRrule(rrule: string): string {
   const parsed = parseWeeklyRrule(rrule);
@@ -100,13 +79,29 @@ export const startedStatus = (
     ? OpportunityVolunteerStatusType.PAST
     : OpportunityVolunteerStatusType.ACTIVE;
 
-function assertNoOverlap(slots: ApiMatchScheduleSlot[]): void {
-  const unique = new Map(
-    slots.map((slot) => [
-      `${normalizeWeeklyRrule(slot.rrule)} ${slot.start}-${slot.end}`,
-      slot,
-    ]),
+const slotKey = ({ rrule, start, end }: ApiMatchScheduleSlot) =>
+  `${normalizeWeeklyRrule(rrule)} ${start}-${end}`;
+
+async function slotsDiffer(
+  manager: EntityManager,
+  id: number,
+  slots: ApiMatchScheduleSlot[],
+): Promise<boolean> {
+  const current = await manager.find(OpportunityVolunteerTimeslot, {
+    where: { opportunityVolunteerId: id },
+    relations: { timeslot: true },
+  });
+  const before = new Set(
+    current.map(({ timeslot }) => slotKey(dtoMatchScheduleSlot(timeslot))),
   );
+  const after = new Set(slots.map(slotKey));
+  return (
+    before.size !== after.size || [...after].some((key) => !before.has(key))
+  );
+}
+
+function assertNoOverlap(slots: ApiMatchScheduleSlot[]): void {
+  const unique = new Map(slots.map((slot) => [slotKey(slot), slot]));
   const parsed = [...unique.values()].map((slot) => ({
     slot,
     days: parseWeeklyRrule(slot.rrule)?.days ?? [],
@@ -131,6 +126,7 @@ export async function updateMatchSchedule(
   id: number,
   patch: ApiMatchSchedulePatch,
   actorUserId: number | undefined,
+  now: Date = new Date(),
 ): Promise<void> {
   await manager.query(
     "SELECT pg_advisory_xact_lock(hashtext('match-schedule'), $1)",
@@ -185,7 +181,7 @@ export async function updateMatchSchedule(
   if (
     match.status === OpportunityVolunteerStatusType.ACTIVE &&
     patch.startedOn &&
-    patch.startedOn > berlinDateOf(new Date())
+    patch.startedOn > berlinDateOf(now)
   ) {
     throw new BadRequestError(
       "An active match can't start in the future; set it back to matched first.",
@@ -200,24 +196,28 @@ export async function updateMatchSchedule(
     );
   }
 
+  const today = berlinDateOf(now);
+  const yesterday = shiftBerlinDate(today, -1);
+  if (patch.slots) {
+    assertNoOverlap(patch.slots);
+    const hasCounted = await manager.exists(ActivityLog, {
+      where: { opportunityVolunteerId: id, source: ActivityLogSource.SCHEDULE },
+    });
+    if (hasCounted && (await slotsDiffer(manager, id, patch.slots))) {
+      await countMatchHours(manager, id, { yesterday, now });
+      match.scheduleFrom = today;
+    }
+  }
+
+  const previousStart = match.startedOn;
   match.startedOn = startedOn;
   match.endedOn = endedOn;
-  const today = berlinDateOf(new Date());
   if (
     patch.startedOn &&
     patch.startedOn <= today &&
     match.status === OpportunityVolunteerStatusType.MATCHED
   ) {
     match.status = startedStatus(endedOn, today);
-  }
-  if (patch.slots) {
-    assertNoOverlap(patch.slots);
-    const hasCounted = await manager.exists(ActivityLog, {
-      where: { opportunityVolunteerId: id, source: ActivityLogSource.SCHEDULE },
-    });
-    if (hasCounted) {
-      match.scheduleFrom = today;
-    }
   }
   await manager.save(match, { data: { actorUserId } });
 
@@ -260,6 +260,20 @@ export async function updateMatchSchedule(
         }),
       )
       .execute();
+  }
+
+  if (
+    match.scheduleFrom &&
+    previousStart &&
+    startedOn &&
+    startedOn < previousStart
+  ) {
+    await countMatchHours(manager, id, {
+      yesterday,
+      now,
+      from: startedOn,
+      until: shiftBerlinDate(previousStart, -1),
+    });
   }
 }
 

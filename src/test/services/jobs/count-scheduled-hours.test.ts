@@ -262,6 +262,21 @@ describe("countScheduledHours", () => {
       counted("2026-12-28", 2, true),
     ]);
   });
+  it("skips the whole first fill of a paused volunteer", async () => {
+    const match = await newMatch(
+      OpportunityVolunteerStatusType.ACTIVE,
+      { startedOn: "2026-12-07" },
+      [["FREQ=WEEKLY;BYDAY=MO;", "10:00", "12:00"]],
+      VolunteerStateEngagementType.TEMP_UNAVAILABLE,
+    );
+
+    await run(now, match);
+    expect(await rowsOf(match)).toEqual([
+      counted("2026-12-07", 2, true),
+      counted("2026-12-14", 2, true),
+      counted("2026-12-21", 2, true),
+    ]);
+  });
 
   it("fills days that come back into range or lose their manual entry, and keeps skips", async () => {
     const match = await newMatch(
@@ -301,29 +316,35 @@ describe("countScheduledHours", () => {
     ]);
   });
 
-  it("applies a changed schedule from the day it changed", async () => {
+  it("applies a changed schedule from the day it changed, after counting the old one", async () => {
     const match = await newMatch(
       OpportunityVolunteerStatusType.ACTIVE,
       { startedOn: "2026-12-01" },
       [["FREQ=WEEKLY;BYDAY=TH;", "15:00", "18:00"]],
     );
-    await run(new Date("2026-12-18T05:00:00Z"), match);
-    await fastify.db.opportunityVolunteerRepository.manager.transaction(
-      (manager) =>
+    await run(new Date("2026-12-17T05:00:00Z"), match);
+    const friday = [
+      { rrule: "FREQ=WEEKLY;BYDAY=FR;", start: "10:00", end: "11:00" },
+    ];
+    const reschedule = (at: string) =>
+      fastify.db.opportunityVolunteerRepository.manager.transaction((manager) =>
         updateMatchSchedule(
           manager,
           match.id,
-          {
-            slots: [
-              { rrule: "FREQ=WEEKLY;BYDAY=FR;", start: "10:00", end: "11:00" },
-            ],
-          },
+          { slots: friday },
           undefined,
+          new Date(at),
         ),
-    );
-    await fastify.db.opportunityVolunteerRepository.update(match.id, {
-      scheduleFrom: "2026-12-20",
-    });
+      );
+    await reschedule("2026-12-20T10:00:00Z");
+    await reschedule("2026-12-23T10:00:00Z");
+    expect(
+      (
+        await fastify.db.opportunityVolunteerRepository.findOneByOrFail({
+          id: match.id,
+        })
+      ).scheduleFrom,
+    ).toBe("2026-12-20");
 
     await run(new Date("2026-12-29T05:00:00Z"), match);
     expect(await rowsOf(match)).toEqual([
@@ -331,6 +352,34 @@ describe("countScheduledHours", () => {
       counted("2026-12-10", 3),
       counted("2026-12-17", 3),
       counted("2026-12-25", 1),
+    ]);
+  });
+
+  it("counts the days gained by moving the start back before a schedule change", async () => {
+    const match = await newMatch(
+      OpportunityVolunteerStatusType.ACTIVE,
+      { startedOn: "2026-12-10" },
+      [["FREQ=WEEKLY;BYDAY=TH;", "15:00", "18:00"]],
+    );
+    await run(now, match);
+    await fastify.db.opportunityVolunteerRepository.update(match.id, {
+      scheduleFrom: "2026-12-15",
+    });
+    await fastify.db.opportunityVolunteerRepository.manager.transaction(
+      (manager) =>
+        updateMatchSchedule(
+          manager,
+          match.id,
+          { startedOn: "2026-12-01" },
+          undefined,
+          now,
+        ),
+    );
+
+    expect(await rowsOf(match)).toEqual([
+      counted("2026-12-03", 3),
+      counted("2026-12-10", 3),
+      counted("2026-12-17", 3),
     ]);
   });
 
