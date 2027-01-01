@@ -97,21 +97,12 @@ export async function countMatchHours(
   if (!missing.length) {
     return 0;
   }
-  const [{ last }]: { last: BerlinDate | null }[] = await manager.query(
-    `SELECT to_char(max("date"), 'YYYY-MM-DD') AS "last"
-       FROM "public"."activity_log"
-      WHERE "opportunity_volunteer_id" = $1 AND "source" = 'schedule'`,
-    [id],
-  );
-
-  const pausedAfter = (await isPaused(manager, match.volunteerId))
-    ? (last ?? shiftBerlinDate(from, -1))
-    : null;
+  const skippedAt = (await isPaused(manager, match.volunteerId)) ? now : null;
   const inserted: unknown[] = await manager.query(
     `INSERT INTO "public"."activity_log"
             ("opportunity_volunteer_id", "date", "hours", "source", "skipped_at")
      SELECT $1, t."date", t."hours", 'schedule',
-            CASE WHEN t."date" > $4::date THEN $5::timestamptz END
+            $4::timestamptz
        FROM unnest($2::date[], $3::numeric[]) AS t("date", "hours")
      ON CONFLICT DO NOTHING
      RETURNING "id"`,
@@ -119,8 +110,7 @@ export async function countMatchHours(
       id,
       missing.map(([date]) => date),
       missing.map(([, hours]) => hours),
-      pausedAfter,
-      now,
+      skippedAt,
     ],
   );
   return inserted.length;

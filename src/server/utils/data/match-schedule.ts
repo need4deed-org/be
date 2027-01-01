@@ -16,6 +16,7 @@ import { BY_DAY_CODES } from "../../../data/utils/by-day-code";
 import {
   berlinDateOf,
   shiftBerlinDate,
+  weeksBetween,
 } from "../../../services/jobs/berlin-dates";
 import { countMatchHours } from "./count-match-hours";
 import { parseWeeklyRrule } from "./weekly-rrule";
@@ -98,6 +99,29 @@ async function slotsDiffer(
   return (
     before.size !== after.size || [...after].some((key) => !before.has(key))
   );
+}
+
+async function assertWholeIntervals(
+  manager: EntityManager,
+  id: number,
+  from: BerlinDate,
+  to: BerlinDate,
+): Promise<void> {
+  const links = await manager.find(OpportunityVolunteerTimeslot, {
+    where: { opportunityVolunteerId: id },
+    relations: { timeslot: true },
+  });
+  const weeks = Math.abs(weeksBetween(from, to));
+  const interval = links
+    .map(
+      ({ timeslot }) => parseWeeklyRrule(timeslot.rrule ?? "")?.interval ?? 1,
+    )
+    .find((n) => weeks % n !== 0);
+  if (interval) {
+    throw new BadRequestError(
+      `This schedule repeats every ${interval} weeks; move the start date by whole ${interval}-week steps so the counted weeks stay the same.`,
+    );
+  }
 }
 
 function assertNoOverlap(slots: ApiMatchScheduleSlot[]): void {
@@ -198,18 +222,22 @@ export async function updateMatchSchedule(
 
   const today = berlinDateOf(now);
   const yesterday = shiftBerlinDate(today, -1);
+  const previousStart = match.startedOn;
+  const hadScheduleFrom = Boolean(match.scheduleFrom);
+  const hasCounted = await manager.exists(ActivityLog, {
+    where: { opportunityVolunteerId: id, source: ActivityLogSource.SCHEDULE },
+  });
+  if (hasCounted && previousStart && startedOn && startedOn !== previousStart) {
+    await assertWholeIntervals(manager, id, previousStart, startedOn);
+  }
   if (patch.slots) {
     assertNoOverlap(patch.slots);
-    const hasCounted = await manager.exists(ActivityLog, {
-      where: { opportunityVolunteerId: id, source: ActivityLogSource.SCHEDULE },
-    });
     if (hasCounted && (await slotsDiffer(manager, id, patch.slots))) {
       await countMatchHours(manager, id, { yesterday, now });
       match.scheduleFrom = today;
     }
   }
 
-  const previousStart = match.startedOn;
   match.startedOn = startedOn;
   match.endedOn = endedOn;
   if (
@@ -220,6 +248,21 @@ export async function updateMatchSchedule(
     match.status = startedStatus(endedOn, today);
   }
   await manager.save(match, { data: { actorUserId } });
+
+  if (
+    !hadScheduleFrom &&
+    match.scheduleFrom &&
+    previousStart &&
+    startedOn &&
+    startedOn < previousStart
+  ) {
+    await countMatchHours(manager, id, {
+      yesterday,
+      now,
+      from: startedOn,
+      until: shiftBerlinDate(previousStart, -1),
+    });
+  }
 
   if (patch.slots) {
     const timeslots: Timeslot[] = [];
@@ -260,20 +303,6 @@ export async function updateMatchSchedule(
         }),
       )
       .execute();
-  }
-
-  if (
-    match.scheduleFrom &&
-    previousStart &&
-    startedOn &&
-    startedOn < previousStart
-  ) {
-    await countMatchHours(manager, id, {
-      yesterday,
-      now,
-      from: startedOn,
-      until: shiftBerlinDate(previousStart, -1),
-    });
   }
 }
 

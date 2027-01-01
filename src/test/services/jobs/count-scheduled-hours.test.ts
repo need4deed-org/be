@@ -355,22 +355,24 @@ describe("countScheduledHours", () => {
     ]);
   });
 
-  it("counts the days gained by moving the start back before a schedule change", async () => {
+  it("counts the days gained by moving the start back with the slots they had", async () => {
     const match = await newMatch(
       OpportunityVolunteerStatusType.ACTIVE,
       { startedOn: "2026-12-10" },
       [["FREQ=WEEKLY;BYDAY=TH;", "15:00", "18:00"]],
     );
     await run(now, match);
-    await fastify.db.opportunityVolunteerRepository.update(match.id, {
-      scheduleFrom: "2026-12-15",
-    });
     await fastify.db.opportunityVolunteerRepository.manager.transaction(
       (manager) =>
         updateMatchSchedule(
           manager,
           match.id,
-          { startedOn: "2026-12-01" },
+          {
+            startedOn: "2026-12-01",
+            slots: [
+              { rrule: "FREQ=WEEKLY;BYDAY=FR;", start: "10:00", end: "11:00" },
+            ],
+          },
           undefined,
           now,
         ),
@@ -380,6 +382,28 @@ describe("countScheduledHours", () => {
       counted("2026-12-03", 3),
       counted("2026-12-10", 3),
       counted("2026-12-17", 3),
+    ]);
+  });
+
+  it("only lets the start of a biweekly schedule move by whole intervals", async () => {
+    const match = await newMatch(
+      OpportunityVolunteerStatusType.ACTIVE,
+      { startedOn: "2026-11-30" },
+      [["FREQ=WEEKLY;INTERVAL=2;BYDAY=MO;", "10:00", "11:00"]],
+    );
+    await run(now, match);
+    const move = (startedOn: string) =>
+      fastify.db.opportunityVolunteerRepository.manager.transaction((manager) =>
+        updateMatchSchedule(manager, match.id, { startedOn }, undefined, now),
+      );
+
+    await expect(move("2026-11-23")).rejects.toThrow(/2-week steps/);
+    await move("2026-11-16");
+    await run(now, match);
+    expect((await rowsOf(match)).map(({ date }) => date)).toEqual([
+      "2026-11-16",
+      "2026-11-30",
+      "2026-12-14",
     ]);
   });
 
