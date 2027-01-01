@@ -379,13 +379,18 @@ async function stampLifecycleDates(
   if (link.status === OpportunityVolunteerStatusType.PENDING) {
     link.matchedAt = null;
   }
+  const neverStarted =
+    link.status === OpportunityVolunteerStatusType.PAST &&
+    startedOn &&
+    startedOn > berlinDateOf(now);
   if (
-    NOT_STARTED_STATUSES.includes(link.status) &&
+    (neverStarted || NOT_STARTED_STATUSES.includes(link.status)) &&
     isSet("startedOn") &&
     !(await hasCountedHours(manager, before?.id))
   ) {
     link.startedOn = null;
     link.endedOn = null;
+    link.scheduleFrom = null;
   }
 }
 

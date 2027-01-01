@@ -217,6 +217,7 @@ async function countMatch(
       volunteerId: true,
       startedOn: true,
       endedOn: true,
+      scheduleFrom: true,
     },
     where: { id },
     relations: { timeslots: { timeslot: true } },
@@ -227,25 +228,15 @@ async function countMatch(
   if (!startedOn || !(isOpen || isEnded)) {
     return 0;
   }
+  const anchor = match.scheduleFrom ?? startedOn;
+  const from = anchor > startedOn ? anchor : startedOn;
   const until = endedOn && endedOn < yesterday ? endedOn : yesterday;
-  const [{ first, last }]: {
-    first: BerlinDate | null;
-    last: BerlinDate | null;
-  }[] = await manager.query(
-    `SELECT to_char(min("date"), 'YYYY-MM-DD') AS "first",
-              to_char(max("date"), 'YYYY-MM-DD') AS "last"
-         FROM "public"."activity_log"
-        WHERE "opportunity_volunteer_id" = $1 AND "source" = 'schedule'`,
-    [id],
-  );
-  const isNew = (date: BerlinDate) =>
-    !first || !last || date < first || date > last;
   const slots = (match.timeslots ?? []).flatMap(({ timeslot }) =>
     weeklySlot(timeslot),
   );
   const rows: [BerlinDate, number][] = [];
-  for (let date = startedOn; date <= until; date = shiftBerlinDate(date, 1)) {
-    const hours = isNew(date) ? hoursOn(slots, startedOn, date) : 0;
+  for (let date = from; date <= until; date = shiftBerlinDate(date, 1)) {
+    const hours = hoursOn(slots, anchor, date);
     if (hours > 0) {
       rows.push([date, hours]);
     }
@@ -254,18 +245,23 @@ async function countMatch(
     return 0;
   }
 
-  const manual: { date: BerlinDate }[] = await manager.query(
+  const existing: { date: BerlinDate }[] = await manager.query(
     `SELECT to_char("date", 'YYYY-MM-DD') AS "date"
-       FROM "public"."activity_log"
-      WHERE "opportunity_volunteer_id" = $1 AND "source" = 'manual'
-        AND "date" BETWEEN $2 AND $3`,
-    [id, startedOn, until],
+         FROM "public"."activity_log"
+        WHERE "opportunity_volunteer_id" = $1 AND "date" BETWEEN $2 AND $3`,
+    [id, from, until],
   );
-  const taken = new Set(manual.map(({ date }) => date));
+  const taken = new Set(existing.map(({ date }) => date));
   const missing = rows.filter(([date]) => !taken.has(date));
   if (!missing.length) {
     return 0;
   }
+  const [{ last }]: { last: BerlinDate | null }[] = await manager.query(
+    `SELECT to_char(max("date"), 'YYYY-MM-DD') AS "last"
+       FROM "public"."activity_log"
+      WHERE "opportunity_volunteer_id" = $1 AND "source" = 'schedule'`,
+    [id],
+  );
 
   const pausedAfter = (await isPaused(manager, match.volunteerId))
     ? (last ?? shiftBerlinDate(yesterday, -1))

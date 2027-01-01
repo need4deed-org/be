@@ -263,60 +263,74 @@ describe("countScheduledHours", () => {
     ]);
   });
 
-  it("counts again days cut out of the middle once the dates allow them", async () => {
+  it("fills days that come back into range or lose their manual entry, and keeps skips", async () => {
     const match = await newMatch(
       OpportunityVolunteerStatusType.ACTIVE,
       { startedOn: "2026-12-01" },
       [["FREQ=WEEKLY;BYDAY=TH;", "15:00", "18:00"]],
     );
-    await run();
+    const manual = await fastify.db.activityLogRepository.save(
+      new ActivityLog({
+        opportunityVolunteerId: match.id,
+        date: "2026-12-03" as unknown as Date,
+        hours: 2,
+        source: ActivityLogSource.MANUAL,
+      }),
+    );
+    await run(now, match);
+    await fastify.db.activityLogRepository.update(
+      {
+        opportunityVolunteerId: match.id,
+        date: "2026-12-17" as unknown as Date,
+      },
+      { skippedAt: now },
+    );
     const reschedule = (endedOn: string | null) =>
       fastify.db.opportunityVolunteerRepository.manager.transaction((manager) =>
         updateMatchSchedule(manager, match.id, { endedOn }, undefined),
       );
     await reschedule("2026-12-05");
     await reschedule(null);
+    await fastify.db.activityLogRepository.delete({ id: manual.id });
 
-    expect(await run()).toBe(2);
+    expect(await run(now, match)).toBe(2);
     expect(await rowsOf(match)).toEqual([
       counted("2026-12-03", 3),
       counted("2026-12-10", 3),
-      counted("2026-12-17", 3),
+      counted("2026-12-17", 3, true),
     ]);
   });
 
-  it("applies a changed schedule only after the last counted day", async () => {
+  it("applies a changed schedule from the day it changed", async () => {
     const match = await newMatch(
       OpportunityVolunteerStatusType.ACTIVE,
       { startedOn: "2026-12-01" },
       [["FREQ=WEEKLY;BYDAY=TH;", "15:00", "18:00"]],
     );
-    await run(new Date("2026-12-18T05:00:00Z"));
-    const manager = fastify.db.opportunityVolunteerRepository.manager;
-    await manager.delete(OpportunityVolunteerTimeslot, {
-      opportunityVolunteerId: match.id,
+    await run(new Date("2026-12-18T05:00:00Z"), match);
+    await fastify.db.opportunityVolunteerRepository.manager.transaction(
+      (manager) =>
+        updateMatchSchedule(
+          manager,
+          match.id,
+          {
+            slots: [
+              { rrule: "FREQ=WEEKLY;BYDAY=FR;", start: "10:00", end: "11:00" },
+            ],
+          },
+          undefined,
+        ),
+    );
+    await fastify.db.opportunityVolunteerRepository.update(match.id, {
+      scheduleFrom: "2026-12-20",
     });
-    const monday = await manager.save(
-      new Timeslot({
-        rrule: "FREQ=WEEKLY;BYDAY=MO;",
-        start: wallClockToDate("10:00"),
-        end: wallClockToDate("11:00"),
-      }),
-    );
-    timeslots.push(monday);
-    await manager.save(
-      new OpportunityVolunteerTimeslot({
-        opportunityVolunteerId: match.id,
-        timeslotId: monday.id,
-      }),
-    );
 
-    await run();
+    await run(new Date("2026-12-29T05:00:00Z"), match);
     expect(await rowsOf(match)).toEqual([
       counted("2026-12-03", 3),
       counted("2026-12-10", 3),
       counted("2026-12-17", 3),
-      counted("2026-12-21", 1),
+      counted("2026-12-25", 1),
     ]);
   });
 
@@ -334,6 +348,27 @@ describe("countScheduledHours", () => {
     expect(await run()).toBe(0);
     expect(await rowsOf(match)).toEqual([]);
   });
+  it("clears the dates of a match ended before it started", async () => {
+    const match = await newMatch(
+      OpportunityVolunteerStatusType.MATCHED,
+      { startedOn: "2099-01-10", endedOn: "2099-03-01" },
+      [["FREQ=WEEKLY;BYDAY=TH;", "15:00", "18:00"]],
+    );
+    const row = await fastify.db.opportunityVolunteerRepository.findOneByOrFail(
+      {
+        id: match.id,
+      },
+    );
+    row.status = OpportunityVolunteerStatusType.PAST;
+    await fastify.db.opportunityVolunteerRepository.save(row);
+
+    expect(
+      await fastify.db.opportunityVolunteerRepository.findOneByOrFail({
+        id: match.id,
+      }),
+    ).toMatchObject({ startedOn: null, endedOn: null });
+  });
+
   it("ends an active match once its end date arrives", async () => {
     const match = await newMatch(
       OpportunityVolunteerStatusType.ACTIVE,

@@ -23,6 +23,7 @@ import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
 import { hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
+import { berlinDateOf } from "../../../services/jobs/berlin-dates";
 import { randomNumericSuffix } from "../../random";
 import { firstSeeded } from "../../seeded";
 
@@ -611,7 +612,7 @@ describe("match schedule and counted hours", () => {
       );
     });
 
-    it("drops skipped days that fall outside the new dates", async () => {
+    it("keeps skipped days skipped when the dates move", async () => {
       const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
       await call(
         "PATCH",
@@ -629,11 +630,45 @@ describe("match schedule and counted hours", () => {
         "coordinator",
         { startedOn: "2026-11-10" },
       );
-      expect(
-        await fastify.db.activityLogRepository.findOneBy({
-          id: skippedDay.id,
-        }),
-      ).toBeNull();
+      const row = await fastify.db.activityLogRepository.findOneBy({
+        id: skippedDay.id,
+      });
+      expect(row?.skippedAt).toBeInstanceOf(Date);
+      const restore = await call(
+        "PATCH",
+        `/activity-log/${skippedDay.id}`,
+        "coordinator",
+        { skipped: false },
+      );
+      expect(restore.statusCode).toBe(409);
+    });
+
+    it("rejects overlapping slots and marks when a changed schedule applies from", async () => {
+      const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
+      const schedule = (slots: object[]) =>
+        call(
+          "PATCH",
+          `/opportunity-volunteer/${match.id}/schedule`,
+          "coordinator",
+          { slots },
+        );
+      const overlap = await schedule([
+        { rrule: "FREQ=WEEKLY;BYDAY=TH;", start: "10:00", end: "12:00" },
+        { rrule: "FREQ=WEEKLY;BYDAY=MO,TH;", start: "11:00", end: "13:00" },
+      ]);
+      expect(overlap.statusCode).toBe(400);
+
+      const thursday = [
+        { rrule: "FREQ=WEEKLY;BYDAY=TH;", start: "10:00", end: "12:00" },
+      ];
+      expect((await schedule(thursday)).statusCode).toBe(200);
+      expect((await reload(match.id)).scheduleFrom).toBeNull();
+      const { startedOn } = await reload(match.id);
+      await countedRow(match.id, startedOn as string);
+      expect((await schedule(thursday)).statusCode).toBe(200);
+      expect((await reload(match.id)).scheduleFrom).toBe(
+        berlinDateOf(new Date()),
+      );
     });
 
     it("ends early a match with a planned end date", async () => {

@@ -100,6 +100,32 @@ export const startedStatus = (
     ? OpportunityVolunteerStatusType.PAST
     : OpportunityVolunteerStatusType.ACTIVE;
 
+function assertNoOverlap(slots: ApiMatchScheduleSlot[]): void {
+  const unique = new Map(
+    slots.map((slot) => [
+      `${normalizeWeeklyRrule(slot.rrule)} ${slot.start}-${slot.end}`,
+      slot,
+    ]),
+  );
+  const parsed = [...unique.values()].map((slot) => ({
+    slot,
+    days: parseWeeklyRrule(slot.rrule)?.days ?? [],
+  }));
+  for (const [i, a] of parsed.entries()) {
+    for (const b of parsed.slice(i + 1)) {
+      if (
+        a.days.some((day) => b.days.includes(day)) &&
+        a.slot.start < b.slot.end &&
+        b.slot.start < a.slot.end
+      ) {
+        throw new BadRequestError(
+          `Slots overlap: ${a.slot.start}-${a.slot.end} and ${b.slot.start}-${b.slot.end}`,
+        );
+      }
+    }
+  }
+}
+
 export async function updateMatchSchedule(
   manager: EntityManager,
   id: number,
@@ -184,6 +210,15 @@ export async function updateMatchSchedule(
   ) {
     match.status = startedStatus(endedOn, today);
   }
+  if (patch.slots) {
+    assertNoOverlap(patch.slots);
+    const hasCounted = await manager.exists(ActivityLog, {
+      where: { opportunityVolunteerId: id, source: ActivityLogSource.SCHEDULE },
+    });
+    if (hasCounted) {
+      match.scheduleFrom = today;
+    }
+  }
   await manager.save(match, { data: { actorUserId } });
 
   if (patch.slots) {
@@ -215,6 +250,7 @@ export async function updateMatchSchedule(
       .from(ActivityLog)
       .where("opportunity_volunteer_id = :id", { id })
       .andWhere("source = :source", { source: ActivityLogSource.SCHEDULE })
+      .andWhere("skipped_at IS NULL")
       .andWhere(
         new Brackets((qb) => {
           qb.where("date < :startedOn", { startedOn: match.startedOn });
