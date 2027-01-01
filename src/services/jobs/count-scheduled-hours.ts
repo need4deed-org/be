@@ -5,33 +5,16 @@ import {
   OpportunityType,
   OpportunityVolunteerStatusType,
 } from "need4deed-sdk";
-import {
-  EntityManager,
-  In,
-  IsNull,
-  LessThanOrEqual,
-  MoreThanOrEqual,
-  Not,
-  Raw,
-} from "typeorm";
+import { EntityManager, In, IsNull, LessThanOrEqual, Not, Raw } from "typeorm";
 import ActivityLog from "../../data/entity/m2m/activity-log.entity";
 import OpportunityVolunteer from "../../data/entity/m2m/opportunity-volunteer";
 import { lockParents } from "../../data/subscribers/opportunity-volunteer.subscriber";
 import { countMatchHours } from "../../server/utils/data/count-match-hours";
 import { startedStatus } from "../../server/utils/data/match-schedule";
-import {
-  berlinDateOf,
-  berlinDayBoundaries,
-  shiftBerlinDate,
-} from "./berlin-dates";
+import { berlinDateOf, shiftBerlinDate } from "./berlin-dates";
 import { reportCronFailure } from "./report-cron-failure";
 
-const startOfBerlinDay = (date: string) =>
-  berlinDayBoundaries(new Date(`${date}T00:00:00`)).startOfDay;
-
 const JOB = "countScheduledHours";
-
-const RECENT_DAYS = 35;
 
 export async function countScheduledHours(
   fastify: FastifyInstance,
@@ -101,32 +84,27 @@ export async function countScheduledHours(
     }
   }
 
-  const counted = {
-    startedOn: Not(IsNull()),
-    id: Raw(
-      (alias) =>
-        `EXISTS (SELECT 1 FROM "public"."opportunity_volunteer_timeslot" "link" WHERE "link"."opportunity_volunteer_id" = ${alias})`,
-    ),
-    ...scope,
-  };
-  const recently = shiftBerlinDate(today, -RECENT_DAYS);
-  const matches = await repository.find({
-    select: { id: true },
-    where: [
-      { ...counted, status: OpportunityVolunteerStatusType.ACTIVE },
-      {
-        ...counted,
-        status: OpportunityVolunteerStatusType.PAST,
-        endedOn: MoreThanOrEqual(recently),
-      },
-      {
-        ...counted,
-        status: OpportunityVolunteerStatusType.PAST,
-        updatedAt: MoreThanOrEqual(startOfBerlinDay(recently)),
-      },
-    ],
+  const candidates = await repository.find({
+    select: { id: true, countedThrough: true, endedOn: true },
+    where: {
+      status: In([
+        OpportunityVolunteerStatusType.ACTIVE,
+        OpportunityVolunteerStatusType.PAST,
+      ]),
+      startedOn: Not(IsNull()),
+      id: Raw(
+        (alias) =>
+          `EXISTS (SELECT 1 FROM "public"."opportunity_volunteer_timeslot" "link" WHERE "link"."opportunity_volunteer_id" = ${alias})`,
+      ),
+      ...scope,
+    },
     order: { id: "ASC" },
   });
+  const matches = candidates.filter(
+    ({ countedThrough, endedOn }) =>
+      !countedThrough ||
+      countedThrough < (endedOn && endedOn < yesterday ? endedOn : yesterday),
+  );
   let added = 0;
   for (const { id } of matches) {
     try {

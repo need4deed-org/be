@@ -4,6 +4,7 @@ import {
   VolunteerStateEngagementType,
 } from "need4deed-sdk";
 import { EntityManager } from "typeorm";
+import ActivityLog from "../../../data/entity/m2m/activity-log.entity";
 import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer";
 import Timeslot from "../../../data/entity/time/timeslot.entity";
 import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
@@ -27,29 +28,13 @@ type WeeklySlot = { isoDays: number[]; interval: number; hours: number };
 const latest = (date: BerlinDate, other?: BerlinDate | null) =>
   other && other > date ? other : date;
 
-const earliest = (
-  date: BerlinDate,
-  ...others: (BerlinDate | null | undefined)[]
-) =>
-  others.reduce<BerlinDate>(
-    (min, other) => (other && other < min ? other : min),
-    date,
-  );
+const earliest = (date: BerlinDate, other: BerlinDate | null) =>
+  other && other < date ? other : date;
 
 export async function countMatchHours(
   manager: EntityManager,
   id: number,
-  {
-    yesterday,
-    now,
-    from: rangeFrom,
-    until: rangeUntil,
-  }: {
-    yesterday: BerlinDate;
-    now: Date;
-    from?: BerlinDate;
-    until?: BerlinDate;
-  },
+  { yesterday, now }: { yesterday: BerlinDate; now: Date },
 ): Promise<number> {
   await lockMatch(manager, id);
   const match = await manager.findOneOrFail(OpportunityVolunteer, {
@@ -59,19 +44,30 @@ export async function countMatchHours(
       volunteerId: true,
       startedOn: true,
       endedOn: true,
-      scheduleFrom: true,
+      countedThrough: true,
     },
     where: { id },
     relations: { timeslots: { timeslot: true } },
   });
-  const { startedOn, endedOn, status } = match;
+  const { startedOn, endedOn, status, countedThrough } = match;
   const isOpen = status === OpportunityVolunteerStatusType.ACTIVE;
   const isEnded = status === OpportunityVolunteerStatusType.PAST && endedOn;
   if (!startedOn || !(isOpen || isEnded)) {
     return 0;
   }
-  const from = latest(startedOn, rangeFrom ?? match.scheduleFrom);
-  const until = earliest(yesterday, endedOn, rangeUntil);
+  const until = earliest(yesterday, endedOn);
+  const firstDay = countedThrough
+    ? shiftBerlinDate(countedThrough, 1)
+    : (await manager.exists(ActivityLog, {
+          where: { opportunityVolunteerId: id },
+        }))
+      ? yesterday
+      : startedOn;
+  const from = latest(startedOn, firstDay);
+  if (from > until) {
+    return 0;
+  }
+
   const slots = (match.timeslots ?? []).flatMap(({ timeslot }) =>
     weeklySlot(timeslot),
   );
@@ -82,36 +78,36 @@ export async function countMatchHours(
       rows.push([date, hours]);
     }
   }
-  if (!rows.length) {
-    return 0;
-  }
-
   const existing: { date: BerlinDate }[] = await manager.query(
     `SELECT to_char("date", 'YYYY-MM-DD') AS "date"
-         FROM "public"."activity_log"
-        WHERE "opportunity_volunteer_id" = $1 AND "date" BETWEEN $2 AND $3`,
+       FROM "public"."activity_log"
+      WHERE "opportunity_volunteer_id" = $1 AND "date" BETWEEN $2 AND $3`,
     [id, from, until],
   );
   const taken = new Set(existing.map(({ date }) => date));
   const missing = rows.filter(([date]) => !taken.has(date));
-  if (!missing.length) {
-    return 0;
+
+  let inserted: unknown[] = [];
+  if (missing.length) {
+    const skippedAt = (await isPaused(manager, match.volunteerId)) ? now : null;
+    inserted = await manager.query(
+      `INSERT INTO "public"."activity_log"
+              ("opportunity_volunteer_id", "date", "hours", "source", "skipped_at")
+       SELECT $1, t."date", t."hours", 'schedule', $4::timestamptz
+         FROM unnest($2::date[], $3::numeric[]) AS t("date", "hours")
+       ON CONFLICT DO NOTHING
+       RETURNING "id"`,
+      [
+        id,
+        missing.map(([date]) => date),
+        missing.map(([, hours]) => hours),
+        skippedAt,
+      ],
+    );
   }
-  const skippedAt = (await isPaused(manager, match.volunteerId)) ? now : null;
-  const inserted: unknown[] = await manager.query(
-    `INSERT INTO "public"."activity_log"
-            ("opportunity_volunteer_id", "date", "hours", "source", "skipped_at")
-     SELECT $1, t."date", t."hours", 'schedule',
-            $4::timestamptz
-       FROM unnest($2::date[], $3::numeric[]) AS t("date", "hours")
-     ON CONFLICT DO NOTHING
-     RETURNING "id"`,
-    [
-      id,
-      missing.map(([date]) => date),
-      missing.map(([, hours]) => hours),
-      skippedAt,
-    ],
+  await manager.query(
+    `UPDATE "public"."opportunity_volunteer" SET "counted_through" = $2 WHERE "id" = $1`,
+    [id, until],
   );
   return inserted.length;
 }

@@ -23,7 +23,6 @@ import Volunteer from "../../../data/entity/volunteer/volunteer.entity";
 import { DealType } from "../../../data/types";
 import { hashPassword } from "../../../data/utils";
 import { createServer } from "../../../server";
-import { berlinDateOf } from "../../../services/jobs/berlin-dates";
 import { randomNumericSuffix } from "../../random";
 import { firstSeeded } from "../../seeded";
 
@@ -643,7 +642,7 @@ describe("match schedule and counted hours", () => {
       expect(restore.statusCode).toBe(409);
     });
 
-    it("rejects overlapping slots and marks when a changed schedule applies from", async () => {
+    it("rejects overlapping slots but allows back-to-back ones", async () => {
       const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
       const schedule = (slots: object[]) =>
         call(
@@ -660,27 +659,9 @@ describe("match schedule and counted hours", () => {
 
       const thursday = [
         { rrule: "FREQ=WEEKLY;BYDAY=TH;", start: "10:00", end: "12:00" },
-      ];
-      const friday = [
-        { rrule: "FREQ=WEEKLY;BYDAY=FR;", start: "10:00", end: "12:00" },
+        { rrule: "FREQ=WEEKLY;BYDAY=TH;", start: "12:00", end: "13:00" },
       ];
       expect((await schedule(thursday)).statusCode).toBe(200);
-      expect((await reload(match.id)).scheduleFrom).toBeNull();
-      await fastify.db.opportunityVolunteerRepository.update(match.id, {
-        startedOn: "2026-12-01",
-      });
-      await countedRow(match.id, "2026-12-03");
-      const dayBefore = berlinDateOf(new Date());
-      expect((await schedule(friday)).statusCode).toBe(200);
-      const dayAfter = berlinDateOf(new Date());
-      expect([dayBefore, dayAfter]).toContain(
-        (await reload(match.id)).scheduleFrom,
-      );
-      await fastify.db.opportunityVolunteerRepository.update(match.id, {
-        scheduleFrom: "2026-01-01",
-      });
-      expect((await schedule(friday)).statusCode).toBe(200);
-      expect((await reload(match.id)).scheduleFrom).toBe("2026-01-01");
     });
 
     it("ends early a match with a planned end date", async () => {

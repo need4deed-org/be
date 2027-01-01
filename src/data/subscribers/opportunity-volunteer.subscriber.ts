@@ -390,7 +390,7 @@ async function stampLifecycleDates(
   ) {
     link.startedOn = null;
     link.endedOn = null;
-    link.scheduleFrom = null;
+    link.countedThrough = null;
   }
 }
 
