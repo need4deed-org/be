@@ -12,6 +12,7 @@ import { lockParents } from "../../data/subscribers/opportunity-volunteer.subscr
 import {
   countMatchHours,
   isPaused,
+  setCountedThrough,
 } from "../../server/utils/data/count-match-hours";
 import { startedStatus } from "../../server/utils/data/match-schedule";
 import { berlinDateOf, shiftBerlinDate } from "./berlin-dates";
@@ -135,8 +136,12 @@ export async function countScheduledHours(
 const scheduleRowsOf = (alias: string) =>
   `SELECT 1 FROM "public"."activity_log" "row" WHERE "row"."opportunity_volunteer_id" = ${alias} AND "row"."source" = 'schedule'`;
 
-const activate = (manager: EntityManager, id: number, today: BerlinDate) =>
-  transition(manager, id, async (match) => {
+const activate = async (
+  manager: EntityManager,
+  id: number,
+  today: BerlinDate,
+) => {
+  const status = await transition(manager, id, async (match) => {
     if (
       (await isPaused(manager, match.volunteerId)) ||
       match.status !== OpportunityVolunteerStatusType.MATCHED ||
@@ -153,14 +158,21 @@ const activate = (manager: EntityManager, id: number, today: BerlinDate) =>
     }
     return startedStatus(match.endedOn, today);
   });
+  if (status === OpportunityVolunteerStatusType.ACTIVE) {
+    await setCountedThrough(manager, id, shiftBerlinDate(today, -1));
+  }
+  return Boolean(status);
+};
 
-const end = (manager: EntityManager, id: number, today: BerlinDate) =>
-  transition(manager, id, async (match) =>
-    match.status === OpportunityVolunteerStatusType.ACTIVE &&
-    match.endedOn &&
-    match.endedOn <= today
-      ? OpportunityVolunteerStatusType.PAST
-      : null,
+const end = async (manager: EntityManager, id: number, today: BerlinDate) =>
+  Boolean(
+    await transition(manager, id, async (match) =>
+      match.status === OpportunityVolunteerStatusType.ACTIVE &&
+      match.endedOn &&
+      match.endedOn <= today
+        ? OpportunityVolunteerStatusType.PAST
+        : null,
+    ),
   );
 
 async function transition(
@@ -169,7 +181,7 @@ async function transition(
   next: (
     match: OpportunityVolunteer,
   ) => Promise<OpportunityVolunteerStatusType | null>,
-): Promise<boolean> {
+): Promise<OpportunityVolunteerStatusType | null> {
   const { opportunityId, volunteerId } = await manager.findOneOrFail(
     OpportunityVolunteer,
     {
@@ -186,10 +198,9 @@ async function transition(
     lock: { mode: "for_no_key_update" },
   });
   const status = await next(match);
-  if (!status) {
-    return false;
+  if (status) {
+    match.status = status;
+    await manager.save(match);
   }
-  match.status = status;
-  await manager.save(match);
-  return true;
+  return status;
 }

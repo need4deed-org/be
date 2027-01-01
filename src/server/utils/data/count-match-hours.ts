@@ -1,6 +1,7 @@
 import {
   ActivityLogSource,
   BerlinDate,
+  OpportunityType,
   OpportunityVolunteerStatusType,
   VolunteerStateEngagementType,
 } from "need4deed-sdk";
@@ -54,14 +55,19 @@ export async function countMatchHours(
       startedOn: true,
       endedOn: true,
       countedThrough: true,
+      opportunity: { id: true, type: true },
     },
     where: { id },
-    relations: { timeslots: { timeslot: true } },
+    relations: { timeslots: { timeslot: true }, opportunity: true },
   });
   const { startedOn, endedOn, status, countedThrough } = match;
   const isOpen = status === OpportunityVolunteerStatusType.ACTIVE;
   const isEnded = status === OpportunityVolunteerStatusType.PAST && endedOn;
-  if (!startedOn || !(isOpen || isEnded)) {
+  if (
+    !startedOn ||
+    !(isOpen || isEnded) ||
+    match.opportunity.type !== OpportunityType.REGULAR
+  ) {
     return 0;
   }
   const until = earliest(earliest(yesterday, endedOn), range?.until ?? null);
@@ -132,7 +138,7 @@ export async function countMatchHours(
   return inserted.length;
 }
 
-const setCountedThrough = (
+export const setCountedThrough = (
   manager: EntityManager,
   id: number,
   date: BerlinDate,

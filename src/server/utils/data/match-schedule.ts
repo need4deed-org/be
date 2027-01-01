@@ -207,6 +207,7 @@ export async function updateMatchSchedule(
 
   const today = berlinDateOf(now);
   const previousStart = match.startedOn;
+  const previousStatus = match.status;
   const previousEnd = match.endedOn;
   const previousCountedThrough = match.countedThrough;
   if (previousStart && startedOn && startedOn !== previousStart) {
@@ -226,6 +227,15 @@ export async function updateMatchSchedule(
   if (patch.slots) {
     assertNoOverlap(patch.slots);
   }
+  if (
+    match.status === OpportunityVolunteerStatusType.PAST &&
+    patch.endedOn &&
+    patch.endedOn > today
+  ) {
+    throw new BadRequestError(
+      "An ended match can't get a future end date; reopen it first.",
+    );
+  }
 
   match.startedOn = startedOn;
   match.endedOn = endedOn;
@@ -236,6 +246,9 @@ export async function updateMatchSchedule(
   ) {
     match.status = startedStatus(endedOn, today);
   }
+  const startsNow =
+    match.status !== OpportunityVolunteerStatusType.MATCHED &&
+    previousStatus === OpportunityVolunteerStatusType.MATCHED;
   await manager.save(match, { data: { actorUserId } });
 
   if (patch.slots) {
@@ -280,7 +293,13 @@ export async function updateMatchSchedule(
   }
 
   const yesterday = shiftBerlinDate(today, -1);
-  if (previousStart && startedOn && startedOn < previousStart) {
+  if (startsNow && startedOn) {
+    await countMatchHours(manager, id, {
+      yesterday,
+      now,
+      range: { from: startedOn, until: yesterday },
+    });
+  } else if (previousStart && startedOn && startedOn < previousStart) {
     await countMatchHours(manager, id, {
       yesterday,
       now,
