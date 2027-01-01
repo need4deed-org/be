@@ -255,7 +255,11 @@ export async function updateMatchSchedule(
       "This volunteer is paused or deactivated; make them available before the match starts.",
     );
   }
-  if (patch.slots && previousStatus === OpportunityVolunteerStatusType.ACTIVE) {
+  if (
+    patch.slots &&
+    (previousStatus === OpportunityVolunteerStatusType.ACTIVE ||
+      previousStatus === OpportunityVolunteerStatusType.PAST)
+  ) {
     await countMatchHours(manager, id, {
       yesterday: shiftBerlinDate(today, -1),
       now,

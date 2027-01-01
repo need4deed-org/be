@@ -545,6 +545,28 @@ describe("countScheduledHours", () => {
     ]);
   });
 
+  it("counts an ended match's pending days when it is reopened before the job ran", async () => {
+    const match = await newMatch(
+      OpportunityVolunteerStatusType.ACTIVE,
+      { startedOn: "2026-12-14" },
+      [["FREQ=WEEKLY;BYDAY=MO;", at("10"), at("12")]],
+    );
+    const repository = fastify.db.opportunityVolunteerRepository;
+    await repository.save(
+      { id: match.id, status: OpportunityVolunteerStatusType.PAST },
+      { data: { now: new Date("2026-12-21T12:00:00Z") } },
+    );
+    await repository.save(
+      { id: match.id, status: OpportunityVolunteerStatusType.ACTIVE },
+      { data: { now: new Date("2026-12-22T04:30:00Z") } },
+    );
+
+    expect((await rowsOf(match)).map(({ date }) => date)).toEqual([
+      "2026-12-14",
+      "2026-12-21",
+    ]);
+  });
+
   it("starts a match without counted_through at yesterday", async () => {
     const match = await newMatch(
       OpportunityVolunteerStatusType.ACTIVE,

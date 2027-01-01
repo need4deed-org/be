@@ -375,19 +375,17 @@ async function stampLifecycleDates(
     if (before && endedOn && endedOn === before.endedOn && endedOn <= today) {
       link.endedOn = null;
     }
-    link.countedThrough = shiftBerlinDate(today, -1);
+    const yesterday = shiftBerlinDate(today, -1);
+    if (before?.id && before.status === OpportunityVolunteerStatusType.PAST) {
+      const { countMatchHours } = await import(
+        "../../server/utils/data/count-match-hours"
+      );
+      await countMatchHours(manager, before.id, { yesterday, now });
+    }
+    link.countedThrough = yesterday;
   }
   const startedOn = link.startedOn ?? before?.startedOn;
   const plannedEnd = link.endedOn ?? before?.endedOn;
-  if (
-    link.status === OpportunityVolunteerStatusType.PAST &&
-    before?.status &&
-    NOT_STARTED_STATUSES.includes(before.status)
-  ) {
-    const yesterday = shiftBerlinDate(berlinDateOf(now), -1);
-    link.countedThrough =
-      plannedEnd && plannedEnd < yesterday ? plannedEnd : yesterday;
-  }
   if (
     link.status === OpportunityVolunteerStatusType.PAST &&
     startedOn &&
@@ -395,6 +393,14 @@ async function stampLifecycleDates(
     (!plannedEnd || plannedEnd > berlinDateOf(now))
   ) {
     link.endedOn = berlinDateOf(now);
+  }
+  if (
+    link.status === OpportunityVolunteerStatusType.PAST &&
+    before?.status &&
+    NOT_STARTED_STATUSES.includes(before.status)
+  ) {
+    link.countedThrough =
+      link.endedOn ?? before.endedOn ?? shiftBerlinDate(berlinDateOf(now), -1);
   }
   if (link.status === OpportunityVolunteerStatusType.PENDING) {
     link.matchedAt = null;
