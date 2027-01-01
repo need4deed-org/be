@@ -166,7 +166,7 @@ const activate = async (
     }
     return startedStatus(match.endedOn, today);
   });
-  if (status) {
+  if (status === OpportunityVolunteerStatusType.ACTIVE) {
     await setCountedThrough(manager, id, shiftBerlinDate(today, -1));
   }
   return Boolean(status);

@@ -230,6 +230,7 @@ export async function updateMatchSchedule(
   if (
     match.status === OpportunityVolunteerStatusType.PAST &&
     patch.endedOn !== undefined &&
+    patch.endedOn !== match.endedOn &&
     (!patch.endedOn || patch.endedOn > today)
   ) {
     throw new BadRequestError(

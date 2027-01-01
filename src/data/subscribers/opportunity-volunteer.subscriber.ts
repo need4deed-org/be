@@ -381,6 +381,15 @@ async function stampLifecycleDates(
   const plannedEnd = link.endedOn ?? before?.endedOn;
   if (
     link.status === OpportunityVolunteerStatusType.PAST &&
+    before?.status &&
+    NOT_STARTED_STATUSES.includes(before.status)
+  ) {
+    const yesterday = shiftBerlinDate(berlinDateOf(now), -1);
+    link.countedThrough =
+      plannedEnd && plannedEnd < yesterday ? plannedEnd : yesterday;
+  }
+  if (
+    link.status === OpportunityVolunteerStatusType.PAST &&
     startedOn &&
     startedOn <= berlinDateOf(now) &&
     (!plannedEnd || plannedEnd > berlinDateOf(now))

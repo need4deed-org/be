@@ -517,6 +517,34 @@ describe("countScheduledHours", () => {
     expect(await rowsOf(match)).toEqual([counted("2026-12-17", 3)]);
   });
 
+  it("doesn't count the time a matched match waited before it was set to past", async () => {
+    const match = await newMatch(
+      OpportunityVolunteerStatusType.MATCHED,
+      { startedOn: "2026-12-01" },
+      [["FREQ=WEEKLY;BYDAY=TH;", at("15"), at("18")]],
+    );
+    await fastify.db.activityLogRepository.save(
+      new ActivityLog({
+        opportunityVolunteerId: match.id,
+        date: "2026-12-03" as unknown as Date,
+        hours: 3,
+        source: ActivityLogSource.SCHEDULE,
+      }),
+    );
+    await fastify.db.opportunityVolunteerRepository.update(match.id, {
+      countedThrough: "2026-12-05",
+    });
+    await fastify.db.opportunityVolunteerRepository.save(
+      { id: match.id, status: OpportunityVolunteerStatusType.PAST },
+      { data: { now } },
+    );
+
+    expect(await run(new Date("2026-12-29T05:00:00Z"), match)).toBe(0);
+    expect((await rowsOf(match)).map(({ date }) => date)).toEqual([
+      "2026-12-03",
+    ]);
+  });
+
   it("starts a match without counted_through at yesterday", async () => {
     const match = await newMatch(
       OpportunityVolunteerStatusType.ACTIVE,
