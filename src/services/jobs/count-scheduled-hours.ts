@@ -20,6 +20,8 @@ import { reportCronFailure } from "./report-cron-failure";
 
 const JOB = "countScheduledHours";
 
+const CATCH_UP_DAYS = 7;
+
 export async function countScheduledHours(
   fastify: FastifyInstance,
   now: Date = new Date(),
@@ -162,7 +164,19 @@ const activate = async (
     return startedStatus(match.endedOn, today);
   });
   if (status) {
-    await setCountedThrough(manager, id, shiftBerlinDate(today, -1));
+    const { startedOn } = await manager.findOneOrFail(OpportunityVolunteer, {
+      select: { id: true, startedOn: true },
+      where: { id },
+    });
+    const catchUpFrom = shiftBerlinDate(today, -CATCH_UP_DAYS);
+    await setCountedThrough(
+      manager,
+      id,
+      shiftBerlinDate(
+        startedOn && startedOn > catchUpFrom ? startedOn : today,
+        -1,
+      ),
+    );
   }
   return Boolean(status);
 };

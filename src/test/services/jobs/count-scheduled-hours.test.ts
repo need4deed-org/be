@@ -459,6 +459,63 @@ describe("countScheduledHours", () => {
     );
   });
 
+  it("catches up a recent start the job activated late, not a restart through the route", async () => {
+    const late = await newMatch(
+      OpportunityVolunteerStatusType.MATCHED,
+      { startedOn: "2026-12-20" },
+      [["FREQ=WEEKLY;BYDAY=SU;", at("10"), at("12")]],
+    );
+    const reverted = await newMatch(
+      OpportunityVolunteerStatusType.MATCHED,
+      { startedOn: "2026-11-01" },
+      [["FREQ=WEEKLY;BYDAY=TH;", at("15"), at("18")]],
+    );
+    await fastify.db.activityLogRepository.save(
+      new ActivityLog({
+        opportunityVolunteerId: reverted.id,
+        date: "2026-11-05" as unknown as Date,
+        hours: 3,
+        source: ActivityLogSource.SCHEDULE,
+      }),
+    );
+    await fastify.db.opportunityVolunteerRepository.manager.transaction(
+      (manager) =>
+        updateMatchSchedule(
+          manager,
+          reverted.id,
+          { startedOn: "2026-11-01" },
+          undefined,
+          now,
+        ),
+    );
+
+    await run(now, [late, reverted]);
+    expect(await rowsOf(late)).toEqual([counted("2026-12-20", 2)]);
+    expect(await statusOf(reverted)).toBe(
+      OpportunityVolunteerStatusType.ACTIVE,
+    );
+    expect((await rowsOf(reverted)).map(({ date }) => date)).toEqual([
+      "2026-11-05",
+    ]);
+  });
+
+  it("restores days removed by a shorter end date once it is undone", async () => {
+    const match = await newMatch(
+      OpportunityVolunteerStatusType.ACTIVE,
+      { startedOn: "2026-12-11" },
+      [["FREQ=WEEKLY;BYDAY=TH;", at("15"), at("18")]],
+    );
+    await run(now, match);
+    const patch = (endedOn: string | null) =>
+      fastify.db.opportunityVolunteerRepository.manager.transaction((manager) =>
+        updateMatchSchedule(manager, match.id, { endedOn }, undefined, now),
+      );
+    await patch("2026-12-12");
+    expect(await rowsOf(match)).toEqual([]);
+    await patch(null);
+    expect(await rowsOf(match)).toEqual([counted("2026-12-17", 3)]);
+  });
+
   it("starts a match without counted_through at yesterday", async () => {
     const match = await newMatch(
       OpportunityVolunteerStatusType.ACTIVE,

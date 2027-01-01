@@ -249,11 +249,7 @@ export async function updateMatchSchedule(
   const startsNow =
     match.status !== OpportunityVolunteerStatusType.MATCHED &&
     previousStatus === OpportunityVolunteerStatusType.MATCHED;
-  if (
-    match.status === OpportunityVolunteerStatusType.ACTIVE &&
-    startsNow &&
-    (await isPaused(manager, match.volunteerId))
-  ) {
+  if (startsNow && (await isPaused(manager, match.volunteerId))) {
     throw new BadRequestError(
       "This volunteer is paused or deactivated; make them available before the match starts.",
     );
@@ -313,7 +309,12 @@ export async function updateMatchSchedule(
       .execute();
   }
 
-  if (startsNow && startedOn) {
+  const restarts =
+    startsNow &&
+    (await manager.exists(ActivityLog, {
+      where: { opportunityVolunteerId: id, source: ActivityLogSource.SCHEDULE },
+    }));
+  if (startsNow && startedOn && !restarts) {
     await countMatchHours(manager, id, {
       yesterday,
       now,
@@ -330,9 +331,6 @@ export async function updateMatchSchedule(
     previousEnd &&
     previousCountedThrough &&
     previousCountedThrough > previousEnd &&
-    (await manager.exists(ActivityLog, {
-      where: { opportunityVolunteerId: id, source: ActivityLogSource.SCHEDULE },
-    })) &&
     (!endedOn || endedOn > previousEnd)
   ) {
     await countMatchHours(manager, id, {

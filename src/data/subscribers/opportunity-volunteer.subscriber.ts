@@ -375,11 +375,7 @@ async function stampLifecycleDates(
     if (before && endedOn && endedOn === before.endedOn && endedOn <= today) {
       link.endedOn = null;
     }
-    const countedThrough = link.countedThrough ?? before?.countedThrough;
-    const yesterday = shiftBerlinDate(today, -1);
-    if (!countedThrough || countedThrough < yesterday) {
-      link.countedThrough = yesterday;
-    }
+    link.countedThrough = shiftBerlinDate(today, -1);
   }
   const startedOn = link.startedOn ?? before?.startedOn;
   const plannedEnd = link.endedOn ?? before?.endedOn;
