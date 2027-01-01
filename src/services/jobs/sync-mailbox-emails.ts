@@ -36,17 +36,36 @@ const openFromEnv: OpenReader = ({ user, password }) =>
     password,
   });
 
+const describeCounts = (mailbox: string, counts: [number, string][]) => {
+  const happened = counts.filter(([count]) => count > 0);
+  return happened.length
+    ? [
+        `${mailbox}: ${happened.map(([count, label]) => `${count} ${label}`).join(", ")}`,
+      ]
+    : [];
+};
+
 const describeVolunteers = (mailbox: string, s: MailboxSyncSummary) =>
-  `${mailbox}: ${s.read} read, ${s.recorded} recorded, ${s.attached} added to rows logged by hand, ${s.duplicate} already there, ${s.noVolunteer} without a volunteer, ${s.ownCopy} copies of our own mail outside Sent skipped, ${s.failed} failed`;
+  describeCounts(mailbox, [
+    [s.read, "read"],
+    [s.recorded, "recorded"],
+    [s.attached, "added to rows logged by hand"],
+    [s.duplicate, "already there"],
+    [s.noVolunteer, "without a volunteer"],
+    [s.ownCopy, "copies of our own mail outside Sent skipped"],
+    [s.failed, "failed"],
+  ]);
 
 const describeOpportunities = (mailbox: string, s: MailboxSyncSummary) =>
-  `${mailbox}: ${s.opportunityRecorded} recorded, ${s.opportunityAttached} added to rows logged by hand`;
+  describeCounts(mailbox, [
+    [s.opportunityRecorded, "recorded"],
+    [s.opportunityAttached, "added to rows logged by hand"],
+  ]);
 
 export async function syncMailboxEmails(
   fastify: FastifyInstance,
   mailboxes: MailboxAccount[] = configuredMailboxes(),
   openReader: OpenReader = openFromEnv,
-  { reportIdle = true }: { reportIdle?: boolean } = {},
 ): Promise<void> {
   if (mailboxes.length === 0) {
     logger.info("mailbox sync: no IMAP credentials, nothing to read");
@@ -67,7 +86,6 @@ export async function syncMailboxEmails(
   ]);
   const volunteerLines: string[] = [];
   const opportunityLines: string[] = [];
-  let isIdle = true;
   for (const account of mailboxes) {
     try {
       const reader = await openReader(account);
@@ -78,9 +96,8 @@ export async function syncMailboxEmails(
           sentOnlyAddresses,
           importOnly: account.importOnly,
         });
-        volunteerLines.push(describeVolunteers(account.user, summary));
-        opportunityLines.push(describeOpportunities(account.user, summary));
-        isIdle &&= summary.read === 0;
+        volunteerLines.push(...describeVolunteers(account.user, summary));
+        opportunityLines.push(...describeOpportunities(account.user, summary));
       } finally {
         await reader.close();
       }
@@ -89,19 +106,21 @@ export async function syncMailboxEmails(
         `mailbox sync: ${account.user} failed: ${err instanceof Error ? err.message : "error"}`,
       );
       volunteerLines.push(`${account.user}: failed, see the logs`);
-      isIdle = false;
     }
   }
   const reports = [
-    `Mailbox sync, volunteers: ${volunteerLines.join("; ")}`,
+    ...(volunteerLines.length
+      ? [`Mailbox sync, volunteers: ${volunteerLines.join("; ")}`]
+      : []),
     ...(opportunityLines.length
       ? [`Mailbox sync, opportunities: ${opportunityLines.join("; ")}`]
       : []),
   ];
-  reports.forEach((report) => logger.info(report));
-  if (isIdle && !reportIdle) {
+  if (reports.length === 0) {
+    logger.info("mailbox sync: nothing new");
     return;
   }
+  reports.forEach((report) => logger.info(report));
   for (const report of reports) {
     await fastify.notify.arrival(report).catch(() => undefined);
   }

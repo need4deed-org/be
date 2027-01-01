@@ -33,9 +33,9 @@ const CRON_SCHEDULE_ACCOMPANY_NOT_FOUND =
   process.env.CRON_SCHEDULE_ACCOMPANY_NOT_FOUND || "0 10 * * *";
 
 async function schedulerDailyPlugin(fastify: FastifyInstance): Promise<void> {
-  const syncMailboxOnce = async (reportIdle: boolean) => {
+  const syncMailboxOnce = async () => {
     await runWithAdvisoryLock(
-      () => syncMailboxEmails(fastify, undefined, undefined, { reportIdle }),
+      () => syncMailboxEmails(fastify),
       MAILBOX_SYNC_LOCK_ID,
     );
   };
@@ -116,7 +116,7 @@ async function schedulerDailyPlugin(fastify: FastifyInstance): Promise<void> {
                 },
                 {
                   name: "syncMailboxEmails",
-                  run: () => syncMailboxOnce(true),
+                  run: () => syncMailboxOnce(),
                 },
               ],
               { sequential: true },
@@ -147,7 +147,7 @@ async function schedulerDailyPlugin(fastify: FastifyInstance): Promise<void> {
         mailboxSyncSchedule,
         async () => {
           try {
-            await syncMailboxOnce(false);
+            await syncMailboxOnce();
           } catch (err) {
             logger.error(
               { err },

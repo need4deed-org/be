@@ -50,11 +50,10 @@ describe("extra mailbox sync schedule", () => {
     await fastify?.close();
   });
 
-  it("runs only the mailbox sync, reporting to Slack only when something happened", async () => {
+  it("runs only the mailbox sync", async () => {
     await callbacks.get(MAILBOX_SYNC)!();
 
     expect(sync).toHaveBeenCalledTimes(1);
-    expect(sync.mock.calls[0][3]).toEqual({ reportIdle: false });
     expect(scan).not.toHaveBeenCalled();
   });
 

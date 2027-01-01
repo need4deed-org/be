@@ -108,7 +108,6 @@ describe("cron schedulers", () => {
     }
     expect(accompanyNotFound).not.toHaveBeenCalled();
     expect(mailboxSync).toHaveBeenCalledTimes(1);
-    expect(mailboxSync.mock.calls[0][3]).toEqual({ reportIdle: true });
   });
 
   it("runs only the accompanying scan at 10:00 on a working day", async () => {

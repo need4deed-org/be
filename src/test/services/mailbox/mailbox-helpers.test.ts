@@ -165,7 +165,7 @@ describe("syncMailboxEmails", () => {
     );
     expect(opened).toEqual(["volunteer@x", "coordinators@x"]);
     expect(reports[0]).toContain("volunteer@x: failed");
-    expect(reports[0]).toContain("coordinators@x: 0 read");
+    expect(reports[0]).not.toContain("coordinators@x");
   });
 
   it("skips copies of coordinators@ mail outside Sent in the daily run", async () => {
@@ -194,10 +194,12 @@ describe("syncMailboxEmails", () => {
         close: async () => undefined,
       }),
     );
-    expect(reports[0]).toContain("1 copies of our own mail");
+    expect(reports).toEqual([
+      "Mailbox sync, volunteers: coordinators@x: 1 read, 1 copies of our own mail outside Sent skipped",
+    ]);
   });
 
-  it("stays quiet on Slack when told to skip a run that read nothing, but not on a failure", async () => {
+  it("stays quiet on Slack when nothing happened, but not on a failure", async () => {
     const reports: string[] = [];
     const fastify = {
       notify: { arrival: async (text: string) => void reports.push(text) },
@@ -209,22 +211,12 @@ describe("syncMailboxEmails", () => {
       close: async () => undefined,
     });
     const account = { user: "dev@x", password: "a", importOnly: false };
-    await syncMailboxEmails(fastify, [account], idle, { reportIdle: false });
-    expect(reports).toEqual([]);
     await syncMailboxEmails(fastify, [account], idle);
+    expect(reports).toEqual([]);
+    await syncMailboxEmails(fastify, [account], async () => {
+      throw new Error("auth failed");
+    });
     expect(reports).toEqual([
-      "Mailbox sync, volunteers: dev@x: 0 read, 0 recorded, 0 added to rows logged by hand, 0 already there, 0 without a volunteer, 0 copies of our own mail outside Sent skipped, 0 failed",
-      "Mailbox sync, opportunities: dev@x: 0 recorded, 0 added to rows logged by hand",
-    ]);
-    await syncMailboxEmails(
-      fastify,
-      [account],
-      async () => {
-        throw new Error("auth failed");
-      },
-      { reportIdle: false },
-    );
-    expect(reports.slice(2)).toEqual([
       "Mailbox sync, volunteers: dev@x: failed, see the logs",
     ]);
   });
