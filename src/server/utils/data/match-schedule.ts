@@ -15,8 +15,10 @@ import { lockParents } from "../../../data/subscribers/opportunity-volunteer.sub
 import { BY_DAY_CODES } from "../../../data/utils/by-day-code";
 import {
   berlinDateOf,
+  shiftBerlinDate,
   weeksBetween,
 } from "../../../services/jobs/berlin-dates";
+import { countMatchHours } from "./count-match-hours";
 import { parseWeeklyRrule } from "./weekly-rrule";
 
 const WALL_CLOCK_DAY = [2024, 0, 1] as const;
@@ -86,16 +88,19 @@ async function assertWholeIntervals(
   id: number,
   from: BerlinDate,
   to: BerlinDate,
+  nextSlots?: ApiMatchScheduleSlot[],
 ): Promise<void> {
-  const links = await manager.find(OpportunityVolunteerTimeslot, {
-    where: { opportunityVolunteerId: id },
-    relations: { timeslot: true },
-  });
+  const rrules =
+    nextSlots?.map(({ rrule }) => rrule) ??
+    (
+      await manager.find(OpportunityVolunteerTimeslot, {
+        where: { opportunityVolunteerId: id },
+        relations: { timeslot: true },
+      })
+    ).map(({ timeslot }) => timeslot.rrule ?? "");
   const weeks = Math.abs(weeksBetween(from, to));
-  const interval = links
-    .map(
-      ({ timeslot }) => parseWeeklyRrule(timeslot.rrule ?? "")?.interval ?? 1,
-    )
+  const interval = rrules
+    .map((rrule) => parseWeeklyRrule(rrule)?.interval ?? 1)
     .find((n) => weeks % n !== 0);
   if (interval) {
     throw new BadRequestError(
@@ -202,12 +207,19 @@ export async function updateMatchSchedule(
 
   const today = berlinDateOf(now);
   const previousStart = match.startedOn;
+  const previousEnd = match.endedOn;
   if (previousStart && startedOn && startedOn !== previousStart) {
     const hasCounted = await manager.exists(ActivityLog, {
       where: { opportunityVolunteerId: id, source: ActivityLogSource.SCHEDULE },
     });
     if (hasCounted) {
-      await assertWholeIntervals(manager, id, previousStart, startedOn);
+      await assertWholeIntervals(
+        manager,
+        id,
+        previousStart,
+        startedOn,
+        patch.slots,
+      );
     }
   }
   if (patch.slots) {
@@ -264,6 +276,30 @@ export async function updateMatchSchedule(
         }),
       )
       .execute();
+  }
+
+  const yesterday = shiftBerlinDate(today, -1);
+  if (previousStart && startedOn && startedOn < previousStart) {
+    await countMatchHours(manager, id, {
+      yesterday,
+      now,
+      range: { from: startedOn, until: shiftBerlinDate(previousStart, -1) },
+    });
+  }
+  if (
+    previousEnd &&
+    match.countedThrough &&
+    match.countedThrough > previousEnd &&
+    (!endedOn || endedOn > previousEnd)
+  ) {
+    await countMatchHours(manager, id, {
+      yesterday,
+      now,
+      range: {
+        from: shiftBerlinDate(previousEnd, 1),
+        until: match.countedThrough,
+      },
+    });
   }
 }
 

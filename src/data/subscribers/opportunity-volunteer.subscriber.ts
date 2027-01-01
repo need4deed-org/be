@@ -341,6 +341,8 @@ const NOT_STARTED_STATUSES = [
   OpportunityVolunteerStatusType.MATCHED,
 ];
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 async function stampLifecycleDates(
   manager: EntityManager,
   link: Partial<OpportunityVolunteer> | undefined,
@@ -365,6 +367,11 @@ async function stampLifecycleDates(
     if (before && endedOn && endedOn === before.endedOn && endedOn <= today) {
       link.endedOn = null;
     }
+    const countedThrough = link.countedThrough ?? before?.countedThrough;
+    const yesterday = berlinDateOf(new Date(now.getTime() - DAY_MS));
+    if (countedThrough && countedThrough < yesterday) {
+      link.countedThrough = yesterday;
+    }
   }
   const startedOn = link.startedOn ?? before?.startedOn;
   const plannedEnd = link.endedOn ?? before?.endedOn;
@@ -384,9 +391,10 @@ async function stampLifecycleDates(
     startedOn &&
     startedOn > berlinDateOf(now);
   if (
-    (neverStarted || NOT_STARTED_STATUSES.includes(link.status)) &&
     isSet("startedOn") &&
-    !(await hasCountedHours(manager, before?.id))
+    (neverStarted ||
+      (NOT_STARTED_STATUSES.includes(link.status) &&
+        !(await hasCountedHours(manager, before?.id))))
   ) {
     link.startedOn = null;
     link.endedOn = null;

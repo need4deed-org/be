@@ -34,7 +34,15 @@ const earliest = (date: BerlinDate, other: BerlinDate | null) =>
 export async function countMatchHours(
   manager: EntityManager,
   id: number,
-  { yesterday, now }: { yesterday: BerlinDate; now: Date },
+  {
+    yesterday,
+    now,
+    range,
+  }: {
+    yesterday: BerlinDate;
+    now: Date;
+    range?: { from: BerlinDate; until: BerlinDate };
+  },
 ): Promise<number> {
   await lockMatch(manager, id);
   const match = await manager.findOneOrFail(OpportunityVolunteer, {
@@ -55,14 +63,16 @@ export async function countMatchHours(
   if (!startedOn || !(isOpen || isEnded)) {
     return 0;
   }
-  const until = earliest(yesterday, endedOn);
-  const firstDay = countedThrough
-    ? shiftBerlinDate(countedThrough, 1)
-    : (await manager.exists(ActivityLog, {
-          where: { opportunityVolunteerId: id },
-        }))
-      ? yesterday
-      : startedOn;
+  const until = earliest(earliest(yesterday, endedOn), range?.until ?? null);
+  const firstDay =
+    range?.from ??
+    (countedThrough
+      ? shiftBerlinDate(countedThrough, 1)
+      : (await manager.exists(ActivityLog, {
+            where: { opportunityVolunteerId: id },
+          }))
+        ? yesterday
+        : startedOn);
   const from = latest(startedOn, firstDay);
   if (from > until) {
     return 0;
@@ -89,11 +99,14 @@ export async function countMatchHours(
 
   let inserted: unknown[] = [];
   if (missing.length) {
-    const skippedAt = (await isPaused(manager, match.volunteerId)) ? now : null;
+    const pausedAfter =
+      !range && (await isPaused(manager, match.volunteerId))
+        ? (countedThrough ?? shiftBerlinDate(yesterday, -1))
+        : null;
     inserted = await manager.query(
       `INSERT INTO "public"."activity_log"
               ("opportunity_volunteer_id", "date", "hours", "source", "skipped_at")
-       SELECT $1, t."date", t."hours", 'schedule', $4::timestamptz
+       SELECT $1, t."date", t."hours", 'schedule', CASE WHEN t."date" > $4::date THEN $5::timestamptz END
          FROM unnest($2::date[], $3::numeric[]) AS t("date", "hours")
        ON CONFLICT DO NOTHING
        RETURNING "id"`,
@@ -101,18 +114,21 @@ export async function countMatchHours(
         id,
         missing.map(([date]) => date),
         missing.map(([, hours]) => hours),
-        skippedAt,
+        pausedAfter,
+        now,
       ],
     );
   }
-  await manager.query(
-    `UPDATE "public"."opportunity_volunteer" SET "counted_through" = $2 WHERE "id" = $1`,
-    [id, until],
-  );
+  if (!range) {
+    await manager.query(
+      `UPDATE "public"."opportunity_volunteer" SET "counted_through" = $2 WHERE "id" = $1`,
+      [id, until],
+    );
+  }
   return inserted.length;
 }
 
-async function isPaused(
+export async function isPaused(
   manager: EntityManager,
   volunteerId: number,
 ): Promise<boolean> {

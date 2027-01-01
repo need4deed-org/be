@@ -9,7 +9,10 @@ import { EntityManager, In, IsNull, LessThanOrEqual, Not, Raw } from "typeorm";
 import ActivityLog from "../../data/entity/m2m/activity-log.entity";
 import OpportunityVolunteer from "../../data/entity/m2m/opportunity-volunteer";
 import { lockParents } from "../../data/subscribers/opportunity-volunteer.subscriber";
-import { countMatchHours } from "../../server/utils/data/count-match-hours";
+import {
+  countMatchHours,
+  isPaused,
+} from "../../server/utils/data/count-match-hours";
 import { startedStatus } from "../../server/utils/data/match-schedule";
 import { berlinDateOf, shiftBerlinDate } from "./berlin-dates";
 import { reportCronFailure } from "./report-cron-failure";
@@ -133,6 +136,7 @@ const scheduleRowsOf = (alias: string) =>
 const activate = (manager: EntityManager, id: number, today: BerlinDate) =>
   transition(manager, id, async (match) => {
     if (
+      (await isPaused(manager, match.volunteerId)) ||
       match.status !== OpportunityVolunteerStatusType.MATCHED ||
       !match.startedOn ||
       match.startedOn > today ||
