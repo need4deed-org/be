@@ -666,8 +666,10 @@ describe("match schedule and counted hours", () => {
       ];
       expect((await schedule(thursday)).statusCode).toBe(200);
       expect((await reload(match.id)).scheduleFrom).toBeNull();
-      const { startedOn } = await reload(match.id);
-      await countedRow(match.id, startedOn as string);
+      await fastify.db.opportunityVolunteerRepository.update(match.id, {
+        startedOn: "2026-12-01",
+      });
+      await countedRow(match.id, "2026-12-03");
       const dayBefore = berlinDateOf(new Date());
       expect((await schedule(friday)).statusCode).toBe(200);
       const dayAfter = berlinDateOf(new Date());

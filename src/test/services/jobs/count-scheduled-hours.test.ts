@@ -385,6 +385,55 @@ describe("countScheduledHours", () => {
     ]);
   });
 
+  it("counts the old slots before a change even if the job never ran, and fences hand-logged history", async () => {
+    const neverCounted = await newMatch(
+      OpportunityVolunteerStatusType.ACTIVE,
+      { startedOn: "2026-12-01" },
+      [["FREQ=WEEKLY;BYDAY=TH;", "15:00", "18:00"]],
+    );
+    const handLogged = await newMatch(
+      OpportunityVolunteerStatusType.ACTIVE,
+      { startedOn: "2026-12-01" },
+      [],
+    );
+    await fastify.db.activityLogRepository.save(
+      new ActivityLog({
+        opportunityVolunteerId: handLogged.id,
+        date: "2026-12-05" as unknown as Date,
+        hours: 10,
+        source: ActivityLogSource.MANUAL,
+      }),
+    );
+    const schedule = (match: OpportunityVolunteer, rrule: string) =>
+      fastify.db.opportunityVolunteerRepository.manager.transaction((manager) =>
+        updateMatchSchedule(
+          manager,
+          match.id,
+          { slots: [{ rrule, start: "10:00", end: "11:00" }] },
+          undefined,
+          now,
+        ),
+      );
+    await schedule(neverCounted, "FREQ=WEEKLY;BYDAY=FR;");
+    await schedule(handLogged, "FREQ=WEEKLY;BYDAY=TH;");
+    await run(now, neverCounted);
+    await run(now, handLogged);
+
+    expect(await rowsOf(neverCounted)).toEqual([
+      counted("2026-12-03", 3),
+      counted("2026-12-10", 3),
+      counted("2026-12-17", 3),
+    ]);
+    expect(await rowsOf(handLogged)).toEqual([
+      {
+        date: "2026-12-05",
+        hours: 10,
+        source: ActivityLogSource.MANUAL,
+        skipped: false,
+      },
+    ]);
+  });
+
   it("only lets the start of a biweekly schedule move by whole intervals", async () => {
     const match = await newMatch(
       OpportunityVolunteerStatusType.ACTIVE,

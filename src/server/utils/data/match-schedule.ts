@@ -83,21 +83,16 @@ export const startedStatus = (
 const slotKey = ({ rrule, start, end }: ApiMatchScheduleSlot) =>
   `${normalizeWeeklyRrule(rrule)} ${start}-${end}`;
 
-async function slotsDiffer(
+async function currentSlotKeys(
   manager: EntityManager,
   id: number,
-  slots: ApiMatchScheduleSlot[],
-): Promise<boolean> {
+): Promise<Set<string>> {
   const current = await manager.find(OpportunityVolunteerTimeslot, {
     where: { opportunityVolunteerId: id },
     relations: { timeslot: true },
   });
-  const before = new Set(
+  return new Set(
     current.map(({ timeslot }) => slotKey(dtoMatchScheduleSlot(timeslot))),
-  );
-  const after = new Set(slots.map(slotKey));
-  return (
-    before.size !== after.size || [...after].some((key) => !before.has(key))
   );
 }
 
@@ -232,9 +227,22 @@ export async function updateMatchSchedule(
   }
   if (patch.slots) {
     assertNoOverlap(patch.slots);
-    if (hasCounted && (await slotsDiffer(manager, id, patch.slots))) {
-      await countMatchHours(manager, id, { yesterday, now });
-      match.scheduleFrom = today;
+    const previous = await currentSlotKeys(manager, id);
+    const next = new Set(patch.slots.map(slotKey));
+    const differ =
+      previous.size !== next.size ||
+      [...next].some((key) => !previous.has(key));
+    if (differ && previousStart && previousStart <= yesterday) {
+      if (previous.size) {
+        await countMatchHours(manager, id, { yesterday, now });
+        match.scheduleFrom = today;
+      } else if (
+        await manager.exists(ActivityLog, {
+          where: { opportunityVolunteerId: id },
+        })
+      ) {
+        match.scheduleFrom = today;
+      }
     }
   }
 
