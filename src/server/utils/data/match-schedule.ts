@@ -12,30 +12,29 @@ import OpportunityVolunteer from "../../../data/entity/m2m/opportunity-volunteer
 import OpportunityVolunteerTimeslot from "../../../data/entity/m2m/opportunity-volunteer-timeslot";
 import Timeslot from "../../../data/entity/time/timeslot.entity";
 import { lockParents } from "../../../data/subscribers/opportunity-volunteer.subscriber";
-import { BY_DAY_CODES, isByDayCode } from "../../../data/utils/by-day-code";
-import { berlinDateOf } from "../../../services/jobs/berlin-dates";
+import { BY_DAY_CODES } from "../../../data/utils/by-day-code";
+import {
+  berlinDateOf,
+  shiftBerlinDate,
+  weeksBetween,
+} from "../../../services/jobs/berlin-dates";
+import {
+  countMatchHours,
+  isPaused,
+  setCountedThrough,
+} from "./count-match-hours";
+import { parseWeeklyRrule } from "./weekly-rrule";
 
 const WALL_CLOCK_DAY = [2024, 0, 1] as const;
 
 const EARLIEST_START = "2020-01-01";
 
 export function normalizeWeeklyRrule(rrule: string): string {
-  const parts = new Map(
-    rrule
-      .split(";")
-      .filter(Boolean)
-      .map((part) => part.split("=") as [string, string]),
-  );
-  const days = (parts.get("BYDAY") ?? "").split(",");
-  const interval = Number(parts.get("INTERVAL") ?? 1);
-  if (
-    parts.get("FREQ") !== "WEEKLY" ||
-    !days.every(isByDayCode) ||
-    !Number.isInteger(interval) ||
-    interval < 1
-  ) {
+  const parsed = parseWeeklyRrule(rrule);
+  if (!parsed) {
     throw new BadRequestError(`Not a weekly schedule rule: ${rrule}`);
   }
+  const { days, interval } = parsed;
   const byDay = BY_DAY_CODES.filter((code) => days.includes(code)).join(",");
   return `FREQ=WEEKLY;${interval > 1 ? `INTERVAL=${interval};` : ""}BYDAY=${byDay};`;
 }
@@ -77,11 +76,70 @@ async function getOrCreateSlotTimeslot(
   return existing ?? manager.save(new Timeslot(where));
 }
 
+export const startedStatus = (
+  endedOn: BerlinDate | null,
+  today: BerlinDate,
+): OpportunityVolunteerStatusType =>
+  endedOn && endedOn <= today
+    ? OpportunityVolunteerStatusType.PAST
+    : OpportunityVolunteerStatusType.ACTIVE;
+
+const slotKey = ({ rrule, start, end }: ApiMatchScheduleSlot) =>
+  `${normalizeWeeklyRrule(rrule)} ${start}-${end}`;
+
+async function assertWholeIntervals(
+  manager: EntityManager,
+  id: number,
+  from: BerlinDate,
+  to: BerlinDate,
+  nextSlots?: ApiMatchScheduleSlot[],
+): Promise<void> {
+  const rrules =
+    nextSlots?.map(({ rrule }) => rrule) ??
+    (
+      await manager.find(OpportunityVolunteerTimeslot, {
+        where: { opportunityVolunteerId: id },
+        relations: { timeslot: true },
+      })
+    ).map(({ timeslot }) => timeslot.rrule ?? "");
+  const weeks = Math.abs(weeksBetween(from, to));
+  const interval = rrules
+    .map((rrule) => parseWeeklyRrule(rrule)?.interval ?? 1)
+    .find((n) => weeks % n !== 0);
+  if (interval) {
+    throw new BadRequestError(
+      `This schedule repeats every ${interval} weeks; move the start date by whole ${interval}-week steps so the counted weeks stay the same.`,
+    );
+  }
+}
+
+function assertNoOverlap(slots: ApiMatchScheduleSlot[]): void {
+  const unique = new Map(slots.map((slot) => [slotKey(slot), slot]));
+  const parsed = [...unique.values()].map((slot) => ({
+    slot,
+    days: parseWeeklyRrule(slot.rrule)?.days ?? [],
+  }));
+  for (const [i, a] of parsed.entries()) {
+    for (const b of parsed.slice(i + 1)) {
+      if (
+        a.days.some((day) => b.days.includes(day)) &&
+        a.slot.start < b.slot.end &&
+        b.slot.start < a.slot.end
+      ) {
+        throw new BadRequestError(
+          `Slots overlap: ${a.slot.start}-${a.slot.end} and ${b.slot.start}-${b.slot.end}`,
+        );
+      }
+    }
+  }
+}
+
 export async function updateMatchSchedule(
   manager: EntityManager,
   id: number,
   patch: ApiMatchSchedulePatch,
   actorUserId: number | undefined,
+  now: Date = new Date(),
 ): Promise<void> {
   await manager.query(
     "SELECT pg_advisory_xact_lock(hashtext('match-schedule'), $1)",
@@ -136,7 +194,7 @@ export async function updateMatchSchedule(
   if (
     match.status === OpportunityVolunteerStatusType.ACTIVE &&
     patch.startedOn &&
-    patch.startedOn > berlinDateOf(new Date())
+    patch.startedOn > berlinDateOf(now)
   ) {
     throw new BadRequestError(
       "An active match can't start in the future; set it back to matched first.",
@@ -151,20 +209,80 @@ export async function updateMatchSchedule(
     );
   }
 
+  const today = berlinDateOf(now);
+  const previousStart = match.startedOn;
+  const previousEnd = match.endedOn;
+  const previousStatus = match.status;
+  if (previousStart && startedOn && startedOn !== previousStart) {
+    const hasCounted = await manager.exists(ActivityLog, {
+      where: { opportunityVolunteerId: id, source: ActivityLogSource.SCHEDULE },
+    });
+    if (hasCounted) {
+      await assertWholeIntervals(
+        manager,
+        id,
+        previousStart,
+        startedOn,
+        patch.slots,
+      );
+    }
+  }
+  if (patch.slots) {
+    assertNoOverlap(patch.slots);
+  }
+  if (
+    match.status === OpportunityVolunteerStatusType.PAST &&
+    patch.endedOn !== undefined &&
+    patch.endedOn !== match.endedOn &&
+    (!patch.endedOn || patch.endedOn > today)
+  ) {
+    throw new BadRequestError(
+      "An ended match can't get a future end date; reopen it first.",
+    );
+  }
+
   match.startedOn = startedOn;
   match.endedOn = endedOn;
-  const today = berlinDateOf(new Date());
   if (
     patch.startedOn &&
     patch.startedOn <= today &&
     match.status === OpportunityVolunteerStatusType.MATCHED
   ) {
-    match.status =
-      endedOn && endedOn < today
-        ? OpportunityVolunteerStatusType.PAST
-        : OpportunityVolunteerStatusType.ACTIVE;
+    match.status = startedStatus(endedOn, today);
   }
-  await manager.save(match, { data: { actorUserId } });
+  const startsNow =
+    match.status !== OpportunityVolunteerStatusType.MATCHED &&
+    previousStatus === OpportunityVolunteerStatusType.MATCHED;
+  if (
+    startsNow &&
+    match.status === OpportunityVolunteerStatusType.ACTIVE &&
+    (await isPaused(manager, match.volunteerId))
+  ) {
+    throw new BadRequestError(
+      "This volunteer is paused or deactivated; make them available before the match starts.",
+    );
+  }
+  if (
+    patch.slots &&
+    (previousStatus === OpportunityVolunteerStatusType.ACTIVE ||
+      previousStatus === OpportunityVolunteerStatusType.PAST)
+  ) {
+    await countMatchHours(manager, id, {
+      yesterday: shiftBerlinDate(today, -1),
+      now,
+    });
+    const { countedThrough } = await manager.findOneOrFail(
+      OpportunityVolunteer,
+      { select: { id: true, countedThrough: true }, where: { id } },
+    );
+    match.countedThrough = countedThrough;
+  }
+  const restarts =
+    startsNow &&
+    (await manager.exists(ActivityLog, {
+      where: { opportunityVolunteerId: id, source: ActivityLogSource.SCHEDULE },
+    }));
+  await manager.save(match, { data: { actorUserId, now } });
 
   if (patch.slots) {
     const timeslots: Timeslot[] = [];
@@ -186,6 +304,7 @@ export async function updateMatchSchedule(
     );
   }
 
+  const yesterday = shiftBerlinDate(today, -1);
   const datesChanged =
     patch.startedOn !== undefined || patch.endedOn !== undefined;
   if (match.startedOn && datesChanged) {
@@ -205,6 +324,24 @@ export async function updateMatchSchedule(
         }),
       )
       .execute();
+  }
+
+  if (startsNow && startedOn && !restarts) {
+    await countMatchHours(manager, id, {
+      yesterday,
+      now,
+      range: { from: startedOn, until: yesterday },
+    });
+    if (endedOn && endedOn >= today) {
+      await setCountedThrough(manager, id, yesterday);
+    }
+  } else if (
+    match.status === OpportunityVolunteerStatusType.PAST &&
+    endedOn &&
+    previousEnd &&
+    endedOn > previousEnd
+  ) {
+    await setCountedThrough(manager, id, endedOn);
   }
 }
 

@@ -12,7 +12,10 @@ import {
   UpdateEvent,
 } from "typeorm";
 import { DeactivatedVolunteerError } from "../../config/error";
-import { berlinDateOf } from "../../services/jobs/berlin-dates";
+import {
+  berlinDateOf,
+  shiftBerlinDate,
+} from "../../services/jobs/berlin-dates";
 import OpportunityVolunteer from "../entity/m2m/opportunity-volunteer";
 import Opportunity from "../entity/opportunity/opportunity.entity";
 import Volunteer from "../entity/volunteer/volunteer.entity";
@@ -45,7 +48,12 @@ export class OpportunityVolunteerSubscriber
   }
 
   async beforeInsert(event: InsertEvent<OpportunityVolunteer>) {
-    await stampLifecycleDates(event.manager, event.entity);
+    await stampLifecycleDates(
+      event.manager,
+      event.entity,
+      undefined,
+      savedAt(event.queryRunner),
+    );
     await lockParents(event, parentIds(event.entity));
     await rejectDeactivatedVolunteer(event.manager, undefined, event.entity);
   }
@@ -63,6 +71,7 @@ export class OpportunityVolunteerSubscriber
           matchedAt: true,
           startedOn: true,
           endedOn: true,
+          countedThrough: true,
         },
         where: { id: event.databaseEntity.id },
       });
@@ -70,6 +79,7 @@ export class OpportunityVolunteerSubscriber
         event.manager,
         after,
         current ?? event.databaseEntity,
+        savedAt(event.queryRunner),
       );
       await rejectDeactivatedVolunteer(
         event.manager,
@@ -365,6 +375,14 @@ async function stampLifecycleDates(
     if (before && endedOn && endedOn === before.endedOn && endedOn <= today) {
       link.endedOn = null;
     }
+    const yesterday = shiftBerlinDate(today, -1);
+    if (before?.id && before.status === OpportunityVolunteerStatusType.PAST) {
+      const { countMatchHours } = await import(
+        "../../server/utils/data/count-match-hours"
+      );
+      await countMatchHours(manager, before.id, { yesterday, now });
+    }
+    link.countedThrough = yesterday;
   }
   const startedOn = link.startedOn ?? before?.startedOn;
   const plannedEnd = link.endedOn ?? before?.endedOn;
@@ -376,22 +394,39 @@ async function stampLifecycleDates(
   ) {
     link.endedOn = berlinDateOf(now);
   }
+  if (
+    link.status === OpportunityVolunteerStatusType.PAST &&
+    before?.status &&
+    NOT_STARTED_STATUSES.includes(before.status)
+  ) {
+    link.countedThrough =
+      link.endedOn ?? before.endedOn ?? shiftBerlinDate(berlinDateOf(now), -1);
+  }
   if (link.status === OpportunityVolunteerStatusType.PENDING) {
     link.matchedAt = null;
   }
-  if (
-    NOT_STARTED_STATUSES.includes(link.status) &&
+  const neverStarted =
+    link.status === OpportunityVolunteerStatusType.PAST &&
+    startedOn &&
+    startedOn > berlinDateOf(now);
+  if (neverStarted && (await hasCountedHours(manager, before?.id, true))) {
+    link.countedThrough = link.endedOn ?? before?.endedOn ?? startedOn;
+  } else if (
     isSet("startedOn") &&
-    !(await hasCountedHours(manager, before?.id))
+    (neverStarted ||
+      (NOT_STARTED_STATUSES.includes(link.status) &&
+        !(await hasCountedHours(manager, before?.id))))
   ) {
     link.startedOn = null;
     link.endedOn = null;
+    link.countedThrough = null;
   }
 }
 
 async function hasCountedHours(
   manager: EntityManager,
   opportunityVolunteerId: number | undefined,
+  anySource = false,
 ): Promise<boolean> {
   if (!opportunityVolunteerId) {
     return false;
@@ -400,6 +435,12 @@ async function hasCountedHours(
     "../entity/m2m/activity-log.entity"
   );
   return manager.exists(ActivityLog, {
-    where: { opportunityVolunteerId, source: ActivityLogSource.SCHEDULE },
+    where: {
+      opportunityVolunteerId,
+      ...(anySource ? {} : { source: ActivityLogSource.SCHEDULE }),
+    },
   });
 }
+
+const savedAt = (queryRunner: QueryRunner) =>
+  (queryRunner.data as { now?: Date } | undefined)?.now ?? new Date();

@@ -50,6 +50,9 @@ export default class OpportunityVolunteer {
   @Column({ type: "date", nullable: true })
   endedOn: BerlinDate | null;
 
+  @Column({ type: "date", nullable: true })
+  countedThrough: BerlinDate | null;
+
   @ManyToOne(
     () => Opportunity,
     (opportunity) => opportunity.opportunityVolunteer,

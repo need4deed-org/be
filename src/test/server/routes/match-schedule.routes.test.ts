@@ -642,6 +642,28 @@ describe("match schedule and counted hours", () => {
       expect(restore.statusCode).toBe(409);
     });
 
+    it("rejects overlapping slots but allows back-to-back ones", async () => {
+      const match = await newMatch(OpportunityVolunteerStatusType.ACTIVE);
+      const schedule = (slots: object[]) =>
+        call(
+          "PATCH",
+          `/opportunity-volunteer/${match.id}/schedule`,
+          "coordinator",
+          { slots },
+        );
+      const overlap = await schedule([
+        { rrule: "FREQ=WEEKLY;BYDAY=TH;", start: "10:00", end: "12:00" },
+        { rrule: "FREQ=WEEKLY;BYDAY=MO,TH;", start: "11:00", end: "13:00" },
+      ]);
+      expect(overlap.statusCode).toBe(400);
+
+      const thursday = [
+        { rrule: "FREQ=WEEKLY;BYDAY=TH;", start: "10:00", end: "12:00" },
+        { rrule: "FREQ=WEEKLY;BYDAY=TH;", start: "12:00", end: "13:00" },
+      ];
+      expect((await schedule(thursday)).statusCode).toBe(200);
+    });
+
     it("ends early a match with a planned end date", async () => {
       const match = await newMatch();
       await call(

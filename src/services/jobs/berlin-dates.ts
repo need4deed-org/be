@@ -68,3 +68,21 @@ export function appointmentsDue(
     to: berlinDayBoundaries(addWorkingDays(target, 1)).startOfDay,
   };
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const utcMidnight = (date: BerlinDate) => Date.parse(`${date}T00:00:00Z`);
+
+export const shiftBerlinDate = (date: BerlinDate, days: number): BerlinDate =>
+  new Date(utcMidnight(date) + days * DAY_MS).toISOString().slice(0, 10);
+
+export const isoWeekdayOf = (date: BerlinDate): number =>
+  ((new Date(utcMidnight(date)).getUTCDay() + 6) % 7) + 1;
+
+export const weeksBetween = (from: BerlinDate, to: BerlinDate): number =>
+  Math.floor(
+    (utcMidnight(to) -
+      (isoWeekdayOf(to) - 1) * DAY_MS -
+      (utcMidnight(from) - (isoWeekdayOf(from) - 1) * DAY_MS)) /
+      (7 * DAY_MS),
+  );
