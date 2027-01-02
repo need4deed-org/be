@@ -1,9 +1,11 @@
 import { UserRole } from "need4deed-sdk";
 import { EntityManager, Like, Not } from "typeorm";
+import Address from "../../../data/entity/location/address.entity";
 import AgentPerson from "../../../data/entity/m2m/agent-person";
 import CommentPerson from "../../../data/entity/m2m/comment-person";
 import PostBookmark from "../../../data/entity/m2m/post-bookmark";
 import PostReaction from "../../../data/entity/m2m/post-reaction";
+import Agent from "../../../data/entity/opportunity/agent.entity";
 import Opportunity from "../../../data/entity/opportunity/opportunity.entity";
 import Organization from "../../../data/entity/organization.entity";
 import Person from "../../../data/entity/person.entity";
@@ -153,6 +155,11 @@ export async function erasePersonPii(
     );
   }
 
+  const person = await manager.findOne(Person, {
+    where: { id: personId },
+    select: { addressId: true },
+  });
+
   await manager.update(
     Person,
     { id: personId },
@@ -166,6 +173,19 @@ export async function erasePersonPii(
       addressId: null,
     },
   );
+
+  if (person?.addressId != null) {
+    const addressId = person.addressId;
+    const [personRefs, orgRefs, agentRefs, oppRefs] = await Promise.all([
+      manager.count(Person, { where: { addressId } }),
+      manager.count(Organization, { where: { addressId } }),
+      manager.count(Agent, { where: { addressId } }),
+      manager.count(Opportunity, { where: { addressId } }),
+    ]);
+    if (personRefs + orgRefs + agentRefs + oppRefs === 0) {
+      await manager.delete(Address, { id: addressId });
+    }
+  }
 
   return summary;
 }
