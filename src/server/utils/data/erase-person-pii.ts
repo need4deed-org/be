@@ -11,6 +11,7 @@ import Post from "../../../data/entity/post.entity";
 import Testimonial from "../../../data/entity/testimonial.entity";
 import User from "../../../data/entity/user.entity";
 import { PERSON_PII_FIELDS } from "../pii/mask";
+import { deleteAddressIfUnshared, lockOwnerAddressId } from "./address";
 
 const OTHER_ROLE_CHECKS = [
   {
@@ -153,6 +154,11 @@ export async function erasePersonPii(
     );
   }
 
+  const addressId = await lockOwnerAddressId(
+    { entity: Person, id: personId },
+    manager,
+  );
+
   await manager.update(
     Person,
     { id: personId },
@@ -166,6 +172,10 @@ export async function erasePersonPii(
       addressId: null,
     },
   );
+
+  if (addressId) {
+    await deleteAddressIfUnshared(addressId, manager);
+  }
 
   return summary;
 }
