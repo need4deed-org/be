@@ -721,7 +721,7 @@ describe("DELETE /volunteer/:id erases the underlying Person (be#727)", () => {
     await fastify.close();
   });
 
-  it("anonymizes the Person's PII, detaches (not mutates) their address, deactivates their login, and warns about other roles", async () => {
+  it("anonymizes the Person's PII, deletes their unshared address, deactivates their login, and warns about other roles", async () => {
     const res = await fastify.inject({
       method: "DELETE",
       url: `/volunteer/${volunteer.id}`,
@@ -752,12 +752,12 @@ describe("DELETE /volunteer/:id erases the underlying Person (be#727)", () => {
     expect(person?.avatarUrl).toBeNull();
     expect(person?.addressId).toBeNull();
 
-    // The Address row itself is untouched — only detached from the Person,
-    // since it may be shared with another entity.
-    const survivingAddress = await getRepository(dataSource, Address).findOneBy(
-      { id: address.id },
-    );
-    expect(survivingAddress?.street).toBe("Original Street 1");
+    // No other entity references this Address row, so it is deleted along
+    // with the Person's other PII.
+    const deletedAddress = await getRepository(dataSource, Address).findOneBy({
+      id: address.id,
+    });
+    expect(deletedAddress).toBeNull();
 
     const user = await fastify.db.userRepository.findOneBy({
       id: erasedUser.id,
@@ -892,5 +892,103 @@ describe("DELETE /volunteer/:id with no linked Person (be#727)", () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().message).toBe(`Volunteer (id:${volunteer.id}) deleted.`);
+  });
+});
+
+describe("DELETE /volunteer/:id with a shared Address", () => {
+  let fastify: FastifyInstance;
+  let postcode: Postcode;
+  let sharedAddress: Address;
+  let agent: Agent;
+  let erasedPerson: Person;
+  let deal: Deal;
+  let volunteer: Volunteer;
+  let coordinatorPerson: Person;
+  let coordinatorCookie: string;
+
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+  const numericSuffix = randomNumericSuffix();
+
+  beforeAll(async () => {
+    fastify = await createServer();
+    await fastify.ready();
+
+    postcode = await getRepository(dataSource, Postcode).save(
+      new Postcode({ value: `2${numericSuffix}` }),
+    );
+    sharedAddress = await getRepository(dataSource, Address).save(
+      new Address({ street: "Shared Street 1", postcodeId: postcode.id }),
+    );
+    agent = await fastify.db.agentRepository.save(
+      new Agent({
+        title: `Test Agent (shared address) ${suffix}`,
+        addressId: sharedAddress.id,
+      }),
+    );
+    erasedPerson = await fastify.db.personRepository.save(
+      new Person({
+        firstName: "Shared",
+        lastName: "Address",
+        addressId: sharedAddress.id,
+      }),
+    );
+    deal = await fastify.db.dealRepository.save(
+      new Deal({ type: DealType.VOLUNTEER, postcodeId: postcode.id }),
+    );
+    volunteer = await fastify.db.volunteerRepository.save(
+      new Volunteer({ dealId: deal.id, personId: erasedPerson.id }),
+    );
+
+    coordinatorPerson = await fastify.db.personRepository.save(
+      new Person({ firstName: "Test", lastName: "SharedAddressCoordinator" }),
+    );
+    const pwHash = await hashPassword(PASSWORD);
+    await fastify.db.userRepository.save(
+      new User({
+        email: `coordinator-shared-addr-${suffix}@test.need4deed.org`,
+        password: pwHash,
+        role: UserRole.COORDINATOR,
+        isActive: true,
+        personId: coordinatorPerson.id,
+      }),
+    );
+    const login = await fastify.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: {
+        email: `coordinator-shared-addr-${suffix}@test.need4deed.org`,
+        password: PASSWORD,
+      },
+    });
+    coordinatorCookie = getCookie(login.cookies, accessCookieName);
+  });
+
+  afterAll(async () => {
+    await fastify.db.agentRepository.delete({ id: agent.id });
+    await fastify.db.userRepository.delete({ personId: coordinatorPerson.id });
+    await fastify.db.personRepository.delete({ id: coordinatorPerson.id });
+    await fastify.db.personRepository.delete({ id: erasedPerson.id });
+    await getRepository(dataSource, Address).delete({ id: sharedAddress.id });
+    await getRepository(dataSource, Postcode).delete({ id: postcode.id });
+    await fastify.close();
+  });
+
+  it("detaches the Person's address without deleting it when an Agent shares it", async () => {
+    const res = await fastify.inject({
+      method: "DELETE",
+      url: `/volunteer/${volunteer.id}`,
+      cookies: { [accessCookieName]: coordinatorCookie },
+    });
+    expect(res.statusCode).toBe(200);
+
+    const person = await fastify.db.personRepository.findOneBy({
+      id: erasedPerson.id,
+    });
+    expect(person?.addressId).toBeNull();
+
+    const survivingAddress = await getRepository(dataSource, Address).findOneBy(
+      { id: sharedAddress.id },
+    );
+    expect(survivingAddress?.street).toBe("Shared Street 1");
   });
 });
